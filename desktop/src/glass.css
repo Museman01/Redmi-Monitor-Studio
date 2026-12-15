@@ -1,0 +1,125 @@
+/* Liquid Utility: a static material system, not a continuous rendering effect.
+   Only the small toolbar control group may use a bounded backdrop blur.
+   No JS pointer tracking, animated filters, canvas, or perpetual animation. */
+.shell {
+  --material: rgba(255,255,255,.83);
+  --material-strong: rgba(255,255,255,.93);
+  --sheen: rgba(255,255,255,.94);
+  --rim: rgba(111,137,173,.22);
+  --depth: rgba(44,65,98,.075);
+  --track: #d5dce6;
+  --thumb: #fff;
+  --canvas: radial-gradient(ellipse at 85% 4%, #dce9f8 0%, transparent 46%),
+            radial-gradient(ellipse at 12% 92%, #e0e9e7 0%, transparent 42%), #f1f4f8;
+  --ease: cubic-bezier(.2,.75,.25,1);
+  --duration: 160ms;
+  background: var(--canvas);
+}
+.shell[data-theme="dark"] {
+  --material: rgba(37,44,57,.86);
+  --material-strong: rgba(43,51,64,.95);
+  --sheen: rgba(255,255,255,.105);
+  --rim: rgba(159,183,218,.15);
+  --depth: rgba(0,0,0,.14);
+  --track: #485465;
+  --thumb: #e8edf6;
+  --canvas: radial-gradient(ellipse at 86% 3%, #263a52 0%, transparent 46%),
+            radial-gradient(ellipse at 10% 92%, #233b3e 0%, transparent 42%), #191e27;
+}
+@media (prefers-color-scheme: dark) {
+  .shell[data-theme="system"] {
+    --material: rgba(37,44,57,.86);
+    --material-strong: rgba(43,51,64,.95);
+    --sheen: rgba(255,255,255,.105);
+    --rim: rgba(159,183,218,.15);
+    --depth: rgba(0,0,0,.14);
+    --track: #485465;
+    --thumb: #e8edf6;
+    --canvas: radial-gradient(ellipse at 86% 3%, #263a52 0%, transparent 46%),
+              radial-gradient(ellipse at 10% 92%, #233b3e 0%, transparent 42%), #191e27;
+  }
+}
+/* Static translucent tint, rim and inset specular highlight on the main surfaces. */
+.rail, .panel, .tiles button {
+  background: var(--material);
+  border: 1px solid var(--rim);
+  box-shadow: inset 0 1px 0 var(--sheen), 0 3px 12px var(--depth);
+}
+.rail { top: 10px; height: calc(100dvh - 20px); margin: 10px 0 10px 10px; border-radius: 20px; }
+.panel { border-radius: 18px; }
+.hero { border-radius: 24px; background: linear-gradient(125deg, var(--material-strong), var(--material)); }
+.hero-info { min-width: 0; }
+.mark { border-radius: 12px; border-color: var(--rim); background: var(--material-strong); box-shadow: inset 0 1px 0 var(--sheen); }
+.toolbar { border-bottom: 0; }
+.toolbar-right { gap: 8px; padding: 4px 9px; border: 1px solid var(--rim); border-radius: 999px; background: var(--material-strong); box-shadow: inset 0 1px 0 var(--sheen); }
+@supports (backdrop-filter: blur(8px)) {
+  .shell[data-effects="glass"] .toolbar-right { background: var(--material); backdrop-filter: blur(8px) saturate(1.12); }
+}
+.tag { border-radius: 999px; background: var(--material-strong); }
+.tiles button { border-radius: 16px; }
+nav button { border-radius: 999px; }
+nav button.active { background: var(--active); box-shadow: inset 0 1px 0 var(--sheen); }
+nav button.active::before { left: 3px; }
+.real-nav { border-radius: 999px; }
+button, select, input:not([type=range]):not([type=checkbox]) {
+  border-radius: 11px; border-color: var(--rim); background: var(--material-strong);
+}
+button, select, .toggle { transition: transform var(--duration) var(--ease), background-color var(--duration) var(--ease), color var(--duration) var(--ease); }
+button:active:not(:disabled), select:active:not(:disabled) { transform: scale(.975); }
+button.primary { border-radius: 999px; box-shadow: inset 0 1px 0 var(--sheen); }
+button.quiet { border-radius: 50%; }
+button.selected { box-shadow: inset 0 1px 0 var(--sheen); }
+.control-row { min-height: 60px; }
+.control-row + .control-row { border-top-color: var(--rim); }
+/* Native range controls keep their keyboard, pointer and accessibility semantics. */
+input[type=range] { appearance: none; background: transparent; height: 32px; margin: 0; }
+input[type=range]::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 999px;
+  background: linear-gradient(to right, var(--accent) 0 var(--progress,0%), var(--track) var(--progress,0%) 100%);
+}
+input[type=range]::-webkit-slider-thumb {
+  appearance: none; width: 23px; height: 23px; margin-top: -8.5px;
+  border: 1px solid var(--rim); border-radius: 50%; background: var(--thumb);
+  box-shadow: 0 2px 4px var(--depth), inset 0 1px 0 var(--sheen);
+  transition: transform var(--duration) var(--ease);
+}
+input[type=range]:active::-webkit-slider-thumb { transform: scale(1.12); }
+input[type=range]::-moz-range-track { height: 6px; background: var(--track); border-radius: 999px; }
+input[type=range]::-moz-range-progress { height: 6px; background: var(--accent); border-radius: 999px; }
+input[type=range]::-moz-range-thumb { width: 21px; height: 21px; border: 1px solid var(--rim); border-radius: 50%; background: var(--thumb); }
+input[type=checkbox].toggle {
+  appearance: none; position: relative; flex: 0 0 40px; width: 40px; height: 24px;
+  margin: 0; border: 1px solid var(--rim); border-radius: 999px; background: var(--track);
+}
+.toggle::before {
+  content: ""; position: absolute; left: 2px; top: 2px; width: 18px; height: 18px;
+  border-radius: 50%; background: var(--thumb); box-shadow: 0 1px 3px var(--depth);
+  transition: transform var(--duration) var(--ease);
+}
+.toggle:checked { background: var(--accent); }
+.toggle:checked::before { transform: translateX(16px); }
+.toggle:active:not(:disabled) { transform: scale(.96); }
+.shell[data-effects="lite"] {
+  --canvas: var(--base); --material: var(--panel); --material-strong: var(--panel);
+  --depth: transparent; --duration: 0ms;
+}
+.shell[data-effects="lite"] .rail, .shell[data-effects="lite"] .panel,
+.shell[data-effects="lite"] .tiles button, .shell[data-effects="lite"] .toolbar-right {
+  backdrop-filter: none; box-shadow: none;
+}
+.shell[data-effects="lite"] .hero { background: var(--panel); }
+.shell[data-effects="lite"] button:active:not(:disabled),
+.shell[data-effects="lite"] select:active:not(:disabled),
+.shell[data-effects="lite"] .toggle:active:not(:disabled) { transform: none; background: var(--active); }
+.shell[data-effects="lite"] button.primary:active:not(:disabled) { background: var(--accent); opacity: .8; }
+.shell[data-effects="lite"] input[type=range]:active::-webkit-slider-thumb { transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .shell { --duration: 0ms; }
+  button:active:not(:disabled), select:active:not(:disabled), .toggle:active:not(:disabled) { transform: none; }
+  input[type=range]:active::-webkit-slider-thumb { transform: none; }
+}
+@media (max-width:760px) {
+  .rail { margin-left: 5px; border-radius: 15px; padding: 20px 5px; }
+  .brand { padding: 0 4px 25px; }
+  .toolbar { padding: 10px 12px; }
+}

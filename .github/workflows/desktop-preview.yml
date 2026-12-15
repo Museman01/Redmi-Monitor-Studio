@@ -1,0 +1,99 @@
+name: Desktop preview
+on:
+  push:
+    branches: ['experiment/desktop-ui']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npm run check
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:ui
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-ui-captures
+          path: desktop/test-results/**/*.png
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-web-preview
+          path: desktop/dist
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --manifest-path experiments/rust-core/Cargo.toml
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            node_arch: x64
+            machine: '0x8664'
+          - arch: arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            node_arch: arm64
+            machine: '0xAA64'
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          architecture: ${{ matrix.node_arch }}
+      - name: Verify native Rust toolchain
+        shell: pwsh
+        run: |
+          rustup target add ${{ matrix.target }}
+          $hostLine = rustc -vV | Select-String '^host: '
+          if ("$hostLine" -ne 'host: ${{ matrix.target }}') { throw "Expected native compiler, got $hostLine" }
+      - run: npm install --no-audit --no-fund
+      - name: Native core tests
+        run: cargo test --manifest-path ../experiments/rust-core/Cargo.toml --target ${{ matrix.target }}
+      - name: Build desktop and NSIS installer
+        run: npm run tauri build -- --target ${{ matrix.target }} --bundles nsis
+      - name: Verify PE architecture and prepare distributables
+        shell: pwsh
+        run: |
+          $release = "src-tauri/target/${{ matrix.target }}/release"
+          $exe = Join-Path $release "redmi-monitor-studio.exe"
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path $exe).Path)
+          if ([BitConverter]::ToUInt16($bytes, 0) -ne 0x5A4D) { throw "Missing DOS header" }
+          $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+          if ([BitConverter]::ToUInt32($bytes, $pe) -ne 0x4550) { throw "Missing PE signature" }
+          $machine = [BitConverter]::ToUInt16($bytes, $pe + 4)
+          if ($machine -ne ${{ matrix.machine }}) { throw ("Wrong PE machine: 0x{0:X4}" -f $machine) }
+          Write-Host ("Verified native PE machine: 0x{0:X4}" -f $machine)
+          $installers = @(Get-ChildItem (Join-Path $release "bundle/nsis") -Filter "*-setup.exe" -File)
+          if ($installers.Count -ne 1) { throw "Expected exactly one NSIS installer" }
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          Copy-Item $exe "artifacts/Redmi-Monitor-Studio-windows-${{ matrix.arch }}.exe"
+          Copy-Item $installers[0].FullName "artifacts/Redmi-Monitor-Studio-windows-${{ matrix.arch }}-setup.exe"
+          Get-ChildItem artifacts -Filter "*.exe" | Sort-Object Name | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
+          } | Set-Content artifacts/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: redmi-monitor-studio-windows-${{ matrix.arch }}
+          path: desktop/artifacts/
+          if-no-files-found: error

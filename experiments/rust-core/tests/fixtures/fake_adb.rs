@@ -1,0 +1,31 @@
+use std::{env, io::{self, Write}, process, thread, time::Duration};
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        ["connect", "192.0.2.2:5555"] => thread::sleep(Duration::from_secs(5)),
+        ["connect", "192.0.2.4:5555"] => { eprintln!("authorization denied"); process::exit(1); }
+        ["connect", _] => println!("connected"),
+        ["-s", "192.0.2.3:5555", "get-state"] => println!("offline"),
+        ["-s", _, "get-state"] => println!("device"),
+        ["-s", _, "shell", "getprop", "ro.product.model"] => println!("MiTV-MFFU1"),
+        ["-s", _, "shell", "getprop", "ro.build.fingerprint"] => println!("fixture/fingerprint"),
+        ["-s", _, "shell", "getprop", "ro.build.version.release"] => println!("14"),
+        ["-s", _, "shell", "uname", "-r"] => println!("5.15"),
+        ["-s", _, "shell", "wm", "size"] => println!("Physical size: 1920x1080"),
+        ["-s", _, "shell", "wm", "density"] => println!("Physical density: 320"),
+        ["-s", _, "shell", "getprop", "ro.feature.graphics_4kui"] => println!("false"),
+        ["-s", _, "shell", "settings", "get", "global", "mitv.tvplayer.hdmi.last.source"] => println!("29"),
+        ["-s", "192.0.2.5:5555", "shell", "cat", "/proc/asound/pcm"] => {
+            io::stdout().write_all(&[0xff]).unwrap();
+        }
+        ["-s", "192.0.2.6:5555", "shell", "cat", "/proc/asound/pcm"] => {
+            io::stdout().write_all(&vec![b'x'; 2*1024*1024+1]).unwrap();
+        }
+        ["-s", _, "shell", "cat", "/proc/asound/pcm"] => println!("模拟音频设备"),
+        ["-s", _, "shell", "am", "start", "-a", "com.xiaomi.mitv.tvplayer.EXTSRC_PLAY",
+            "-n", "com.xiaomi.mitv.tvplayer/.ExternalSourceActivity", "--ei", "input", "29",
+            "-f", "0x10000000"] => println!("Starting: Intent"),
+        _ => { eprintln!("unexpected fixture arguments: {args:?}"); process::exit(2); }
+    }
+}

@@ -1,0 +1,48 @@
+import { invoke, isTauri } from '@tauri-apps/api/core'
+
+export type Model = '2025' | '2026'
+export type Input = 'DP' | 'HDMI 1' | 'HDMI 2' | 'USB-C'
+export type Diagnostic = Record<string, { value: string } | { error: string }>
+
+export type LiveConnection = { session: number; canSwitch: boolean; report: Diagnostic }
+export const sourceIds = { 'DP': 29, 'HDMI 1': 23, 'HDMI 2': 24, 'USB-C': 30 } as const
+export function sourceName(id: string | number | undefined): string {
+  return Object.entries(sourceIds).find(([, value]) => String(value) === String(id))?.[0] ?? '未知'
+}
+export const native = isTauri()
+export const inputs = (model: Model): Input[] =>
+  model === '2025' ? ['DP', 'HDMI 1', 'HDMI 2'] : ['DP', 'HDMI 1', 'HDMI 2', 'USB-C']
+
+export async function diagnose(address: string): Promise<LiveConnection> {
+  if (!native) throw new Error('真实设备诊断需要桌面客户端。')
+  return invoke<LiveConnection>('diagnose', { address: address.trim() })
+}
+
+export async function switchSource(sessionId: number, source: Input): Promise<number> {
+  if (!native) throw new Error('实际设备控制需要桌面客户端。')
+  return invoke<number>('switch_source', { sessionId, source: sourceIds[source] })
+}
+
+export const initial = {
+  model: '2025' as Model,
+  input: 'DP' as Input,
+  brightness: 65,
+  volume: 40,
+  muted: false,
+  hdr: false,
+  dimming: '高',
+  vrr: true,
+  mode: '4K · 160 Hz',
+  gamut: 'sRGB',
+  temperature: '标准',
+  crosshair: false,
+  nightVision: false
+}
+
+export async function shortcutEnabled(): Promise<boolean> {
+  return native ? invoke<boolean>('shortcut_enabled') : false
+}
+export async function setWindowShortcut(enabled: boolean): Promise<boolean> {
+  if (!native) throw new Error('需要桌面客户端')
+  return invoke<boolean>('set_window_shortcut', { enabled })
+}

@@ -1,0 +1,330 @@
+<script lang="ts">
+  import { native, diagnose, switchSource, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut } from './device'
+  import type { LiveConnection, Input, Model } from './device'
+  import { builtins, picture, presetName, loadPreferences, savePreferences, parsePreferences } from './preferences'
+  import type { Theme, Effects, Preset, Preferences } from './preferences'
+
+  const pages = [
+    ['overview', '概览', 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
+    ['display', '显示', 'M3 4h18v13H3z M12 17v4 M8 21h8'],
+    ['game', '游戏', 'M6 7h12c3 0 5 9 3 10-2 2-4-3-6-3H9c-2 0-4 5-6 3-2-1 0-10 3-10z M7 9v4 M5 11h4 M16 10h.01 M19 12h.01'],
+    ['audio', '音频', 'M3 9h4l5-4v14l-5-4H3z M16 9a4 4 0 0 1 0 6 M19 6a8 8 0 0 1 0 12'],
+    ['system', '系统', 'M5 4h14v16H5z M8 8h8 M8 12h8 M8 16h4'],
+    ['automation', '自动化', 'M13 2 4 13h7l-1 9 10-12h-8z'],
+    ['settings', '设置', 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2']
+  ] as const
+  type Page = typeof pages[number][0]
+  let page = $state<Page>('overview')
+  let demo = $state(true)
+  const loaded = loadPreferences()
+  let theme = $state<Theme>(loaded.value.theme)
+  let effects = $state<Effects>(loaded.value.effects)
+  let device = $state(loaded.value.device)
+  let customPresets = $state<Preset[]>(loaded.value.presets)
+  let localWarning = $state(loaded.warning)
+  let presetError = $state('')
+  let presetDraft = $state('')
+  let backupMessage = $state('')
+  let shortcut = $state(false)
+  let shortcutBusy = $state(false)
+  let shortcutMessage = $state('')
+  $effect(() => {
+    if (native) void shortcutEnabled().then(value => shortcut = value).catch(() => {})
+  })
+  async function toggleShortcut() {
+    if (!native || shortcutBusy) return
+    shortcutBusy = true
+    shortcutMessage = ''
+    try { shortcut = await setWindowShortcut(!shortcut) }
+    catch (e) { shortcutMessage = '快捷键注册失败：' + String(e) }
+    finally { shortcutBusy = false }
+  }
+  const allPresets = $derived([...builtins, ...customPresets])
+  const selectedPreset = $derived(allPresets.find(p =>
+    Object.entries(p.picture).every(([key, value]) => device[key as keyof typeof device] === value)
+  )?.name ?? '自定义')
+
+  function snapshot(): Preferences {
+    return { version: 1, theme, effects, device: { ...device }, presets: customPresets.map(p => ({ name: p.name, picture: { ...p.picture } })) }
+  }
+  // One trailing save after input settles, plus a flush on page exit.
+  function persist(data: Preferences) {
+    try { savePreferences(data) }
+    catch { localWarning = '本地配置无法保存；可导出备份。' }
+  }
+  $effect(() => {
+    const data = snapshot()
+    const timer = window.setTimeout(() => persist(data), 180)
+    return () => window.clearTimeout(timer)
+  })
+  $effect(() => {
+    const flush = () => persist(snapshot())
+    window.addEventListener('pagehide', flush)
+    return () => window.removeEventListener('pagehide', flush)
+  })
+  let address = $state('')
+  let busy = $state(false)
+  let connection = $state<LiveConnection | null>(null)
+  const report = $derived(connection?.report ?? null)
+  let message = $state('')
+  let requestedSource = $state<Input>('DP')
+  let error = $state('')
+  const activeTitle = $derived(demo ? (pages.find(p => p[0] === page)?.[1] ?? '概览') : '设备控制')
+  const labels: Record<string, string> = {
+    model: '设备型号', fingerprint: '固件标识', android: 'Android 版本', kernel: '内核',
+    size: '逻辑分辨率', density: '显示密度', graphics_4kui: '4K UI 属性',
+    source: '最后记录的信号源', audio_pcm: '音频 PCM'
+  }
+
+  function selectModel(model: Model) {
+    device.model = model
+    if (!inputs(model).includes(device.input)) device.input = 'DP'
+  }
+
+  function preset(name: string) {
+    const match = allPresets.find(p => p.name === name)
+    if (match) Object.assign(device, match.picture)
+  }
+  function addPreset() {
+    presetError = ''
+    try {
+      const name = presetName(presetDraft)
+      if (customPresets.some(p => p.name === name)) throw new Error('该预设名称已存在')
+      if (customPresets.length >= 20) throw new Error('最多保存 20 个自定义预设')
+      customPresets = [...customPresets, { name, picture: picture(device) }]
+      presetDraft = ''
+    } catch (e) { presetError = e instanceof Error ? e.message : String(e) }
+  }
+  function deletePreset(name: string) {
+    customPresets = customPresets.filter(p => p.name !== name)
+    presetError = ''
+  }
+  function exportBackup() {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot(), null, 2)], {type:'application/json'}))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'monitor-studio-settings.json'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    backupMessage = '配置备份已生成。'
+  }
+  async function importBackup(event: Event) {
+    const el = event.currentTarget as HTMLInputElement
+    const file = el.files?.[0]
+    el.value = ''
+    if (!file) return
+    try {
+      if (file.size > 65536) throw new Error('配置文件过大')
+      const next = parsePreferences(await file.text())
+      theme = next.theme
+      effects = next.effects
+      device = next.device
+      customPresets = next.presets
+      localWarning = ''
+      backupMessage = '配置已恢复。'
+    } catch (e) {
+      backupMessage = '导入失败：' + (e instanceof Error ? e.message : String(e)) + '；原有设置未改变。'
+    }
+  }
+
+  function invalidate() {
+    connection = null
+    message = ''
+    error = ''
+  }
+
+  async function readDevice() {
+    if (!native || busy || !address.trim()) return
+    invalidate()
+    busy = true
+    try { connection = await diagnose(address) }
+    catch (e) { error = String(e) }
+    finally { busy = false }
+  }
+
+  async function applySource() {
+    if (demo || busy || !connection?.canSwitch) return
+    const current = connection
+    busy = true
+    message = ''
+    error = ''
+    try {
+      const id = await switchSource(current.session, requestedSource)
+      current.report = { ...current.report, source: { value: String(id) } }
+      message = '固件回读：' + sourceName(id) + '。请确认画面是否已切换。'
+    } catch (e) {
+      connection = null
+      error = String(e) + '。操作结果可能未知，请重新诊断。'
+    } finally { busy = false }
+  }
+</script>
+
+{#snippet icon(path: string)}
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d={path}/>
+  </svg>
+{/snippet}
+
+{#snippet monitor()}
+  <svg class="monitor-art" viewBox="0 0 260 160" aria-hidden="true">
+    <defs>
+      <linearGradient id="wallpaper" x1="0" y1="0" x2="1" y2="1">
+        <stop stop-color="#15243f"/><stop offset=".55" stop-color="#2e527c"/><stop offset="1" stop-color="#9bbdca"/>
+      </linearGradient>
+    </defs>
+    <rect x="10" y="8" width="240" height="136" rx="5" fill="#222832"/>
+    <rect x="14" y="12" width="232" height="127" rx="2" fill="url(#wallpaper)"/>
+    <path d="M14 114 Q88 24 149 76 T246 36 L246 139 H14Z" fill="#a8cbd4" opacity=".28"/>
+    <path d="M14 136 Q99 67 159 102 T246 75 V139 H14Z" fill="#c9e2df" opacity=".25"/>
+    <path d="M130 144v9 M105 156h50" stroke="#59616c" stroke-width="5" stroke-linecap="round"/>
+    <circle cx="239" cy="142" r="1.3" fill="#85cfa7"/>
+  </svg>
+{/snippet}
+
+<div class="shell" data-theme={theme} data-effects={effects}>
+  <aside class="rail">
+    <div class="brand"><span class="mark">{@render icon(pages[1][2])}</span><div><strong>Monitor Studio</strong><small>REDMI · G PRO</small></div></div>
+    <nav aria-label="主导航">
+      {#if demo}
+        {#each pages as [key, label, path]}
+          <button class:active={page === key} aria-label={label} title={label} aria-current={page === key ? 'page' : undefined} onclick={() => page = key}>
+            {@render icon(path)}<span>{label}</span>
+          </button>
+        {/each}
+      {:else}
+        <div class="real-nav">{@render icon(pages[1][2])}<span>设备控制</span></div>
+      {/if}
+    </nav>
+    <div class="rail-footer"><span class="dot" class:live={!demo && report !== null}></span>{demo ? '演示模式' : report ? '诊断已完成' : '设备未连接'}<small>0.1 · Preview</small></div>
+  </aside>
+
+  <main>
+    <header class="toolbar">
+      <span class="breadcrumb">Monitor Studio <span>/</span> {activeTitle}</span>
+      <div class="toolbar-right">
+        <button class="quiet" onclick={() => theme = theme === 'dark' ? 'light' : 'dark'} aria-label="切换深浅色">
+          {@render icon('M12 3a9 9 0 1 0 9 9A7 7 0 0 1 12 3z')}
+        </button>
+        <label class="mode-switch"><input class="toggle" type="checkbox" bind:checked={demo} onchange={invalidate} disabled={busy}/> 演示模式</label>
+      </div>
+    </header>
+
+    <section class="content">
+      <div class="page-heading"><div><h1>{activeTitle}</h1><p>{demo ? '在模拟设备上体验管理功能' : '通过 ADB 诊断及切换信号源'}</p></div>{#if demo}<span class="tag">模拟数据</span>{/if}</div>
+
+      {#if !demo}
+        <section class="panel">
+          <div class="panel-heading"><div><h2>设备诊断</h2><p>先读取实际设备信息，再开放匹配的控制功能。</p></div><span class="tag">{native ? '桌面端' : '浏览器预览'}</span></div>
+          <form class="connect" onsubmit={(event) => { event.preventDefault(); void readDevice() }}>
+            <label for="address">显示器 IP 地址</label>
+            <div class="connect-row"><input id="address" placeholder="192.168.2.100:5555" bind:value={address} oninput={invalidate} disabled={busy}/><button class="primary" type="submit" disabled={!native || busy || !address.trim()}>{busy ? '正在读取…' : '连接并诊断'}</button></div>
+          </form>
+          {#if !native}<p class="hint">浏览器版仅供界面预览，请使用桌面客户端连接设备。</p>{/if}
+          {#if error}<p class="error" role="alert">{error}</p>{/if}
+          {#if report}
+            <dl class="diagnostics">{#each Object.entries(report) as [key, result]}<div><dt>{labels[key] ?? key}</dt><dd>{'value' in result ? result.value || '未返回数据' : result.error}</dd></div>{/each}</dl>
+          {/if}
+        </section>
+        {#if connection?.canSwitch}
+          <section class="panel">
+            <div class="panel-heading"><div><h2>信号源</h2><p>2025 款 · 实机测试功能</p></div><span class="tag">ADB</span></div>
+            <form class="connect" onsubmit={(event) => { event.preventDefault(); void applySource() }}>
+              <label for="live-source">目标输入源</label>
+              <div class="connect-row">
+                <select id="live-source" bind:value={requestedSource} disabled={busy}>{#each inputs('2025') as input}<option value={input}>{input}</option>{/each}</select>
+                <button class="primary" type="submit" disabled={busy}>{busy ? '正在执行…' : '切换信号源'}</button>
+              </div>
+            </form>
+            {#if message}<p class="hint" role="status">{message}</p>{/if}
+            <p class="hint">切换到其他输入可能使当前电脑的画面暂时消失。固件记录值不等同于视觉确认。</p>
+          </section>
+        {:else if connection}
+          <p class="hint">当前设备身份或信号源状态未满足控制条件，仅开放诊断。</p>
+        {/if}
+        <p class="hint">亮度、音量和高级画质的实机控制尚未接入；可在演示模式体验。</p>
+      {:else if page === 'overview'}
+        <section class="panel hero">
+          <div class="hero-info">
+            <span class="eyebrow">当前设备</span>
+            <h2>REDMI G Pro 27U</h2>
+            <p>{device.model} · {device.input} · {device.mode}</p>
+            <div class="hero-actions">
+              <label><span class="sr">选择型号</span><select value={device.model} onchange={e => selectModel(e.currentTarget.value as Model)}><option>2025</option><option>2026</option></select></label>
+              <button onclick={() => page = 'display'}>显示设置</button>
+            </div>
+          </div>
+          {@render monitor()}
+        </section>
+        <h2 class="section-title">快捷控制</h2>
+        <section class="panel controls">
+          <div class="control-row"><span>{@render icon('M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2')}<label for="brightness">背光亮度</label></span><input id="brightness" style:--progress={(device.brightness - 1) / 99 * 100 + '%'} type="range" min="1" max="100" bind:value={device.brightness} /><output for="brightness">{device.brightness}%</output></div>
+          <div class="control-row"><span>{@render icon(pages[3][2])}<label for="volume">扬声器音量</label></span><input id="volume" style:--progress={device.volume + '%'} type="range" min="0" max="100" bind:value={device.volume}/><output for="volume">{device.volume}%</output></div>
+          <div class="control-row"><span>{@render icon(pages[1][2])}<label for="source">信号源</label></span><select id="source" bind:value={device.input}>{#each inputs(device.model) as input}<option value={input}>{input}</option>{/each}</select></div>
+        </section>
+        <div class="tiles">
+          <button onclick={() => page = 'display'}><span>HDR</span><strong>{device.hdr ? '开启' : '关闭'}</strong><small>画质</small></button>
+          <button onclick={() => page = 'display'}><span>MiniLED</span><strong>{device.dimming}</strong><small>分区控光</small></button>
+          <button onclick={() => page = 'game'}><span>VRR</span><strong>{device.vrr ? '开启' : '关闭'}</strong><small>可变刷新率</small></button>
+        </div>
+        <h2 class="section-title">场景预设</h2>
+        <div class="preset-list">{#each allPresets as p}<button class:selected={selectedPreset === p.name} onclick={() => preset(p.name)}>{p.name}</button>{/each}</div>
+      {:else if page === 'display'}
+        <section class="panel controls">
+          <div class="panel-heading"><div><h2>图像</h2><p>背光与色彩</p></div></div>
+          <div class="control-row"><label for="display-brightness">背光亮度</label><input id="display-brightness" style:--progress={(device.brightness - 1) / 99 * 100 + '%'} type="range" min="1" max="100" bind:value={device.brightness}/><output>{device.brightness}%</output></div>
+          <div class="control-row"><label for="gamut">色域</label><select id="gamut" bind:value={device.gamut}><option>sRGB</option><option>DCI-P3</option><option>原生</option></select></div>
+          <div class="control-row"><label for="temp">色温</label><select id="temp" bind:value={device.temperature}><option>标准</option><option>暖色</option><option>冷色</option></select></div>
+          <label class="control-row"><span>HDR</span><input type="checkbox" class="toggle" bind:checked={device.hdr}/></label>
+          <div class="control-row"><label for="dimming">MiniLED 分区控光</label><select id="dimming" bind:value={device.dimming}><option>关闭</option><option>低</option><option>中</option><option>高</option></select></div>
+        </section>
+        <section class="panel"><div class="panel-heading"><div><h2>输入源</h2><p>选择外接设备</p></div></div><div class="preset-list">{#each inputs(device.model) as input}<button class:selected={device.input === input} onclick={() => device.input = input}>{input}</button>{/each}</div></section>
+      {:else if page === 'game'}
+        <section class="panel controls">
+          <div class="panel-heading"><div><h2>游戏显示</h2><p>刷新率与辅助功能</p></div></div>
+          <div class="control-row"><label for="refresh">双模刷新率</label><select id="refresh" bind:value={device.mode}><option>4K · 160 Hz</option><option>FHD · 320 Hz</option></select></div>
+          <label class="control-row"><span>VRR / FreeSync</span><input type="checkbox" class="toggle" bind:checked={device.vrr}/></label>
+          <label class="control-row"><span>游戏准星</span><input type="checkbox" class="toggle" bind:checked={device.crosshair}/></label>
+          <label class="control-row"><span>暗部增强</span><input type="checkbox" class="toggle" bind:checked={device.nightVision}/></label>
+        </section>
+      {:else if page === 'audio'}
+        <section class="panel controls">
+          <div class="panel-heading"><div><h2>扬声器</h2><p>音频输出</p></div></div>
+          <div class="control-row"><label for="audio-volume">音量</label><input id="audio-volume" style:--progress={device.volume + '%'} type="range" min="0" max="100" bind:value={device.volume}/><output>{device.volume}%</output></div>
+          <label class="control-row"><span>静音</span><input type="checkbox" class="toggle" bind:checked={device.muted}/></label>
+        </section>
+        <section class="panel"><div class="panel-heading"><div><h2>内置麦克风</h2><p>电脑录音设备接入</p></div><span class="tag">研究中</span></div><p class="hint">等待实际音频采集与 Windows 输入设备验证。</p></section>
+      {:else if page === 'system'}
+        <section class="panel"><div class="panel-heading"><div><h2>设备信息</h2><p>演示型号 · {device.model}</p></div><button onclick={() => { invalidate(); demo = false }}>实际诊断</button></div><dl class="diagnostics"><div><dt>EDID</dt><dd>{device.model === '2025' ? 'XMI27B3' : 'XMI3009'}</dd></div><div><dt>系统 UI</dt><dd>未读取</dd></div><div><dt>固件</dt><dd>未读取</dd></div></dl></section>
+        <section class="panel"><div class="panel-heading"><div><h2>原生 4K UI</h2><p>系统合成分辨率与缩放</p></div><span class="tag">研究中</span></div><p class="hint">通过实机显示管线验证后再开放此功能。</p></section>
+      {:else if page === 'automation'}
+        <section class="panel"><div class="panel-heading"><div><h2>场景预设</h2><p>模拟应用不同的画质组合</p></div></div><div class="preset-list">{#each allPresets as p}<button class:selected={selectedPreset === p.name} onclick={() => preset(p.name)}>{p.name}</button>{/each}</div><p class="hint">当前：{selectedPreset}</p>
+          <form class="connect" onsubmit={event => { event.preventDefault(); addPreset() }}>
+            <label for="preset-name">保存当前画质为自定义预设</label>
+            <div class="connect-row"><input id="preset-name" maxlength="24" placeholder="例如：夜间办公" bind:value={presetDraft}/><button type="submit" disabled={!presetDraft.trim()}>保存预设</button></div>
+          </form>
+          {#if presetError}<p class="error" role="alert">{presetError}</p>{/if}
+          {#each customPresets as p (p.name)}
+            <div class="control-row"><span>{p.name}</span><button aria-label={'删除预设 '+p.name} onclick={() => deletePreset(p.name)}>删除</button></div>
+          {/each}
+          <p class="hint">真实 HDR 联动及应用检测待接入。</p></section>
+      {:else}
+        <section class="panel controls"><div class="panel-heading"><div><h2>外观</h2><p>界面主题与设备预览</p></div></div><div class="control-row"><label for="theme">主题</label><select id="theme" bind:value={theme}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div><div class="control-row"><label for="effects">视觉效果</label><select id="effects" bind:value={effects}><option value="glass">轻量玻璃（默认）</option><option value="lite">低开销模式</option></select></div><p class="hint">低开销模式关闭实时模糊与过渡动画，保留明确的选中和按压状态。</p><div class="control-row"><label for="model">演示型号</label><select id="model" value={device.model} onchange={e => selectModel(e.currentTarget.value as Model)}><option>2025</option><option>2026</option></select></div><div class="control-row"><span>重置演示设置</span><button onclick={() => { device = { ...initial } }}>重置</button></div></section>
+        <section class="panel">
+          <div class="panel-heading"><div><h2>本地配置</h2><p>主题、演示参数及自定义预设自动保存。</p></div></div>
+          <button onclick={exportBackup}>导出配置</button>
+          <div class="connect"><label for="backup-file">导入配置</label><input id="backup-file" type="file" accept=".json,application/json" onchange={importBackup}/></div>
+          {#if localWarning}<p class="hint" role="status">{localWarning}</p>{/if}
+          {#if backupMessage}<p class="hint" role="status">{backupMessage}</p>{/if}
+          <p class="hint">备份不包含真实设备地址、连接会话或诊断信息。</p>
+        </section>
+        <section class="panel">
+          <div class="panel-heading"><div><h2>桌面集成</h2><p>系统托盘可打开、隐藏窗口或退出软件。</p></div></div>
+          <div class="control-row"><span>Ctrl + Shift + M 唤出窗口</span><button disabled={!native || shortcutBusy} onclick={toggleShortcut}>{shortcut ? '关闭快捷键' : '启用快捷键'}</button></div>
+          <p class="hint">{native ? '快捷键仅在本次运行中生效，默认关闭，不执行任何设备操作。' : '浏览器预览不支持托盘与全局快捷键。'}</p>
+          {#if shortcutMessage}<p class="error" role="alert">{shortcutMessage}</p>{/if}
+        </section>
+      {/if}
+      <footer>Redmi Monitor Studio <span>·</span> {demo ? '所有更改仅作用于模拟设备' : '实机诊断与切源测试'}</footer>
+    </section>
+  </main>
+</div>

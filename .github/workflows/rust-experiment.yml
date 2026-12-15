@@ -1,0 +1,19 @@
+name: Rust core
+on:
+  push:
+    branches: ['experiment/rust-core']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustc --version
+      - run: cargo test --manifest-path experiments/rust-core/Cargo.toml
+      - run: cargo build --release --manifest-path experiments/rust-core/Cargo.toml

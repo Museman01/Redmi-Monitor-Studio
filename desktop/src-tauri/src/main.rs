@@ -1,0 +1,110 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use redmi_wire_core::live::LiveDevice;
+use serde_json::{json, Value};
+use tauri::{Manager, menu::{Menu, MenuItem}, tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState}};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use std::{sync::{Arc, Mutex}, time::Duration};
+
+#[derive(Default)]
+struct Session {
+    generation: u32,
+    device: Option<LiveDevice>,
+}
+type Shared = Arc<Mutex<Session>>;
+
+#[tauri::command]
+async fn diagnose(address: String, state: tauri::State<'_, Shared>) -> Result<Value, String> {
+    let shared = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut session = shared.lock().map_err(|_| "Session lock failed")?;
+        session.device = None;
+        session.generation = session.generation.checked_add(1).ok_or("Session counter exhausted")?;
+        let (device, report) = LiveDevice::connect(&address, "adb", Duration::from_secs(10))?;
+        let result = json!({"session": session.generation, "canSwitch": device.can_switch(), "report": report});
+        session.device = Some(device);
+        Ok(result)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn switch_source(session_id: u32, source: u8, state: tauri::State<'_, Shared>) -> Result<u8, String> {
+    let shared = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut session = shared.lock().map_err(|_| "Session lock failed")?;
+        if session.generation != session_id { return Err("Stale connection; reconnect".into()); }
+        let device = session.device.take().ok_or("Reconnect before control")?;
+        let result = device.switch_source(source);
+        if result.is_ok() { session.device = Some(device); }
+        result
+    }).await.map_err(|e| e.to_string())?
+}
+
+fn window_shortcut() -> Shortcut {
+    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyM)
+}
+
+fn show_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+#[tauri::command]
+fn shortcut_enabled(app: tauri::AppHandle) -> bool {
+    app.global_shortcut().is_registered(window_shortcut())
+}
+
+#[tauri::command]
+fn set_window_shortcut(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+    let shortcuts = app.global_shortcut();
+    let key = window_shortcut();
+    if enabled && !shortcuts.is_registered(key) {
+        shortcuts.register(key).map_err(|e| e.to_string())?;
+    } else if !enabled && shortcuts.is_registered(key) {
+        shortcuts.unregister(key).map_err(|e| e.to_string())?;
+    }
+    Ok(shortcuts.is_registered(key))
+}
+
+fn main() {
+    tauri::Builder::default()
+        .manage(Shared::default())
+        .plugin(tauri_plugin_global_shortcut::Builder::new()
+            .with_handler(|app, shortcut, event| {
+                if shortcut == &window_shortcut() && event.state() == ShortcutState::Pressed {
+                    show_window(app);
+                }
+            })
+            .build())
+        .setup(|app| {
+            let open = MenuItem::with_id(app, "open", "打开主窗口", true, None::<&str>)?;
+            let hide = MenuItem::with_id(app, "hide", "隐藏主窗口", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &hide, &quit])?;
+            let mut tray = TrayIconBuilder::new()
+                .tooltip("Redmi Monitor Studio")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => show_window(app),
+                    "hide" => { if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); } }
+                    "quit" => app.exit(0),
+                    _ => (),
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                        show_window(tray.app_handle());
+                    }
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.build(app)?;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![diagnose, switch_source, shortcut_enabled, set_window_shortcut])
+        .run(tauri::generate_context!())
+        .expect("could not run Monitor Studio");
+}

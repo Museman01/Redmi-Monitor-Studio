@@ -1,0 +1,171 @@
+import { test, expect } from '@playwright/test'
+
+test('shared state across pages', async ({ page }) => {
+  await page.goto('/')
+  await page.locator('#brightness').fill('83')
+  await page.getByRole('button', {name:'显示', exact:true}).click()
+  await expect(page.locator('#display-brightness')).toHaveValue('83')
+  await page.getByRole('checkbox', {name:'HDR', exact:true}).check()
+  await page.getByRole('button', {name:'概览', exact:true}).click()
+  await expect(page.getByRole('button', {name:'HDR 开启 画质'})).toBeVisible()
+})
+
+test('model-specific inputs and reset', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.locator('#source option')).toHaveCount(3)
+  await page.getByLabel('选择型号').selectOption('2026')
+  await page.locator('#source').selectOption('USB-C')
+  await page.getByLabel('选择型号').selectOption('2025')
+  await expect(page.locator('#source')).toHaveValue('DP')
+  await expect(page.locator('#source option')).toHaveCount(3)
+  await page.getByRole('button', {name:'办公', exact:true}).click()
+  await expect(page.locator('#brightness')).toHaveValue('38')
+  await page.getByRole('button', {name:'设置', exact:true}).click()
+  await page.getByRole('button', {name:'重置', exact:true}).click()
+  await page.getByRole('button', {name:'概览', exact:true}).click()
+  await expect(page.locator('#brightness')).toHaveValue('65')
+})
+
+test('browser never exposes real hardware writes', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('checkbox', {name:'演示模式'}).uncheck()
+  await page.getByLabel('显示器 IP 地址').fill('192.0.2.1')
+  await expect(page.getByRole('button', {name:'连接并诊断'})).toBeDisabled()
+  await expect(page.getByRole('button', {name:'切换信号源'})).toHaveCount(0)
+  await page.getByRole('checkbox', {name:'演示模式'}).check()
+  await expect(page.locator('#brightness')).toBeVisible()
+})
+
+test('compact navigation and themes', async ({ page }) => {
+  await page.setViewportSize({width:680, height:640})
+  await page.goto('/')
+  await page.getByRole('button', {name:'设置', exact:true}).click()
+  await page.getByLabel('主题').selectOption('dark')
+  await expect(page.locator('.shell')).toHaveAttribute('data-theme','dark')
+  await page.getByRole('button', {name:'音频', exact:true}).click()
+  await expect(page.locator('#audio-volume')).toBeVisible()
+})
+
+test('local preferences survive reload', async ({page}) => {
+  await page.goto('/')
+  await page.locator('#brightness').fill('88')
+  await page.getByRole('button',{name:'设置',exact:true}).click()
+  await page.getByLabel('主题').selectOption('dark')
+  await page.reload()
+  await expect(page.locator('.shell')).toHaveAttribute('data-theme','dark')
+  await expect(page.locator('#brightness')).toHaveValue('88')
+  await expect(page.getByRole('checkbox',{name:'演示模式'})).toBeChecked()
+})
+test('custom presets save apply delete and restore after reload', async ({page}) => {
+  await page.goto('/')
+  await page.locator('#brightness').fill('82')
+  await page.locator('#volume').fill('71')
+  await page.getByRole('button',{name:'自动化',exact:true}).click()
+  await page.getByLabel('保存当前画质为自定义预设').fill('夜间办公')
+  await page.getByRole('button',{name:'保存预设'}).click()
+  await expect(page.getByRole('button',{name:'删除预设 夜间办公'})).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('button',{name:'夜间办公',exact:true})).toBeVisible()
+  await page.getByRole('button',{name:'办公',exact:true}).click()
+  await expect(page.locator('#brightness')).toHaveValue('38')
+  await page.getByRole('button',{name:'夜间办公',exact:true}).click()
+  await expect(page.locator('#brightness')).toHaveValue('82')
+  await expect(page.locator('#volume')).toHaveValue('71')
+  await page.getByRole('button',{name:'自动化',exact:true}).click()
+  await page.getByRole('button',{name:'删除预设 夜间办公'}).click()
+  await page.reload()
+  await expect(page.getByRole('button',{name:'夜间办公',exact:true})).toHaveCount(0)
+})
+test('backup export and transactional import', async ({page}) => {
+  await page.goto('/')
+  await page.getByRole('button',{name:'设置',exact:true}).click()
+  const download = page.waitForEvent('download')
+  await page.getByRole('button',{name:'导出配置'}).click()
+  const d = await download
+  const stream = await d.createReadStream()
+  const chunks: Buffer[] = []
+  for await (const chunk of stream!) chunks.push(Buffer.from(chunk))
+  const raw = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  expect(Object.keys(raw).sort()).toEqual(['device','effects','presets','theme','version'])
+  raw.device.brightness = 91
+  raw.theme = 'dark'
+  const input = page.getByLabel('导入配置')
+  await input.setInputFiles({name:'settings.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(raw))})
+  await expect(page.getByText('配置已恢复。')).toBeVisible()
+  raw.device.brightness = 101
+  await input.setInputFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(raw))})
+  await expect(page.getByText(/导入失败/)).toBeVisible()
+  await page.getByRole('button',{name:'概览',exact:true}).click()
+  await expect(page.locator('#brightness')).toHaveValue('91')
+})
+test('corrupt preferences fall back to defaults', async ({page}) => {
+  await page.addInitScript(() => localStorage.setItem('redmi-monitor-studio.preferences.v1','{bad json'))
+  await page.goto('/')
+  await expect(page.locator('#brightness')).toHaveValue('65')
+  await page.getByRole('button',{name:'设置',exact:true}).click()
+  await expect(page.getByText('本地配置无法读取，已使用默认值。')).toBeVisible()
+})
+
+
+test('glass budget, lite mode and persisted preference', async ({page}) => {
+  await page.goto('/')
+  await expect(page.locator('.shell')).toHaveAttribute('data-effects','glass')
+  const countBlur = () => page.locator('.shell *').evaluateAll(elements => elements.filter(el => getComputedStyle(el).backdropFilter !== 'none').length)
+  expect(await countBlur()).toBeLessThanOrEqual(1)
+  expect(await page.evaluate(() => document.getAnimations().filter(a => a.effect?.getTiming().iterations === Infinity).length)).toBe(0)
+  await page.getByRole('button',{name:'设置',exact:true}).click()
+  await page.getByLabel('视觉效果').selectOption('lite')
+  await expect(page.locator('.shell')).toHaveAttribute('data-effects','lite')
+  expect(await countBlur()).toBe(0)
+  await page.reload()
+  await expect(page.locator('.shell')).toHaveAttribute('data-effects','lite')
+  await page.getByRole('button',{name:'显示',exact:true}).click()
+  await page.getByRole('checkbox',{name:'HDR',exact:true}).check()
+  await expect(page.getByRole('checkbox',{name:'HDR',exact:true})).toBeChecked()
+})
+
+test('reduced motion, keyboard slider and visual captures', async ({page}, info) => {
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await page.setViewportSize({width:1040,height:760})
+  await page.goto('/')
+  expect(await page.getByRole('button',{name:'显示',exact:true}).evaluate(el=>getComputedStyle(el).transitionDuration)).toBe('0s, 0s, 0s')
+  await page.locator('#brightness').focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(page.locator('#brightness')).toHaveValue('66')
+  await page.getByRole('button',{name:'设置',exact:true}).click()
+  await page.getByLabel('主题').selectOption('light')
+  await page.getByRole('button',{name:'概览',exact:true}).click()
+  await page.screenshot({path:info.outputPath('glass-light.png'),animations:'disabled'})
+  await page.getByRole('button',{name:'设置',exact:true}).click()
+  await page.getByLabel('主题').selectOption('dark')
+  await page.getByRole('button',{name:'概览',exact:true}).click()
+  await page.screenshot({path:info.outputPath('glass-dark.png'),animations:'disabled'})
+})
+
+test('legacy backup defaults to glass and slider writes are coalesced', async ({page}) => {
+  await page.addInitScript(() => {
+    const raw = {version:1, theme:'light', device:{model:'2025',input:'DP',brightness:65,volume:40,muted:false,hdr:false,dimming:'高',vrr:true,mode:'4K · 160 Hz',gamut:'sRGB',temperature:'标准',crosshair:false,nightVision:false},presets:[]}
+    localStorage.setItem('redmi-monitor-studio.preferences.v1', JSON.stringify(raw))
+    const original = Storage.prototype.setItem
+    let count = 0
+    Storage.prototype.setItem = function(key,value) {
+      if (key === 'redmi-monitor-studio.preferences.v1') count++
+      original.call(this,key,value)
+    }
+    Object.defineProperty(window,'preferenceWrites',{get:()=>count})
+  })
+  await page.goto('/')
+  await expect(page.locator('.shell')).toHaveAttribute('data-effects','glass')
+  await page.waitForTimeout(300)
+  const before = await page.evaluate(() => Reflect.get(window,'preferenceWrites') as number)
+  await page.locator('#brightness').evaluate(el => {
+    const input = el as HTMLInputElement
+    for(let v=30;v<=90;v++) {
+      input.value = String(v)
+      input.dispatchEvent(new Event('input',{bubbles:true}))
+    }
+  })
+  await expect(page.locator('#brightness')).toHaveValue('90')
+  await page.waitForTimeout(350)
+  expect((await page.evaluate(() => Reflect.get(window,'preferenceWrites') as number))-before).toBe(1)
+})

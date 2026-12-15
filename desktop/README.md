@@ -1,0 +1,45 @@
+# Desktop preview
+
+Svelte 5 / TypeScript, Vite and Tauri 2. The demo is an interactive UI preview; its model and control values are local simulation data, never sent to real hardware.
+
+## Browser
+
+    cd desktop
+    npm install
+    npm run check
+    npm run dev
+
+## Windows desktop
+
+Install the Tauri 2 prerequisites (MSVC Build Tools, Rust, WebView2) and Android platform-tools (adb on PATH).
+
+    cd desktop
+    npm install
+    npm run tauri dev
+
+Switch off demo mode to diagnose a user-selected IPv4 ADB target. On recognized 2025 hardware with a valid source record, explicit DP/HDMI activation is available. The native session checks model and firmware fingerprint again before writing; the endpoint and fingerprint do not uniquely prove physical identity. Firmware readback is not visual confirmation. Failures invalidate the session; reconnect before another write. Brightness, volume, BLE GATT, preset scheduling, microphone and 4K UI remain unconnected.
+
+    npm run tauri build -- --no-bundle
+
+UI language: simplified Chinese. Theme: system/light/dark. Desktop tray, shortcuts, localization and installer packaging are subsequent integrations.
+
+Browser interaction tests: `npx playwright install chromium`, then `npm run test:ui`. Use only a directly observed, authorized monitor for hardware tests.
+
+## Local settings and presets
+
+Theme, simulated device settings and up to 20 named picture presets are stored locally with a versioned validated schema. Export/import JSON in Settings. Invalid backups leave the current settings unchanged. Device IPs, authentication, diagnostic output and actual hardware session state are not persisted. Presets do not change audio or source. Actual automation events remain unconnected.
+
+## Windows shell
+
+The native tray menu supports opening, hiding and quitting the application. The opt-in Ctrl+Shift+M shortcut raises the main window and never sends a hardware command. Shortcut registration is session-only; failures are shown in Settings. Browser preview disables the native shortcut control. Closing the main window retains the normal Tauri exit behavior.
+
+## Windows x64 and ARM64 builds
+
+The desktop CI builds the same source on native Windows x64 and Windows ARM64 runners. Each architecture runs the Rust core tests, builds a native desktop executable and NSIS installer, verifies the executable's PE machine type (0x8664 or 0xAA64), and uploads both files with SHA-256 checksums. The NSIS bootstrapper itself may be x86. These are unsigned preview builds; WebView2 and an authorized ADB installation are required for real-device diagnostics. Native GUI launch, installation/uninstallation and hardware I/O require separate runtime tests.
+
+    npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis
+    npm run tauri build -- --target aarch64-pc-windows-msvc --bundles nsis
+
+## Liquid Utility visual system
+
+Default glass mode uses static gradients, thin edge highlights, limited shadows, and a single small toolbar backdrop blur (8 px, with CSS support fallback). It does not sample the desktop wallpaper or reproduce Apple's refraction shader. The low-overhead mode removes the backdrop blur, large surface shadows and transitions; operating-system reduced-motion preferences remove animated movement. Controls retain native semantics. All animation is finite and event-driven; no new dependency, timer loop or GPU shader is introduced. Preferences are saved 180 ms after the last change and flushed on page hide. Old version-1 backups default to glass. Browser tests check filter count, finite animations, keyboard operation, preference migration and coalesced storage. The native WebView2 CPU/GPU usage and frame timing still need measurement on representative machines.
