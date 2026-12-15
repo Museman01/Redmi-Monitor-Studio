@@ -1,0 +1,191 @@
+//! Typed, hardware-independent IPC boundary for the offline lab.
+use crate::{control::{Profile, Setting, State}, simulation::{Event, Fault, Fleet, Outcome, Rule, MAX_RULES}, Source};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Trigger { Hdr(bool), ForegroundApp(String), Minute(u16) }
+impl Trigger {
+    fn event(&self) -> Event {
+        match self { Self::Hdr(v) => Event::Hdr(*v), Self::ForegroundApp(v) => Event::ForegroundApp(v.clone()), Self::Minute(v) => Event::Minute(*v) }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Action { Source(u8), Backlight(u8), Volume(u8) }
+impl Action {
+    fn setting(&self, profile: Profile) -> Result<Setting, String> {
+        match *self {
+            Self::Source(v) => {
+                let s = Source::try_from(v).map_err(|_| "Invalid source")?;
+                if !profile.supports(s) { return Err("Source not supported by virtual model".into()); }
+                Ok(Setting::Source(s))
+            }
+            Self::Backlight(v) if (1..=100).contains(&v) => Ok(Setting::Backlight(v)),
+            Self::Volume(v) if v <= 100 => Ok(Setting::Volume(v)),
+            _ => Err("Setting out of range".into()),
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuleInput {
+    pub id: String, pub target: String, pub enabled: bool, pub priority: i32,
+    pub trigger: Trigger, pub action: Action,
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FaultInput { None, Offline, RejectWrite, IgnoreWrite, LostReadback }
+impl From<FaultInput> for Fault {
+    fn from(v: FaultInput) -> Self {
+        match v { FaultInput::None => Self::None, FaultInput::Offline => Self::Offline, FaultInput::RejectWrite => Self::RejectWrite,
+            FaultInput::IgnoreWrite => Self::IgnoreWrite, FaultInput::LostReadback => Self::LostReadback }
+    }
+}
+impl From<Fault> for FaultInput {
+    fn from(v: Fault) -> Self {
+        match v { Fault::None => Self::None, Fault::Offline => Self::Offline, Fault::RejectWrite => Self::RejectWrite,
+            Fault::IgnoreWrite => Self::IgnoreWrite, Fault::LostReadback => Self::LostReadback }
+    }
+}
+#[derive(Debug, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Request {
+    Snapshot,
+    PutRule { rule: RuleInput },
+    DeleteRule { id: String },
+    SetFault { target: String, fault: FaultInput },
+    Dispatch { event: Trigger },
+    ClearJournal,
+    Reset,
+}
+
+pub struct Lab { fleet: Fleet, rules: Vec<RuleInput> }
+impl Default for Lab {
+    fn default() -> Self { Self { fleet: Fleet::standard(), rules: Vec::new() } }
+}
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+fn state_json(s: State) -> Value {
+    json!({"source": s.source.map(|s| s as u8), "volume":s.volume, "backlight":s.backlight,"muted":s.muted})
+}
+impl Lab {
+    fn compile(&self, rule: &RuleInput) -> Result<Rule, String> {
+        if !valid_id(&rule.id) { return Err("Invalid rule ID".into()); }
+        let monitor = self.fleet.device(&rule.target).ok_or("Unknown virtual target")?;
+        let trigger = rule.trigger.event();
+        if !trigger.valid() { return Err("Invalid event".into()); }
+        Ok(Rule { id: rule.id.clone(), target: rule.target.clone(), enabled: rule.enabled, priority: rule.priority,
+            trigger, action: rule.action.setting(monitor.profile())? })
+    }
+    pub fn execute(&mut self, request: Request) -> Result<Value, String> {
+        let mut matched = None;
+        match request {
+            Request::Snapshot => {},
+            Request::PutRule { rule } => {
+                self.compile(&rule)?;
+                if let Some(index) = self.rules.iter().position(|r| r.id == rule.id) {
+                    self.rules[index] = rule;
+                } else {
+                    if self.rules.len() >= MAX_RULES { return Err("Rule limit reached".into()); }
+                    self.rules.push(rule);
+                }
+            }
+            Request::DeleteRule { id } => {
+                let index = self.rules.iter().position(|r| r.id == id).ok_or("Unknown rule")?;
+                self.rules.remove(index);
+            }
+            Request::SetFault { target, fault } => self.fleet.set_fault(&target, fault.into()).map_err(|e| format!("{e:?}"))?,
+            Request::Dispatch { event } => {
+                let rules = self.rules.iter().map(|r| self.compile(r)).collect::<Result<Vec<_>, _>>()?;
+                let entries = self.fleet.dispatch(&event.event(), &rules).map_err(|e| format!("{e:?}"))?;
+                matched = Some(entries.len());
+            }
+            Request::ClearJournal => self.fleet.clear_journal(),
+            Request::Reset => *self = Self::default(),
+        }
+        Ok(self.snapshot(matched))
+    }
+    fn snapshot(&self, matched: Option<usize>) -> Value {
+        let devices: Vec<_> = self.fleet.devices().map(|(id, device)| {
+            json!({"id":id, "model":match device.profile() { Profile::GPro2025 => "2025", Profile::GPro2026 => "2026" },
+                "state":state_json(device.state()), "writes":device.writes(), "fault":FaultInput::from(device.fault())})
+        }).collect();
+        let journal: Vec<_> = self.fleet.journal().iter().rev().map(|entry| {
+            let (status, detail) = match entry.outcome {
+                Outcome::Confirmed(_) => ("confirmed", String::new()),
+                Outcome::InvalidSetting => ("invalid_setting", String::new()),
+                Outcome::NotConfirmed => ("not_confirmed", String::new()),
+                Outcome::Failed(e) => ("failed", format!("{e:?}")),
+                Outcome::SkippedAfterFailure => ("skipped", String::new()),
+            };
+            let action = match entry.setting { Setting::Source(v) => Action::Source(v as u8),
+                Setting::Backlight(v) => Action::Backlight(v), Setting::Volume(v) => Action::Volume(v) };
+            json!({"sequence":entry.sequence,"target":entry.target,"rule":entry.rule,"action":action,"status":status,"detail":detail})
+        }).collect();
+        json!({"devices":devices,"rules":self.rules,"journal":journal,"matched":matched})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn run(lab: &mut Lab, v: Value) -> Result<Value, String> {
+        lab.execute(serde_json::from_value(v).map_err(|e| e.to_string())?)
+    }
+    fn rule(id: &str, target: &str, value: u8) -> Value {
+        json!({"op":"put_rule","rule":{"id":id,"target":target,"enabled":true,"priority":10,
+            "trigger":{"kind":"hdr","value":true},"action":{"kind":"backlight","value":value}}})
+    }
+    #[test]
+    fn wire_roundtrip_update_delete_and_reset() {
+        let mut lab = Lab::default();
+        let s = run(&mut lab, json!({"op":"snapshot"})).unwrap();
+        assert_eq!(s["devices"].as_array().unwrap().len(), 2);
+        run(&mut lab, rule("a","virtual-2025",70)).unwrap();
+        run(&mut lab, rule("a","virtual-2025",85)).unwrap();
+        let s = run(&mut lab, json!({"op":"dispatch","event":{"kind":"hdr","value":true}})).unwrap();
+        assert_eq!(s["matched"], 1); assert_eq!(s["devices"][0]["state"]["backlight"],85);
+        assert_eq!(s["devices"][1]["state"]["backlight"],65); assert_eq!(s["journal"][0]["status"],"confirmed");
+        assert_eq!(s["rules"].as_array().unwrap().len(),1);
+        let s = run(&mut lab,json!({"op":"delete_rule","id":"a"})).unwrap();
+        assert_eq!(s["rules"].as_array().unwrap().len(),0);
+        let s = run(&mut lab,json!({"op":"reset"})).unwrap();
+        assert_eq!(s["devices"][0]["state"]["backlight"],65);
+        assert_eq!(s["journal"].as_array().unwrap().len(),0);
+    }
+    #[test]
+    fn bad_input_is_transactional() {
+        let mut lab = Lab::default();
+        run(&mut lab,rule("a","virtual-2025",70)).unwrap();
+        for bad in [
+            rule("a","virtual-2025",0), rule("a","real-ip",70), rule("../x","virtual-2025",70),
+            json!({"op":"put_rule","rule":{"id":"a","target":"virtual-2025","enabled":true,"priority":0,
+              "trigger":{"kind":"hdr","value":true},"action":{"kind":"source","value":30}}}),
+            json!({"op":"dispatch","event":{"kind":"minute","value":1440}}),
+            json!({"op":"dispatch","event":{"kind":"hdr","value":"true"}}),
+            json!({"op":"snapshot","unexpected":1}),
+        ] { assert!(run(&mut lab,bad).is_err()); }
+        let s = run(&mut lab,json!({"op":"snapshot"})).unwrap();
+        assert_eq!(s["rules"][0]["action"]["value"],70);
+        assert_eq!(s["devices"][0]["writes"],0);
+    }
+    #[test]
+    fn fault_and_journal_contract() {
+        let mut lab = Lab::default();
+        run(&mut lab,rule("a","virtual-2025",85)).unwrap();
+        run(&mut lab,rule("b","virtual-2026",75)).unwrap();
+        run(&mut lab,json!({"op":"set_fault","target":"virtual-2025","fault":"lost_readback"})).unwrap();
+        let s = run(&mut lab,json!({"op":"dispatch","event":{"kind":"hdr","value":true}})).unwrap();
+        assert_eq!(s["devices"][0]["state"]["backlight"],85);
+        assert_eq!(s["devices"][0]["fault"],"lost_readback");
+        assert_eq!(s["journal"][1]["status"],"failed");
+        assert_eq!(s["journal"][1]["detail"],"ReadbackLost");
+        assert_eq!(s["journal"][0]["status"],"confirmed");
+        let s = run(&mut lab,json!({"op":"clear_journal"})).unwrap();
+        assert_eq!(s["journal"].as_array().unwrap().len(),0);
+        assert_eq!(s["rules"].as_array().unwrap().len(),2);
+    }
+}

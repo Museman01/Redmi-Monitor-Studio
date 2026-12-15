@@ -27,6 +27,7 @@ impl VirtualMonitor {
     pub fn state(&self) -> State { self.state }
     pub fn profile(&self) -> Profile { self.profile }
     pub fn writes(&self) -> u64 { self.writes }
+    pub fn fault(&self) -> Fault { self.fault }
 }
 impl Backend for &mut VirtualMonitor {
     type Error = SimError;

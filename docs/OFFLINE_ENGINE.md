@@ -10,4 +10,4 @@ This is a testable Rust library and command-line example, not an actual virtual 
 
 Run `cargo test --manifest-path experiments/rust-core/Cargo.toml` and `cargo run --manifest-path experiments/rust-core/Cargo.toml --example offline_lab`.
 
-Next integration: native simulation IPC/UI, rule editing/persistence and real OS event adapters; then actual device registry and physical transports. Until those integrations are completed, no automatic hardware writes are enabled.
+Native simulation IPC/UI and session-local rule editing are now available in the Automation page. The typed request API validates model, rule ID, trigger and setting before saving. Rule persistence and real OS event adapters remain future work; then actual device registry and physical transports. Until those integrations are completed, no automatic hardware writes are enabled.

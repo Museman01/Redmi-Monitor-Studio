@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use redmi_wire_core::live::LiveDevice;
+use redmi_wire_core::{live::LiveDevice, lab::{Lab, Request}};
 use serde_json::{json, Value};
 use tauri::{Manager, menu::{Menu, MenuItem}, tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState}};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
@@ -39,6 +39,13 @@ async fn switch_source(session_id: u32, source: u8, state: tauri::State<'_, Shar
     }).await.map_err(|e| e.to_string())?
 }
 
+// This state is distinct from the actual ADB session. No transport is reachable here.
+#[tauri::command]
+fn offline_lab(request: Value, state: tauri::State<'_, Mutex<Lab>>) -> Result<Value, String> {
+    let request: Request = serde_json::from_value(request).map_err(|e| e.to_string())?;
+    state.lock().map_err(|_| "Offline lab lock failed")?.execute(request)
+}
+
 fn window_shortcut() -> Shortcut {
     Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyM)
 }
@@ -71,6 +78,7 @@ fn set_window_shortcut(app: tauri::AppHandle, enabled: bool) -> Result<bool, Str
 fn main() {
     tauri::Builder::default()
         .manage(Shared::default())
+        .manage(Mutex::new(Lab::default()))
         .plugin(tauri_plugin_global_shortcut::Builder::new()
             .with_handler(|app, shortcut, event| {
                 if shortcut == &window_shortcut() && event.state() == ShortcutState::Pressed {
@@ -104,7 +112,7 @@ fn main() {
             tray.build(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, switch_source, shortcut_enabled, set_window_shortcut])
+        .invoke_handler(tauri::generate_handler![diagnose, switch_source, shortcut_enabled, set_window_shortcut, offline_lab])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }
