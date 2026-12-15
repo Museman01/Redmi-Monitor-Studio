@@ -1,9 +1,14 @@
-# Rust core experiment
+# Rust core
 
-Rust implementation of BLE command encoding, bounded streaming frame parsing, strict JSON response validation, typed 2025/2026 device profiles and verified control. The transport trait separates hardware I/O from the control and session layers. JSON uses serde and serde_json; duplicate keys are rejected at every depth.
+Rust implementation of BLE wire encoding, bounded framing, strict JSON response validation, typed device profiles, verified controls, BLE session lifecycle and ADB subprocess diagnostics. JSON uses serde and serde_json; duplicate keys are rejected at every depth. Temporary files prevent subprocess output-pipe deadlocks.
 
-Run: `cargo test --manifest-path experiments/rust-core/Cargo.toml`.
+## Run
 
-The session requires a new transport connection after ambiguous failures. Transport implementations must authenticate the actual device, enforce timeouts and discard stale notifications. A command name alone cannot distinguish delayed replies to repeated commands. No actual GATT, ADB subprocess transport, UI or advanced hardware features are implemented yet. Python remains the reference; tests use simulated devices.
+    cargo test --manifest-path experiments/rust-core/Cargo.toml
+    cargo run --manifest-path experiments/rust-core/Cargo.toml -- 192.168.2.100
 
-Protocol reference: MonitorSwitch (MIT), see `third_party/monitorswitch/LICENSE`.
+The CLI is read-only. It requires an authorized ADB connection; a custom executable can be selected with --adb. The source backend checks the independently known 2025 Android model before writing. Last-source readback does not establish visual success.
+
+The BLE session requires a fresh connection after ambiguous failures. Actual GATT, MTK helpers, advanced picture controls and 2026 firmware writes still require integration and hardware verification. Python remains the reference; the new ADB integration test runs a compiled simulated ADB executable, not monitor hardware.
+
+Protocol reference: MonitorSwitch (MIT), see third_party/monitorswitch/LICENSE.
