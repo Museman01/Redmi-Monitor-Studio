@@ -14,6 +14,7 @@
   let fault = $state<Fault>('none')
   let filter = $state('all')
   let confirmReset = $state(false)
+  let importDocument = $state<string | null>(null)
   const devices = $derived(data?.devices ?? [])
   const entries = $derived((data?.journal ?? []).filter(e => filter === 'all' || e.target === filter))
   const faults = Object.entries(faultNames) as [Fault,string][]
@@ -36,6 +37,21 @@
     try { data = await execute(request) }
     catch(e) { error = String(e) }
     finally { busy = false }
+  }
+  function exportRules() {
+    if (!data) return
+    const url = URL.createObjectURL(new Blob([JSON.stringify({version:1,rules:data.rules},null,2)],{type:'application/json'}))
+    const a = document.createElement('a'); a.href=url; a.download='monitor-studio-offline-rules.json'; a.click()
+    setTimeout(()=>URL.revokeObjectURL(url),1000)
+  }
+  async function chooseImport(e: Event) {
+    const el=e.currentTarget as HTMLInputElement
+    const file=el.files?.[0]; el.value=''
+    if(!file) return
+    importDocument=null; error=''
+    if(file.size>65536) {error='规则文件过大';return}
+    try {importDocument=await file.text()}
+    catch(e){error=String(e)}
   }
   function edit(rule: Rule) { draft = { ...rule, trigger:{...rule.trigger}, action:{...rule.action} } }
   function save() { void run({op:'put_rule',rule:{...draft,trigger:{...draft.trigger},action:{...draft.action}}}) }
@@ -62,7 +78,12 @@
           {/each}
         </div>
         <h3>规则编辑</h3>
-        <p class="hint">相同 ID 保存时覆盖原规则；相同目标及参数按优先级执行。规则仅在本次桌面进程内保存。</p>
+        {#if data.storageWarning}<p class="error" role="alert">规则文件读取失败：{data.storageWarning}。原文件未自动覆盖；下一次保存会替换它。</p>{/if}
+        <div class="lab-reset"><button onclick={exportRules}>导出规则</button><label>导入规则<input type="file" accept=".json,application/json" onchange={chooseImport}/></label></div>
+        {#if importDocument !== null}
+          <div class="lab-reset"><span>使用文件中的规则替换当前全部规则？不会执行任何动作。</span><button onclick={()=>{const document=importDocument;importDocument=null;if(document!==null)void run({op:'import_rules',document})}}>确认导入</button><button onclick={()=>importDocument=null}>取消导入</button></div>
+        {/if}
+        <p class="hint">相同 ID 保存时覆盖原规则；相同目标及参数按优先级执行。规则自动保存至本地文件；恢复规则不会触发操作。</p>
         <form class="lab-form" onsubmit={e=>{e.preventDefault();save()}}>
           <label>规则 ID<input required maxlength="64" pattern="[A-Za-z0-9_\-]+" bind:value={draft.id}/></label>
           <label>目标设备<select bind:value={draft.target}>{#each devices as d}<option value={d.id}>{d.model}</option>{/each}</select></label>

@@ -49,7 +49,7 @@ impl From<Fault> for FaultInput {
             Fault::IgnoreWrite => Self::IgnoreWrite, Fault::LostReadback => Self::LostReadback }
     }
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Snapshot {},
@@ -58,8 +58,14 @@ pub enum Request {
     SetFault { target: String, fault: FaultInput },
     Dispatch { event: Trigger },
     ClearJournal {},
+    ImportRules { document: String },
     Reset {},
 }
+
+pub const MAX_RULE_DOCUMENT_BYTES: usize = 65536;
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RuleDocument { version: u8, rules: Vec<RuleInput> }
 
 pub struct Lab { fleet: Fleet, rules: Vec<RuleInput> }
 impl Default for Lab {
@@ -79,6 +85,22 @@ impl Lab {
         if !trigger.valid() { return Err("Invalid event".into()); }
         Ok(Rule { id: rule.id.clone(), target: rule.target.clone(), enabled: rule.enabled, priority: rule.priority,
             trigger, action: rule.action.setting(monitor.profile())? })
+    }
+    pub fn rules_document(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(&RuleDocument { version: 1, rules: self.rules.clone() }).map_err(|e| e.to_string())
+    }
+    pub fn import_rules(&mut self, document: &str) -> Result<(), String> {
+        if document.len() > MAX_RULE_DOCUMENT_BYTES { return Err("Rule document too large".into()); }
+        let next: RuleDocument = serde_json::from_str(document).map_err(|e| e.to_string())?;
+        if next.version != 1 { return Err("Unsupported rule document version".into()); }
+        if next.rules.len() > MAX_RULES { return Err("Rule limit reached".into()); }
+        let mut ids = std::collections::BTreeSet::new();
+        for rule in &next.rules {
+            self.compile(rule)?;
+            if !ids.insert(rule.id.as_str()) { return Err("Duplicate rule ID".into()); }
+        }
+        self.rules = next.rules;
+        Ok(())
     }
     pub fn execute(&mut self, request: Request) -> Result<Value, String> {
         let mut matched = None;
@@ -104,6 +126,7 @@ impl Lab {
                 matched = Some(entries.len());
             }
             Request::ClearJournal {} => self.fleet.clear_journal(),
+            Request::ImportRules { document } => self.import_rules(&document)?,
             Request::Reset {} => *self = Self::default(),
         }
         Ok(self.snapshot(matched))

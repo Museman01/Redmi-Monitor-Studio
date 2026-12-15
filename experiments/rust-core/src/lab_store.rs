@@ -1,0 +1,126 @@
+//! Durable virtual rules only; no physical endpoints, journal or execution state.
+use crate::lab::{Lab, Request, MAX_RULE_DOCUMENT_BYTES};
+use serde_json::Value;
+use std::{fs::{self, File}, io::{Read, Write}, path::{Path, PathBuf}};
+
+pub struct LabStore { lab: Lab, path: PathBuf, warning: Option<String> }
+
+fn load(path: &Path) -> Result<Option<String>, String> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_RULE_DOCUMENT_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() > MAX_RULE_DOCUMENT_BYTES { return Err("Rule document too large".into()); }
+    String::from_utf8(bytes).map(Some).map_err(|e| e.to_string())
+}
+fn save(path: &Path, document: &str) -> Result<(), String> {
+    if document.len() > MAX_RULE_DOCUMENT_BYTES { return Err("Rule document too large".into()); }
+    let parent = path.parent().ok_or("No configuration directory")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    tmp.write_all(document.as_bytes()).map_err(|e| e.to_string())?;
+    tmp.as_file().sync_all().map_err(|e| e.to_string())?;
+    tmp.persist(path).map_err(|e| e.error.to_string())?;
+    Ok(())
+}
+impl LabStore {
+    pub fn open(path: PathBuf) -> Self {
+        let mut lab = Lab::default();
+        let warning = match load(&path) {
+            Ok(Some(doc)) => lab.import_rules(&doc).err(),
+            Ok(None) => None,
+            Err(e) => Some(e),
+        };
+        Self { lab, path, warning }
+    }
+    pub fn execute(&mut self, request: Request) -> Result<Value, String> {
+        let changes_rules = matches!(&request, Request::PutRule { .. } | Request::DeleteRule { .. } |
+            Request::ImportRules { .. } | Request::Reset {});
+        if changes_rules {
+            // Stage the change against the same fixed virtual device registry.
+            let mut staged = Lab::default();
+            staged.import_rules(&self.lab.rules_document()?)?;
+            staged.execute(request.clone())?;
+            save(&self.path, &staged.rules_document()?)?;
+            self.warning = None;
+        }
+        let mut snapshot = self.lab.execute(request)?;
+        snapshot["storageWarning"] = serde_json::json!(self.warning);
+        Ok(snapshot)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    fn run(s: &mut LabStore, req: Value) -> Result<Value, String> {
+        s.execute(serde_json::from_value(req).map_err(|e| e.to_string())?)
+    }
+    fn put() -> Value {
+        json!({"op":"put_rule","rule":{"id":"hdr","target":"virtual-2025","enabled":true,"priority":10,
+            "trigger":{"kind":"hdr","value":true},"action":{"kind":"backlight","value":85}}})
+    }
+    #[test]
+    fn restart_restores_rules_without_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rules.json");
+        let mut s = LabStore::open(path.clone());
+        run(&mut s, put()).unwrap();
+        run(&mut s,json!({"op":"dispatch","event":{"kind":"hdr","value":true}})).unwrap();
+        drop(s);
+        let mut s = LabStore::open(path.clone());
+        let v = run(&mut s,json!({"op":"snapshot"})).unwrap();
+        assert_eq!(v["rules"].as_array().unwrap().len(),1);
+        assert_eq!(v["devices"][0]["state"]["backlight"],65);
+        assert_eq!(v["devices"][0]["writes"],0);
+        assert_eq!(v["journal"].as_array().unwrap().len(),0);
+        run(&mut s,json!({"op":"reset"})).unwrap();
+        let v = run(&mut LabStore::open(path),json!({"op":"snapshot"})).unwrap();
+        assert_eq!(v["rules"].as_array().unwrap().len(),0);
+    }
+    #[test]
+    fn failed_save_preserves_in_memory_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rules.json");
+        let mut s = LabStore::open(path.clone());
+        run(&mut s,put()).unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(run(&mut s,json!({"op":"delete_rule","id":"hdr"})).is_err());
+        assert_eq!(run(&mut s,json!({"op":"snapshot"})).unwrap()["rules"].as_array().unwrap().len(),1);
+    }
+    #[test]
+    fn corrupt_file_preserved_until_explicit_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rules.json");
+        fs::write(&path,b"invalid").unwrap();
+        let mut s = LabStore::open(path.clone());
+        let v = run(&mut s,json!({"op":"snapshot"})).unwrap();
+        assert!(v["storageWarning"].is_string());
+        assert_eq!(fs::read(&path).unwrap(),b"invalid");
+        run(&mut s,put()).unwrap();
+        assert!(run(&mut s,json!({"op":"snapshot"})).unwrap()["storageWarning"].is_null());
+    }
+    #[test]
+    fn import_transactional_and_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rules.json");
+        let mut s = LabStore::open(path.clone());
+        run(&mut s,put()).unwrap();
+        let before = fs::read(&path).unwrap();
+        let rule = put()["rule"].clone();
+        for doc in [
+            json!({"version":2,"rules":[]}).to_string(),
+            json!({"version":1,"rules":[rule.clone(),rule]}).to_string(),
+            "x".repeat(MAX_RULE_DOCUMENT_BYTES+1),
+        ] {
+            assert!(run(&mut s,json!({"op":"import_rules","document":doc})).is_err());
+            assert_eq!(fs::read(&path).unwrap(),before);
+        }
+        let v = run(&mut s,json!({"op":"import_rules","document":json!({"version":1,"rules":[]}).to_string()})).unwrap();
+        assert_eq!(v["rules"].as_array().unwrap().len(),0);
+    }
+}

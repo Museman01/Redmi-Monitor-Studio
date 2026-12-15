@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use redmi_wire_core::{live::LiveDevice, lab::{Lab, Request}};
+use redmi_wire_core::{live::LiveDevice, lab::Request, lab_store::LabStore};
 use serde_json::{json, Value};
 use tauri::{Manager, menu::{Menu, MenuItem}, tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState}};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
@@ -41,9 +41,12 @@ async fn switch_source(session_id: u32, source: u8, state: tauri::State<'_, Shar
 
 // This state is distinct from the actual ADB session. No transport is reachable here.
 #[tauri::command]
-fn offline_lab(request: Value, state: tauri::State<'_, Mutex<Lab>>) -> Result<Value, String> {
+async fn offline_lab(request: Value, state: tauri::State<'_, Arc<Mutex<LabStore>>>) -> Result<Value, String> {
     let request: Request = serde_json::from_value(request).map_err(|e| e.to_string())?;
-    state.lock().map_err(|_| "Offline lab lock failed")?.execute(request)
+    let shared = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        shared.lock().map_err(|_| "Offline lab lock failed")?.execute(request)
+    }).await.map_err(|e| e.to_string())?
 }
 
 fn window_shortcut() -> Shortcut {
@@ -78,7 +81,6 @@ fn set_window_shortcut(app: tauri::AppHandle, enabled: bool) -> Result<bool, Str
 fn main() {
     tauri::Builder::default()
         .manage(Shared::default())
-        .manage(Mutex::new(Lab::default()))
         .plugin(tauri_plugin_global_shortcut::Builder::new()
             .with_handler(|app, shortcut, event| {
                 if shortcut == &window_shortcut() && event.state() == ShortcutState::Pressed {
@@ -87,6 +89,8 @@ fn main() {
             })
             .build())
         .setup(|app| {
+            let path = app.path().app_config_dir()?.join("offline-rules.json");
+            app.manage(Arc::new(Mutex::new(LabStore::open(path))));
             let open = MenuItem::with_id(app, "open", "打开主窗口", true, None::<&str>)?;
             let hide = MenuItem::with_id(app, "hide", "隐藏主窗口", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
