@@ -38,3 +38,11 @@ export const initial = {
   crosshair: false,
   nightVision: false
 }
+
+export async function shortcutEnabled(): Promise<boolean> {
+  return native ? invoke<boolean>('shortcut_enabled') : false
+}
+export async function setWindowShortcut(enabled: boolean): Promise<boolean> {
+  if (!native) throw new Error('需要桌面客户端')
+  return invoke<boolean>('set_window_shortcut', { enabled })
+}

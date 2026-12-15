@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { native, diagnose, switchSource, sourceName, initial, inputs } from './device'
+  import { native, diagnose, switchSource, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut } from './device'
   import type { LiveConnection, Input, Model } from './device'
   import { builtins, picture, presetName, loadPreferences, savePreferences, parsePreferences } from './preferences'
   import type { Theme, Preset, Preferences } from './preferences'
@@ -24,6 +24,20 @@
   let presetError = $state('')
   let presetDraft = $state('')
   let backupMessage = $state('')
+  let shortcut = $state(false)
+  let shortcutBusy = $state(false)
+  let shortcutMessage = $state('')
+  $effect(() => {
+    if (native) void shortcutEnabled().then(value => shortcut = value).catch(() => {})
+  })
+  async function toggleShortcut() {
+    if (!native || shortcutBusy) return
+    shortcutBusy = true
+    shortcutMessage = ''
+    try { shortcut = await setWindowShortcut(!shortcut) }
+    catch (e) { shortcutMessage = '快捷键注册失败：' + String(e) }
+    finally { shortcutBusy = false }
+  }
   const allPresets = $derived([...builtins, ...customPresets])
   const selectedPreset = $derived(allPresets.find(p =>
     Object.entries(p.picture).every(([key, value]) => device[key as keyof typeof device] === value)
@@ -290,6 +304,12 @@
           {#if localWarning}<p class="hint" role="status">{localWarning}</p>{/if}
           {#if backupMessage}<p class="hint" role="status">{backupMessage}</p>{/if}
           <p class="hint">备份不包含真实设备地址、连接会话或诊断信息。</p>
+        </section>
+        <section class="panel">
+          <div class="panel-heading"><div><h2>桌面集成</h2><p>系统托盘可打开、隐藏窗口或退出软件。</p></div></div>
+          <div class="control-row"><span>Ctrl + Shift + M 唤出窗口</span><button disabled={!native || shortcutBusy} onclick={toggleShortcut}>{shortcut ? '关闭快捷键' : '启用快捷键'}</button></div>
+          <p class="hint">{native ? '快捷键仅在本次运行中生效，默认关闭，不执行任何设备操作。' : '浏览器预览不支持托盘与全局快捷键。'}</p>
+          {#if shortcutMessage}<p class="error" role="alert">{shortcutMessage}</p>{/if}
         </section>
       {/if}
       <footer>Redmi Monitor Studio <span>·</span> {demo ? '所有更改仅作用于模拟设备' : '实机诊断与切源测试'}</footer>

@@ -28,3 +28,7 @@ Browser interaction tests: `npx playwright install chromium`, then `npm run test
 ## Local settings and presets
 
 Theme, simulated device settings and up to 20 named picture presets are stored locally with a versioned validated schema. Export/import JSON in Settings. Invalid backups leave the current settings unchanged. Device IPs, authentication, diagnostic output and actual hardware session state are not persisted. Presets do not change audio or source. Actual automation events remain unconnected.
+
+## Windows shell
+
+The native tray menu supports opening, hiding and quitting the application. The opt-in Ctrl+Shift+M shortcut raises the main window and never sends a hardware command. Shortcut registration is session-only; failures are shown in Settings. Browser preview disables the native shortcut control. Closing the main window retains the normal Tauri exit behavior.
