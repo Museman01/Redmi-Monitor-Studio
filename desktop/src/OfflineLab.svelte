@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { native, sourceName } from './device'
-  import { execute, faultNames, statusNames } from './lab'
-  import type { Action, Fault, Request, Rule, Snapshot, Trigger } from './lab'
+  import { execute, faultNames, statusNames, foregroundStatus, setForegroundObserver } from './lab'
+  import type { Action, Fault, Request, Rule, Snapshot, Trigger, ForegroundStatus } from './lab'
 
   let data = $state<Snapshot | null>(null)
+  let observer = $state<ForegroundStatus | null>(null)
   let busy = $state(false)
   let error = $state('')
   let draft = $state<Rule>({id:'hdr-brightness',target:'virtual-2025',enabled:true,priority:10,
@@ -55,7 +56,16 @@
   }
   function edit(rule: Rule) { draft = { ...rule, trigger:{...rule.trigger}, action:{...rule.action} } }
   function save() { void run({op:'put_rule',rule:{...draft,trigger:{...draft.trigger},action:{...draft.action}}}) }
-  onMount(() => { if(native) void run({op:'snapshot'}) })
+  async function refreshObserver(enabled?:boolean) {
+    if(!native || busy) return
+    busy=true; error=''
+    try {
+      observer = enabled === undefined ? await foregroundStatus() : await setForegroundObserver(enabled)
+      data = await execute({op:'snapshot'})
+    } catch(e) { error=String(e) }
+    finally { busy=false }
+  }
+  onMount(() => { if(native) void refreshObserver() })
 </script>
 
 <section class="panel lab-panel" aria-label="自动化实验室">
@@ -109,6 +119,13 @@
           <div class="lab-rule"><div><strong>{rule.id}</strong><small>{rule.target} · {triggerText(rule.trigger)} → {actionText(rule.action)} · P{rule.priority} · {rule.enabled?'启用':'停用'}</small></div><button onclick={()=>edit(rule)} aria-label={'编辑规则 '+rule.id}>编辑</button><button onclick={()=>run({op:'delete_rule',id:rule.id})} aria-label={'删除规则 '+rule.id}>删除</button></div>
         {:else}<p class="hint">尚无规则。保存一条规则后可注入事件测试。</p>{/each}
 
+        <h3>Windows 前台事件</h3>
+        <p class="hint">默认关闭，仅在本次运行中生效。启用后读取前台应用的可执行文件名，不读取窗口标题、内容或完整路径，不发送网络请求；只触发虚拟规则。离开此页面后仍会监听，关闭监听或退出软件即可停止。</p>
+        <div class="lab-reset"><button disabled={!observer?.supported} onclick={()=>refreshObserver(!observer?.active)}>{observer?.active?'停止前台监听':'启用前台监听'}</button><button onclick={()=>refreshObserver()}>刷新状态及日志</button></div>
+        {#if observer}
+          <p class="hint">监听：{observer.active?'运行中':'未开启'} · 当前应用：{observer.latest??'未知'} · 变化 {observer.changes} 次 · 已分发 {observer.dispatched} 次 · 丢弃 {observer.dropped} 次</p>
+          {#if observer.error}<p class="error" role="alert">{observer.error}</p>{/if}
+        {/if}
         <h3>事件与故障</h3>
         <form class="lab-form" onsubmit={e=>{e.preventDefault();void run({op:'set_fault',target:faultTarget,fault})}}>
           <label>故障目标<select bind:value={faultTarget}>{#each devices as d}<option value={d.id}>{d.model}</option>{/each}</select></label>

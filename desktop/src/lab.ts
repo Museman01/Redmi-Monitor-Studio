@@ -20,3 +20,7 @@ export const faultNames: Record<Fault,string> = {
 export const statusNames: Record<JournalEntry['status'],string> = {
   confirmed:'已确认', invalid_setting:'参数无效', not_confirmed:'未确认', failed:'执行失败', skipped:'故障后跳过'
 }
+
+export type ForegroundStatus = {active:boolean;supported:boolean;latest:string|null;changes:number;dispatched:number;dropped:number;error:string|null}
+export function foregroundStatus():Promise<ForegroundStatus> {return invoke('foreground_status')}
+export function setForegroundObserver(enabled:boolean):Promise<ForegroundStatus> {return invoke('set_foreground_observer',{enabled})}

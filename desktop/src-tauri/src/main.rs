@@ -1,4 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod foreground;
+use foreground::Observer;
 use redmi_wire_core::{live::LiveDevice, lab::Request, lab_store::LabStore};
 use serde_json::{json, Value};
 use tauri::{Manager, menu::{Menu, MenuItem}, tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState}};
@@ -49,6 +51,22 @@ async fn offline_lab(request: Value, state: tauri::State<'_, Arc<Mutex<LabStore>
     }).await.map_err(|e| e.to_string())?
 }
 
+type ForegroundObserver = Arc<Mutex<Observer>>;
+
+#[tauri::command]
+fn foreground_status(state: tauri::State<'_, ForegroundObserver>) -> Result<Value, String> {
+    state.lock().map_err(|_| "Observer lock failed")?.status()
+}
+#[tauri::command]
+async fn set_foreground_observer(enabled: bool, state: tauri::State<'_, ForegroundObserver>,
+    lab: tauri::State<'_, Arc<Mutex<LabStore>>>) -> Result<Value, String> {
+    let observer = Arc::clone(state.inner());
+    let lab = Arc::clone(lab.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        observer.lock().map_err(|_| "Observer lock failed")?.set_enabled(enabled,lab)
+    }).await.map_err(|e| e.to_string())?
+}
+
 fn window_shortcut() -> Shortcut {
     Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyM)
 }
@@ -81,6 +99,7 @@ fn set_window_shortcut(app: tauri::AppHandle, enabled: bool) -> Result<bool, Str
 fn main() {
     tauri::Builder::default()
         .manage(Shared::default())
+        .manage(ForegroundObserver::default())
         .plugin(tauri_plugin_global_shortcut::Builder::new()
             .with_handler(|app, shortcut, event| {
                 if shortcut == &window_shortcut() && event.state() == ShortcutState::Pressed {
@@ -116,7 +135,7 @@ fn main() {
             tray.build(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, switch_source, shortcut_enabled, set_window_shortcut, offline_lab])
+        .invoke_handler(tauri::generate_handler![diagnose, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }
