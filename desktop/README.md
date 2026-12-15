@@ -32,3 +32,10 @@ Theme, simulated device settings and up to 20 named picture presets are stored l
 ## Windows shell
 
 The native tray menu supports opening, hiding and quitting the application. The opt-in Ctrl+Shift+M shortcut raises the main window and never sends a hardware command. Shortcut registration is session-only; failures are shown in Settings. Browser preview disables the native shortcut control. Closing the main window retains the normal Tauri exit behavior.
+
+## Windows x64 and ARM64 builds
+
+The desktop CI builds the same source on native Windows x64 and Windows ARM64 runners. Each architecture runs the Rust core tests, builds a native desktop executable and NSIS installer, verifies the executable's PE machine type (0x8664 or 0xAA64), and uploads both files with SHA-256 checksums. The NSIS bootstrapper itself may be x86. These are unsigned preview builds; WebView2 and an authorized ADB installation are required for real-device diagnostics. Native GUI launch, installation/uninstallation and hardware I/O require separate runtime tests.
+
+    npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis
+    npm run tauri build -- --target aarch64-pc-windows-msvc --bundles nsis
