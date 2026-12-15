@@ -14,4 +14,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustc --version
-      - run: cargo test --manifest-path experiments/rust-core/Cargo.toml --offline
+      - run: cargo test --manifest-path experiments/rust-core/Cargo.toml

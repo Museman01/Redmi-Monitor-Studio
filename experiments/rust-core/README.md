@@ -1,9 +1,9 @@
 # Rust core experiment
 
-Dependency-free Rust BLE command encoding, bounded streaming frame parsing, typed 2025/2026 profiles and basic controller with a transport trait. The controller validates settings before I/O, deduplicates volume/backlight writes, always activates requested input sources, verifies readback, and does not replay ambiguous writes.
+Rust implementation of BLE command encoding, bounded streaming frame parsing, strict JSON response validation, typed 2025/2026 device profiles and verified control. The transport trait separates hardware I/O from the control and session layers. JSON uses serde and serde_json; duplicate keys are rejected at every depth.
 
-Run: `cargo test --manifest-path experiments/rust-core/Cargo.toml --offline`.
+Run: `cargo test --manifest-path experiments/rust-core/Cargo.toml`.
 
-The controller uses exclusive mutable access; a shared owner may wrap it in a mutex. Backend implementations must bind the actual device, authenticate and provide trustworthy readback. No actual GATT, ADB process transport, strict JSON decoding, UI or advanced hardware features are implemented in this experiment. Python remains the reference implementation. Tests use a fake backend, not monitor hardware.
+The session requires a new transport connection after ambiguous failures. Transport implementations must authenticate the actual device, enforce timeouts and discard stale notifications. A command name alone cannot distinguish delayed replies to repeated commands. No actual GATT, ADB subprocess transport, UI or advanced hardware features are implemented yet. Python remains the reference; tests use simulated devices.
 
 Protocol reference: MonitorSwitch (MIT), see `third_party/monitorswitch/LICENSE`.
