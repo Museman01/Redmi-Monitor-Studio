@@ -86,7 +86,7 @@ test('backup export and transactional import', async ({page}) => {
   const chunks: Buffer[] = []
   for await (const chunk of stream!) chunks.push(Buffer.from(chunk))
   const raw = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-  expect(Object.keys(raw).sort()).toEqual(['device','presets','theme','version'])
+  expect(Object.keys(raw).sort()).toEqual(['device','effects','presets','theme','version'])
   raw.device.brightness = 91
   raw.theme = 'dark'
   const input = page.getByLabel('导入配置')
@@ -104,4 +104,68 @@ test('corrupt preferences fall back to defaults', async ({page}) => {
   await expect(page.locator('#brightness')).toHaveValue('65')
   await page.getByRole('button',{name:'设置',exact:true}).click()
   await expect(page.getByText('本地配置无法读取，已使用默认值。')).toBeVisible()
+})
+
+
+test('glass budget, lite mode and persisted preference', async ({page}) => {
+  await page.goto('/')
+  await expect(page.locator('.shell')).toHaveAttribute('data-effects','glass')
+  const countBlur = () => page.locator('.shell *').evaluateAll(elements => elements.filter(el => getComputedStyle(el).backdropFilter !== 'none').length)
+  expect(await countBlur()).toBeLessThanOrEqual(1)
+  expect(await page.evaluate(() => document.getAnimations().filter(a => a.effect?.getTiming().iterations === Infinity).length)).toBe(0)
+  await page.getByRole('button',{name:'设置',exact:true}).click()
+  await page.getByLabel('视觉效果').selectOption('lite')
+  await expect(page.locator('.shell')).toHaveAttribute('data-effects','lite')
+  expect(await countBlur()).toBe(0)
+  await page.reload()
+  await expect(page.locator('.shell')).toHaveAttribute('data-effects','lite')
+  await page.getByRole('button',{name:'显示',exact:true}).click()
+  await page.getByRole('checkbox',{name:'HDR',exact:true}).check()
+  await expect(page.getByRole('checkbox',{name:'HDR',exact:true})).toBeChecked()
+})
+
+test('reduced motion, keyboard slider and visual captures', async ({page}, info) => {
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await page.setViewportSize({width:1040,height:760})
+  await page.goto('/')
+  expect(await page.getByRole('button',{name:'显示',exact:true}).evaluate(el=>getComputedStyle(el).transitionDuration)).toBe('0s, 0s, 0s')
+  await page.locator('#brightness').focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(page.locator('#brightness')).toHaveValue('66')
+  await page.getByRole('button',{name:'设置',exact:true}).click()
+  await page.getByLabel('主题').selectOption('light')
+  await page.getByRole('button',{name:'概览',exact:true}).click()
+  await page.screenshot({path:info.outputPath('glass-light.png'),animations:'disabled'})
+  await page.getByRole('button',{name:'设置',exact:true}).click()
+  await page.getByLabel('主题').selectOption('dark')
+  await page.getByRole('button',{name:'概览',exact:true}).click()
+  await page.screenshot({path:info.outputPath('glass-dark.png'),animations:'disabled'})
+})
+
+test('legacy backup defaults to glass and slider writes are coalesced', async ({page}) => {
+  await page.addInitScript(() => {
+    const raw = {version:1, theme:'light', device:{model:'2025',input:'DP',brightness:65,volume:40,muted:false,hdr:false,dimming:'高',vrr:true,mode:'4K · 160 Hz',gamut:'sRGB',temperature:'标准',crosshair:false,nightVision:false},presets:[]}
+    localStorage.setItem('redmi-monitor-studio.preferences.v1', JSON.stringify(raw))
+    const original = Storage.prototype.setItem
+    let count = 0
+    Storage.prototype.setItem = function(key,value) {
+      if (key === 'redmi-monitor-studio.preferences.v1') count++
+      original.call(this,key,value)
+    }
+    Object.defineProperty(window,'preferenceWrites',{get:()=>count})
+  })
+  await page.goto('/')
+  await expect(page.locator('.shell')).toHaveAttribute('data-effects','glass')
+  await page.waitForTimeout(300)
+  const before = await page.evaluate(() => Reflect.get(window,'preferenceWrites') as number)
+  await page.locator('#brightness').evaluate(el => {
+    const input = el as HTMLInputElement
+    for(let v=30;v<=90;v++) {
+      input.value = String(v)
+      input.dispatchEvent(new Event('input',{bubbles:true}))
+    }
+  })
+  await expect(page.locator('#brightness')).toHaveValue('90')
+  await page.waitForTimeout(350)
+  expect((await page.evaluate(() => Reflect.get(window,'preferenceWrites') as number))-before).toBe(1)
 })

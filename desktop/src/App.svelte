@@ -2,7 +2,7 @@
   import { native, diagnose, switchSource, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut } from './device'
   import type { LiveConnection, Input, Model } from './device'
   import { builtins, picture, presetName, loadPreferences, savePreferences, parsePreferences } from './preferences'
-  import type { Theme, Preset, Preferences } from './preferences'
+  import type { Theme, Effects, Preset, Preferences } from './preferences'
 
   const pages = [
     ['overview', '概览', 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
@@ -18,6 +18,7 @@
   let demo = $state(true)
   const loaded = loadPreferences()
   let theme = $state<Theme>(loaded.value.theme)
+  let effects = $state<Effects>(loaded.value.effects)
   let device = $state(loaded.value.device)
   let customPresets = $state<Preset[]>(loaded.value.presets)
   let localWarning = $state(loaded.warning)
@@ -44,12 +45,22 @@
   )?.name ?? '自定义')
 
   function snapshot(): Preferences {
-    return { version: 1, theme, device: { ...device }, presets: customPresets.map(p => ({ name: p.name, picture: { ...p.picture } })) }
+    return { version: 1, theme, effects, device: { ...device }, presets: customPresets.map(p => ({ name: p.name, picture: { ...p.picture } })) }
+  }
+  // One trailing save after input settles, plus a flush on page exit.
+  function persist(data: Preferences) {
+    try { savePreferences(data) }
+    catch { localWarning = '本地配置无法保存；可导出备份。' }
   }
   $effect(() => {
     const data = snapshot()
-    try { savePreferences(data) }
-    catch { localWarning = '本地配置无法保存；可导出备份。' }
+    const timer = window.setTimeout(() => persist(data), 180)
+    return () => window.clearTimeout(timer)
+  })
+  $effect(() => {
+    const flush = () => persist(snapshot())
+    window.addEventListener('pagehide', flush)
+    return () => window.removeEventListener('pagehide', flush)
   })
   let address = $state('')
   let busy = $state(false)
@@ -106,6 +117,7 @@
       if (file.size > 65536) throw new Error('配置文件过大')
       const next = parsePreferences(await file.text())
       theme = next.theme
+      effects = next.effects
       device = next.device
       customPresets = next.presets
       localWarning = ''
@@ -169,7 +181,7 @@
   </svg>
 {/snippet}
 
-<div class="shell" data-theme={theme}>
+<div class="shell" data-theme={theme} data-effects={effects}>
   <aside class="rail">
     <div class="brand"><span class="mark">{@render icon(pages[1][2])}</span><div><strong>Monitor Studio</strong><small>REDMI · G PRO</small></div></div>
     <nav aria-label="主导航">
@@ -193,7 +205,7 @@
         <button class="quiet" onclick={() => theme = theme === 'dark' ? 'light' : 'dark'} aria-label="切换深浅色">
           {@render icon('M12 3a9 9 0 1 0 9 9A7 7 0 0 1 12 3z')}
         </button>
-        <label class="mode-switch"><input type="checkbox" bind:checked={demo} onchange={invalidate} disabled={busy}/> 演示模式</label>
+        <label class="mode-switch"><input class="toggle" type="checkbox" bind:checked={demo} onchange={invalidate} disabled={busy}/> 演示模式</label>
       </div>
     </header>
 
@@ -245,8 +257,8 @@
         </section>
         <h2 class="section-title">快捷控制</h2>
         <section class="panel controls">
-          <div class="control-row"><span>{@render icon('M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2')}<label for="brightness">背光亮度</label></span><input id="brightness" type="range" min="1" max="100" bind:value={device.brightness} /><output for="brightness">{device.brightness}%</output></div>
-          <div class="control-row"><span>{@render icon(pages[3][2])}<label for="volume">扬声器音量</label></span><input id="volume" type="range" min="0" max="100" bind:value={device.volume}/><output for="volume">{device.volume}%</output></div>
+          <div class="control-row"><span>{@render icon('M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2')}<label for="brightness">背光亮度</label></span><input id="brightness" style:--progress={(device.brightness - 1) / 99 * 100 + '%'} type="range" min="1" max="100" bind:value={device.brightness} /><output for="brightness">{device.brightness}%</output></div>
+          <div class="control-row"><span>{@render icon(pages[3][2])}<label for="volume">扬声器音量</label></span><input id="volume" style:--progress={device.volume + '%'} type="range" min="0" max="100" bind:value={device.volume}/><output for="volume">{device.volume}%</output></div>
           <div class="control-row"><span>{@render icon(pages[1][2])}<label for="source">信号源</label></span><select id="source" bind:value={device.input}>{#each inputs(device.model) as input}<option value={input}>{input}</option>{/each}</select></div>
         </section>
         <div class="tiles">
@@ -259,7 +271,7 @@
       {:else if page === 'display'}
         <section class="panel controls">
           <div class="panel-heading"><div><h2>图像</h2><p>背光与色彩</p></div></div>
-          <div class="control-row"><label for="display-brightness">背光亮度</label><input id="display-brightness" type="range" min="1" max="100" bind:value={device.brightness}/><output>{device.brightness}%</output></div>
+          <div class="control-row"><label for="display-brightness">背光亮度</label><input id="display-brightness" style:--progress={(device.brightness - 1) / 99 * 100 + '%'} type="range" min="1" max="100" bind:value={device.brightness}/><output>{device.brightness}%</output></div>
           <div class="control-row"><label for="gamut">色域</label><select id="gamut" bind:value={device.gamut}><option>sRGB</option><option>DCI-P3</option><option>原生</option></select></div>
           <div class="control-row"><label for="temp">色温</label><select id="temp" bind:value={device.temperature}><option>标准</option><option>暖色</option><option>冷色</option></select></div>
           <label class="control-row"><span>HDR</span><input type="checkbox" class="toggle" bind:checked={device.hdr}/></label>
@@ -277,7 +289,7 @@
       {:else if page === 'audio'}
         <section class="panel controls">
           <div class="panel-heading"><div><h2>扬声器</h2><p>音频输出</p></div></div>
-          <div class="control-row"><label for="audio-volume">音量</label><input id="audio-volume" type="range" min="0" max="100" bind:value={device.volume}/><output>{device.volume}%</output></div>
+          <div class="control-row"><label for="audio-volume">音量</label><input id="audio-volume" style:--progress={device.volume + '%'} type="range" min="0" max="100" bind:value={device.volume}/><output>{device.volume}%</output></div>
           <label class="control-row"><span>静音</span><input type="checkbox" class="toggle" bind:checked={device.muted}/></label>
         </section>
         <section class="panel"><div class="panel-heading"><div><h2>内置麦克风</h2><p>电脑录音设备接入</p></div><span class="tag">研究中</span></div><p class="hint">等待实际音频采集与 Windows 输入设备验证。</p></section>
@@ -296,7 +308,7 @@
           {/each}
           <p class="hint">真实 HDR 联动及应用检测待接入。</p></section>
       {:else}
-        <section class="panel controls"><div class="panel-heading"><div><h2>外观</h2><p>界面主题与设备预览</p></div></div><div class="control-row"><label for="theme">主题</label><select id="theme" bind:value={theme}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div><div class="control-row"><label for="model">演示型号</label><select id="model" value={device.model} onchange={e => selectModel(e.currentTarget.value as Model)}><option>2025</option><option>2026</option></select></div><div class="control-row"><span>重置演示设置</span><button onclick={() => { device = { ...initial } }}>重置</button></div></section>
+        <section class="panel controls"><div class="panel-heading"><div><h2>外观</h2><p>界面主题与设备预览</p></div></div><div class="control-row"><label for="theme">主题</label><select id="theme" bind:value={theme}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div><div class="control-row"><label for="effects">视觉效果</label><select id="effects" bind:value={effects}><option value="glass">轻量玻璃（默认）</option><option value="lite">低开销模式</option></select></div><p class="hint">低开销模式关闭实时模糊与过渡动画，保留明确的选中和按压状态。</p><div class="control-row"><label for="model">演示型号</label><select id="model" value={device.model} onchange={e => selectModel(e.currentTarget.value as Model)}><option>2025</option><option>2026</option></select></div><div class="control-row"><span>重置演示设置</span><button onclick={() => { device = { ...initial } }}>重置</button></div></section>
         <section class="panel">
           <div class="panel-heading"><div><h2>本地配置</h2><p>主题、演示参数及自定义预设自动保存。</p></div></div>
           <button onclick={exportBackup}>导出配置</button>

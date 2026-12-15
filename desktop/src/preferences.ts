@@ -2,10 +2,11 @@ import { initial, inputs } from './device'
 import type { Model, Input } from './device'
 
 export type Theme = 'system' | 'light' | 'dark'
+export type Effects = 'glass' | 'lite'
 export type DemoState = typeof initial
 type Picture = Pick<DemoState, 'brightness' | 'hdr' | 'gamut' | 'dimming' | 'temperature' | 'vrr' | 'mode' | 'crosshair' | 'nightVision'>
 export type Preset = { name: string; picture: Picture }
-export type Preferences = { version: 1; theme: Theme; device: DemoState; presets: Preset[] }
+export type Preferences = { version: 1; theme: Theme; effects: Effects; device: DemoState; presets: Preset[] }
 export const storageKey = 'redmi-monitor-studio.preferences.v1'
 
 export function picture(s: DemoState): Picture {
@@ -18,7 +19,7 @@ export const builtins: Preset[] = [
   { name: '影音', picture: { ...picture(initial), brightness: 60, hdr: true, gamut: 'DCI-P3', vrr: false } }
 ]
 export function defaults(): Preferences {
-  return { version: 1, theme: 'system', device: { ...initial }, presets: [] }
+  return { version: 1, theme: 'system', effects: 'glass', device: { ...initial }, presets: [] }
 }
 function obj(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('配置格式无效')
@@ -71,6 +72,7 @@ export function parsePreferences(text: string): Preferences {
   })
   return {
     version: 1, theme: choice<Theme>(c.theme, ['system','light','dark']),
+    effects: c.effects === undefined ? 'glass' : choice<Effects>(c.effects, ['glass','lite']),
     device: { ...readPicture(d), model, input: choice<Input>(d.input, inputs(model)),
       volume: integer(d.volume, 0, 100), muted: bool(d.muted) },
     presets

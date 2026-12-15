@@ -39,3 +39,7 @@ The desktop CI builds the same source on native Windows x64 and Windows ARM64 ru
 
     npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis
     npm run tauri build -- --target aarch64-pc-windows-msvc --bundles nsis
+
+## Liquid Utility visual system
+
+Default glass mode uses static gradients, thin edge highlights, limited shadows, and a single small toolbar backdrop blur (8 px, with CSS support fallback). It does not sample the desktop wallpaper or reproduce Apple's refraction shader. The low-overhead mode removes the backdrop blur, large surface shadows and transitions; operating-system reduced-motion preferences remove animated movement. Controls retain native semantics. All animation is finite and event-driven; no new dependency, timer loop or GPU shader is introduced. Preferences are saved 180 ms after the last change and flushed on page hide. Old version-1 backups default to glass. Browser tests check filter count, finite animations, keyboard operation, preference migration and coalesced storage. The native WebView2 CPU/GPU usage and frame timing still need measurement on representative machines.
