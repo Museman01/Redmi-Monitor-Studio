@@ -1,0 +1,89 @@
+import { initial, inputs } from './device'
+import type { Model, Input } from './device'
+
+export type Theme = 'system' | 'light' | 'dark'
+export type DemoState = typeof initial
+type Picture = Pick<DemoState, 'brightness' | 'hdr' | 'gamut' | 'dimming' | 'temperature' | 'vrr' | 'mode' | 'crosshair' | 'nightVision'>
+export type Preset = { name: string; picture: Picture }
+export type Preferences = { version: 1; theme: Theme; device: DemoState; presets: Preset[] }
+export const storageKey = 'redmi-monitor-studio.preferences.v1'
+
+export function picture(s: DemoState): Picture {
+  const { brightness, hdr, gamut, dimming, temperature, vrr, mode, crosshair, nightVision } = s
+  return { brightness, hdr, gamut, dimming, temperature, vrr, mode, crosshair, nightVision }
+}
+export const builtins: Preset[] = [
+  { name: '办公', picture: { ...picture(initial), brightness: 38, dimming: '低', temperature: '暖色', vrr: false } },
+  { name: '游戏', picture: { ...picture(initial), brightness: 75, hdr: true, gamut: '原生' } },
+  { name: '影音', picture: { ...picture(initial), brightness: 60, hdr: true, gamut: 'DCI-P3', vrr: false } }
+]
+export function defaults(): Preferences {
+  return { version: 1, theme: 'system', device: { ...initial }, presets: [] }
+}
+function obj(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('配置格式无效')
+  return value as Record<string, unknown>
+}
+function choice<T extends string>(value: unknown, allowed: readonly T[]): T {
+  if (typeof value !== 'string' || !allowed.includes(value as T)) throw new Error('配置包含未知选项')
+  return value as T
+}
+function integer(value: unknown, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) throw new Error('参数超出范围')
+  return value
+}
+function bool(value: unknown): boolean {
+  if (typeof value !== 'boolean') throw new Error('布尔值无效')
+  return value
+}
+function readPicture(value: unknown): Picture {
+  const p = obj(value)
+  return {
+    brightness: integer(p.brightness, 1, 100), hdr: bool(p.hdr),
+    gamut: choice(p.gamut, ['sRGB','DCI-P3','原生']),
+    dimming: choice(p.dimming, ['关闭','低','中','高']),
+    temperature: choice(p.temperature, ['标准','暖色','冷色']),
+    vrr: bool(p.vrr), mode: choice(p.mode, ['4K · 160 Hz','FHD · 320 Hz']),
+    crosshair: bool(p.crosshair), nightVision: bool(p.nightVision)
+  }
+}
+export function presetName(value: unknown): string {
+  if (typeof value !== 'string') throw new Error('请输入预设名称')
+  const name = value.trim()
+  if (!name || name.length > 24 || /[\x00-\x1f\x7f]/.test(name) || [...builtins.map(p => p.name), '自定义'].includes(name))
+    throw new Error('预设名称无效或已被保留')
+  return name
+}
+export function parsePreferences(text: string): Preferences {
+  if (text.length > 65536) throw new Error('配置文件过大')
+  const c = obj(JSON.parse(text))
+  if (c.version !== 1) throw new Error('不支持的配置版本')
+  const d = obj(c.device)
+  const model = choice<Model>(d.model, ['2025','2026'])
+  if (!Array.isArray(c.presets) || c.presets.length > 20) throw new Error('预设数量无效')
+  const seen = new Set<string>()
+  const presets = c.presets.map(value => {
+    const p = obj(value)
+    const name = presetName(p.name)
+    if (seen.has(name)) throw new Error('预设名称重复')
+    seen.add(name)
+    return { name, picture: readPicture(p.picture) }
+  })
+  return {
+    version: 1, theme: choice<Theme>(c.theme, ['system','light','dark']),
+    device: { ...readPicture(d), model, input: choice<Input>(d.input, inputs(model)),
+      volume: integer(d.volume, 0, 100), muted: bool(d.muted) },
+    presets
+  }
+}
+export function loadPreferences(): { value: Preferences; warning: string } {
+  try {
+    const raw = localStorage.getItem(storageKey)
+    return { value: raw === null ? defaults() : parsePreferences(raw), warning: '' }
+  } catch {
+    return { value: defaults(), warning: '本地配置无法读取，已使用默认值。' }
+  }
+}
+export function savePreferences(value: Preferences): void {
+  localStorage.setItem(storageKey, JSON.stringify(value))
+}

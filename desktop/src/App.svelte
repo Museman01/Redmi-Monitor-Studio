@@ -1,6 +1,8 @@
 <script lang="ts">
   import { native, diagnose, switchSource, sourceName, initial, inputs } from './device'
   import type { LiveConnection, Input, Model } from './device'
+  import { builtins, picture, presetName, loadPreferences, savePreferences, parsePreferences } from './preferences'
+  import type { Theme, Preset, Preferences } from './preferences'
 
   const pages = [
     ['overview', '概览', 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
@@ -14,8 +16,27 @@
   type Page = typeof pages[number][0]
   let page = $state<Page>('overview')
   let demo = $state(true)
-  let theme = $state<'system' | 'light' | 'dark'>('system')
-  let device = $state({ ...initial })
+  const loaded = loadPreferences()
+  let theme = $state<Theme>(loaded.value.theme)
+  let device = $state(loaded.value.device)
+  let customPresets = $state<Preset[]>(loaded.value.presets)
+  let localWarning = $state(loaded.warning)
+  let presetError = $state('')
+  let presetDraft = $state('')
+  let backupMessage = $state('')
+  const allPresets = $derived([...builtins, ...customPresets])
+  const selectedPreset = $derived(allPresets.find(p =>
+    Object.entries(p.picture).every(([key, value]) => device[key as keyof typeof device] === value)
+  )?.name ?? '自定义')
+
+  function snapshot(): Preferences {
+    return { version: 1, theme, device: { ...device }, presets: customPresets.map(p => ({ name: p.name, picture: { ...p.picture } })) }
+  }
+  $effect(() => {
+    const data = snapshot()
+    try { savePreferences(data) }
+    catch { localWarning = '本地配置无法保存；可导出备份。' }
+  })
   let address = $state('')
   let busy = $state(false)
   let connection = $state<LiveConnection | null>(null)
@@ -23,8 +44,6 @@
   let message = $state('')
   let requestedSource = $state<Input>('DP')
   let error = $state('')
-  let selectedPreset = $state('自定义')
-  let presetAuto = $state(false)
   const activeTitle = $derived(demo ? (pages.find(p => p[0] === page)?.[1] ?? '概览') : '设备控制')
   const labels: Record<string, string> = {
     model: '设备型号', fingerprint: '固件标识', android: 'Android 版本', kernel: '内核',
@@ -38,10 +57,48 @@
   }
 
   function preset(name: string) {
-    selectedPreset = name
-    if (name === '办公') Object.assign(device, { brightness: 38, hdr: false, gamut: 'sRGB', dimming: '低', temperature: '暖色' })
-    if (name === '游戏') Object.assign(device, { brightness: 75, hdr: true, gamut: '原生', dimming: '高', vrr: true })
-    if (name === '影音') Object.assign(device, { brightness: 60, hdr: true, gamut: 'DCI-P3', dimming: '高' })
+    const match = allPresets.find(p => p.name === name)
+    if (match) Object.assign(device, match.picture)
+  }
+  function addPreset() {
+    presetError = ''
+    try {
+      const name = presetName(presetDraft)
+      if (customPresets.some(p => p.name === name)) throw new Error('该预设名称已存在')
+      if (customPresets.length >= 20) throw new Error('最多保存 20 个自定义预设')
+      customPresets = [...customPresets, { name, picture: picture(device) }]
+      presetDraft = ''
+    } catch (e) { presetError = e instanceof Error ? e.message : String(e) }
+  }
+  function deletePreset(name: string) {
+    customPresets = customPresets.filter(p => p.name !== name)
+    presetError = ''
+  }
+  function exportBackup() {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot(), null, 2)], {type:'application/json'}))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'monitor-studio-settings.json'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    backupMessage = '配置备份已生成。'
+  }
+  async function importBackup(event: Event) {
+    const el = event.currentTarget as HTMLInputElement
+    const file = el.files?.[0]
+    el.value = ''
+    if (!file) return
+    try {
+      if (file.size > 65536) throw new Error('配置文件过大')
+      const next = parsePreferences(await file.text())
+      theme = next.theme
+      device = next.device
+      customPresets = next.presets
+      localWarning = ''
+      backupMessage = '配置已恢复。'
+    } catch (e) {
+      backupMessage = '导入失败：' + (e instanceof Error ? e.message : String(e)) + '；原有设置未改变。'
+    }
   }
 
   function invalidate() {
@@ -174,7 +231,7 @@
         </section>
         <h2 class="section-title">快捷控制</h2>
         <section class="panel controls">
-          <div class="control-row"><span>{@render icon('M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2')}<label for="brightness">背光亮度</label></span><input id="brightness" type="range" min="1" max="100" bind:value={device.brightness} oninput={() => selectedPreset = '自定义'}/><output for="brightness">{device.brightness}%</output></div>
+          <div class="control-row"><span>{@render icon('M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2')}<label for="brightness">背光亮度</label></span><input id="brightness" type="range" min="1" max="100" bind:value={device.brightness} /><output for="brightness">{device.brightness}%</output></div>
           <div class="control-row"><span>{@render icon(pages[3][2])}<label for="volume">扬声器音量</label></span><input id="volume" type="range" min="0" max="100" bind:value={device.volume}/><output for="volume">{device.volume}%</output></div>
           <div class="control-row"><span>{@render icon(pages[1][2])}<label for="source">信号源</label></span><select id="source" bind:value={device.input}>{#each inputs(device.model) as input}<option value={input}>{input}</option>{/each}</select></div>
         </section>
@@ -184,7 +241,7 @@
           <button onclick={() => page = 'game'}><span>VRR</span><strong>{device.vrr ? '开启' : '关闭'}</strong><small>可变刷新率</small></button>
         </div>
         <h2 class="section-title">场景预设</h2>
-        <div class="preset-list">{#each ['办公', '游戏', '影音'] as name}<button class:selected={selectedPreset === name} onclick={() => preset(name)}>{name}</button>{/each}</div>
+        <div class="preset-list">{#each allPresets as p}<button class:selected={selectedPreset === p.name} onclick={() => preset(p.name)}>{p.name}</button>{/each}</div>
       {:else if page === 'display'}
         <section class="panel controls">
           <div class="panel-heading"><div><h2>图像</h2><p>背光与色彩</p></div></div>
@@ -214,9 +271,26 @@
         <section class="panel"><div class="panel-heading"><div><h2>设备信息</h2><p>演示型号 · {device.model}</p></div><button onclick={() => { invalidate(); demo = false }}>实际诊断</button></div><dl class="diagnostics"><div><dt>EDID</dt><dd>{device.model === '2025' ? 'XMI27B3' : 'XMI3009'}</dd></div><div><dt>系统 UI</dt><dd>未读取</dd></div><div><dt>固件</dt><dd>未读取</dd></div></dl></section>
         <section class="panel"><div class="panel-heading"><div><h2>原生 4K UI</h2><p>系统合成分辨率与缩放</p></div><span class="tag">研究中</span></div><p class="hint">通过实机显示管线验证后再开放此功能。</p></section>
       {:else if page === 'automation'}
-        <section class="panel"><div class="panel-heading"><div><h2>场景预设</h2><p>模拟应用不同的画质组合</p></div></div><div class="preset-list">{#each ['办公', '游戏', '影音'] as name}<button class:selected={selectedPreset === name} onclick={() => preset(name)}>{name}</button>{/each}</div><p class="hint">当前：{selectedPreset}</p><label class="control-row"><span>自动 HDR 联动（模拟开关）</span><input type="checkbox" class="toggle" bind:checked={presetAuto}/></label></section>
+        <section class="panel"><div class="panel-heading"><div><h2>场景预设</h2><p>模拟应用不同的画质组合</p></div></div><div class="preset-list">{#each allPresets as p}<button class:selected={selectedPreset === p.name} onclick={() => preset(p.name)}>{p.name}</button>{/each}</div><p class="hint">当前：{selectedPreset}</p>
+          <form class="connect" onsubmit={event => { event.preventDefault(); addPreset() }}>
+            <label for="preset-name">保存当前画质为自定义预设</label>
+            <div class="connect-row"><input id="preset-name" maxlength="24" placeholder="例如：夜间办公" bind:value={presetDraft}/><button type="submit" disabled={!presetDraft.trim()}>保存预设</button></div>
+          </form>
+          {#if presetError}<p class="error" role="alert">{presetError}</p>{/if}
+          {#each customPresets as p (p.name)}
+            <div class="control-row"><span>{p.name}</span><button aria-label={'删除预设 '+p.name} onclick={() => deletePreset(p.name)}>删除</button></div>
+          {/each}
+          <p class="hint">真实 HDR 联动及应用检测待接入。</p></section>
       {:else}
-        <section class="panel controls"><div class="panel-heading"><div><h2>外观</h2><p>界面主题与设备预览</p></div></div><div class="control-row"><label for="theme">主题</label><select id="theme" bind:value={theme}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div><div class="control-row"><label for="model">演示型号</label><select id="model" value={device.model} onchange={e => selectModel(e.currentTarget.value as Model)}><option>2025</option><option>2026</option></select></div><div class="control-row"><span>重置演示设置</span><button onclick={() => { device = { ...initial }; selectedPreset = '自定义'; presetAuto = false }}>重置</button></div></section>
+        <section class="panel controls"><div class="panel-heading"><div><h2>外观</h2><p>界面主题与设备预览</p></div></div><div class="control-row"><label for="theme">主题</label><select id="theme" bind:value={theme}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div><div class="control-row"><label for="model">演示型号</label><select id="model" value={device.model} onchange={e => selectModel(e.currentTarget.value as Model)}><option>2025</option><option>2026</option></select></div><div class="control-row"><span>重置演示设置</span><button onclick={() => { device = { ...initial } }}>重置</button></div></section>
+        <section class="panel">
+          <div class="panel-heading"><div><h2>本地配置</h2><p>主题、演示参数及自定义预设自动保存。</p></div></div>
+          <button onclick={exportBackup}>导出配置</button>
+          <div class="connect"><label for="backup-file">导入配置</label><input id="backup-file" type="file" accept=".json,application/json" onchange={importBackup}/></div>
+          {#if localWarning}<p class="hint" role="status">{localWarning}</p>{/if}
+          {#if backupMessage}<p class="hint" role="status">{backupMessage}</p>{/if}
+          <p class="hint">备份不包含真实设备地址、连接会话或诊断信息。</p>
+        </section>
       {/if}
       <footer>Redmi Monitor Studio <span>·</span> {demo ? '所有更改仅作用于模拟设备' : '实机诊断与切源测试'}</footer>
     </section>

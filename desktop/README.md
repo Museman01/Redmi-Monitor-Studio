@@ -24,3 +24,7 @@ Switch off demo mode to diagnose a user-selected IPv4 ADB target. On recognized 
 UI language: simplified Chinese. Theme: system/light/dark. Desktop tray, shortcuts, localization and installer packaging are subsequent integrations.
 
 Browser interaction tests: `npx playwright install chromium`, then `npm run test:ui`. Use only a directly observed, authorized monitor for hardware tests.
+
+## Local settings and presets
+
+Theme, simulated device settings and up to 20 named picture presets are stored locally with a versioned validated schema. Export/import JSON in Settings. Invalid backups leave the current settings unchanged. Device IPs, authentication, diagnostic output and actual hardware session state are not persisted. Presets do not change audio or source. Actual automation events remain unconnected.
