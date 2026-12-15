@@ -1,5 +1,6 @@
 //! Experimental, dependency-free BLE wire primitives.
-//! The Python core remains the complete implementation.
+//! Python remains the reference implementation.
+pub mod control;
 pub const MAX_COMMAND: usize = 119;
 pub const MAX_RESPONSE: usize = 512;
 pub const SERVICE_UUID: &str = "7E3A0001-9B4C-4F12-A8D5-6C1E2B3A4D00";
