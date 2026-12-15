@@ -4,13 +4,23 @@ export type Model = '2025' | '2026'
 export type Input = 'DP' | 'HDMI 1' | 'HDMI 2' | 'USB-C'
 export type Diagnostic = Record<string, { value: string } | { error: string }>
 
+export type LiveConnection = { session: number; canSwitch: boolean; report: Diagnostic }
+export const sourceIds = { 'DP': 29, 'HDMI 1': 23, 'HDMI 2': 24, 'USB-C': 30 } as const
+export function sourceName(id: string | number | undefined): string {
+  return Object.entries(sourceIds).find(([, value]) => String(value) === String(id))?.[0] ?? '未知'
+}
 export const native = isTauri()
 export const inputs = (model: Model): Input[] =>
   model === '2025' ? ['DP', 'HDMI 1', 'HDMI 2'] : ['DP', 'HDMI 1', 'HDMI 2', 'USB-C']
 
-export async function diagnose(address: string): Promise<Diagnostic> {
+export async function diagnose(address: string): Promise<LiveConnection> {
   if (!native) throw new Error('真实设备诊断需要桌面客户端。')
-  return invoke<Diagnostic>('diagnose', { address: address.trim() })
+  return invoke<LiveConnection>('diagnose', { address: address.trim() })
+}
+
+export async function switchSource(sessionId: number, source: Input): Promise<number> {
+  if (!native) throw new Error('实际设备控制需要桌面客户端。')
+  return invoke<number>('switch_source', { sessionId, source: sourceIds[source] })
 }
 
 export const initial = {

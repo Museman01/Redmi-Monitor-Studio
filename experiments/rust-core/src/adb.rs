@@ -115,6 +115,9 @@ impl Adb {
     pub fn profile(&self, edid: &str) -> Result<Option<Profile>, AdbError> {
         Ok(Profile::identify(edid, &self.shell(&["getprop", "ro.product.model"])?))
     }
+    pub fn fingerprint(&self) -> Result<String, AdbError> {
+        self.shell(&["getprop", "ro.build.fingerprint"])
+    }
     pub fn diagnose(&self) -> Value {
         let commands: [(&str, &[&str]); 9] = [
             ("model", &["getprop", "ro.product.model"]),

@@ -17,8 +17,10 @@ Install the Tauri 2 prerequisites (MSVC Build Tools, Rust, WebView2) and Android
     npm install
     npm run tauri dev
 
-Switch off demo mode to query a user-supplied display IP over ADB. Only the Rust read-only diagnostic command is exposed by IPC. The actual device writes, BLE GATT, preset scheduling, microphone and 4K UI are not wired into the frontend yet.
+Switch off demo mode to diagnose a user-selected IPv4 ADB target. On recognized 2025 hardware with a valid source record, explicit DP/HDMI activation is available. The native session checks model and firmware fingerprint again before writing; the endpoint and fingerprint do not uniquely prove physical identity. Firmware readback is not visual confirmation. Failures invalidate the session; reconnect before another write. Brightness, volume, BLE GATT, preset scheduling, microphone and 4K UI remain unconnected.
 
     npm run tauri build -- --no-bundle
 
 UI language: simplified Chinese. Theme: system/light/dark. Desktop tray, shortcuts, localization and installer packaging are subsequent integrations.
+
+Browser interaction tests: `npx playwright install chromium`, then `npm run test:ui`. Use only a directly observed, authorized monitor for hardware tests.

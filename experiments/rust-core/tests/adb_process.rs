@@ -1,4 +1,5 @@
 use redmi_wire_core::{adb::{Adb, AdbError, AdbSourceBackend}, control::{Backend, Controller, Profile, Setting}, Source};
+use redmi_wire_core::live::LiveDevice;
 use std::{path::PathBuf, process::Command, time::{Duration, Instant}};
 
 #[test]
@@ -32,6 +33,13 @@ fn real_subprocess_roundtrip() {
     assert!(output.status.success());
     let actual: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(actual, report);
+    let (live, live_report) = LiveDevice::connect("192.0.2.1", exe.clone(), long).unwrap();
+    assert_eq!(live_report, report);
+    assert!(live.can_switch());
+    assert_eq!(live.switch_source(29).unwrap(), 29);
+    assert!(live.switch_source(30).is_err());
+    assert!(live.switch_source(25).is_err());
+    assert!(LiveDevice::connect("192.0.2.3", exe.clone(), long).is_err());
     let invalid = Command::new(env!("CARGO_BIN_EXE_redmi-wire-core")).arg("invalid").output().unwrap();
     assert!(!invalid.status.success());
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("invalid IPv4"));

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { native, diagnose, initial, inputs } from './device'
-  import type { Diagnostic, Model } from './device'
+  import { native, diagnose, switchSource, sourceName, initial, inputs } from './device'
+  import type { LiveConnection, Input, Model } from './device'
 
   const pages = [
     ['overview', '概览', 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
@@ -18,11 +18,14 @@
   let device = $state({ ...initial })
   let address = $state('')
   let busy = $state(false)
-  let report = $state<Diagnostic | null>(null)
+  let connection = $state<LiveConnection | null>(null)
+  const report = $derived(connection?.report ?? null)
+  let message = $state('')
+  let requestedSource = $state<Input>('DP')
   let error = $state('')
   let selectedPreset = $state('自定义')
   let presetAuto = $state(false)
-  const activeTitle = $derived(pages.find(p => p[0] === page)?.[1] ?? '概览')
+  const activeTitle = $derived(demo ? (pages.find(p => p[0] === page)?.[1] ?? '概览') : '设备控制')
   const labels: Record<string, string> = {
     model: '设备型号', fingerprint: '固件标识', android: 'Android 版本', kernel: '内核',
     size: '逻辑分辨率', density: '显示密度', graphics_4kui: '4K UI 属性',
@@ -41,14 +44,35 @@
     if (name === '影音') Object.assign(device, { brightness: 60, hdr: true, gamut: 'DCI-P3', dimming: '高' })
   }
 
-  async function readDevice() {
-    if (busy || !address.trim()) return
-    busy = true
+  function invalidate() {
+    connection = null
+    message = ''
     error = ''
-    report = null
-    try { report = await diagnose(address) }
+  }
+
+  async function readDevice() {
+    if (!native || busy || !address.trim()) return
+    invalidate()
+    busy = true
+    try { connection = await diagnose(address) }
     catch (e) { error = String(e) }
     finally { busy = false }
+  }
+
+  async function applySource() {
+    if (demo || busy || !connection?.canSwitch) return
+    const current = connection
+    busy = true
+    message = ''
+    error = ''
+    try {
+      const id = await switchSource(current.session, requestedSource)
+      current.report = { ...current.report, source: { value: String(id) } }
+      message = '固件回读：' + sourceName(id) + '。请确认画面是否已切换。'
+    } catch (e) {
+      connection = null
+      error = String(e) + '。操作结果可能未知，请重新诊断。'
+    } finally { busy = false }
   }
 </script>
 
@@ -78,11 +102,15 @@
   <aside class="rail">
     <div class="brand"><span class="mark">{@render icon(pages[1][2])}</span><div><strong>Monitor Studio</strong><small>REDMI · G PRO</small></div></div>
     <nav aria-label="主导航">
-      {#each pages as [key, label, path]}
-        <button class:active={page === key} aria-current={page === key ? 'page' : undefined} onclick={() => page = key}>
-          {@render icon(path)}<span>{label}</span>
-        </button>
-      {/each}
+      {#if demo}
+        {#each pages as [key, label, path]}
+          <button class:active={page === key} aria-label={label} title={label} aria-current={page === key ? 'page' : undefined} onclick={() => page = key}>
+            {@render icon(path)}<span>{label}</span>
+          </button>
+        {/each}
+      {:else}
+        <div class="real-nav">{@render icon(pages[1][2])}<span>设备控制</span></div>
+      {/if}
     </nav>
     <div class="rail-footer"><span class="dot" class:live={!demo && report !== null}></span>{demo ? '演示模式' : report ? '诊断已完成' : '设备未连接'}<small>0.1 · Preview</small></div>
   </aside>
@@ -94,19 +122,19 @@
         <button class="quiet" onclick={() => theme = theme === 'dark' ? 'light' : 'dark'} aria-label="切换深浅色">
           {@render icon('M12 3a9 9 0 1 0 9 9A7 7 0 0 1 12 3z')}
         </button>
-        <label class="mode-switch"><input type="checkbox" bind:checked={demo} disabled={busy}/> 演示模式</label>
+        <label class="mode-switch"><input type="checkbox" bind:checked={demo} onchange={invalidate} disabled={busy}/> 演示模式</label>
       </div>
     </header>
 
     <section class="content">
-      <div class="page-heading"><div><h1>{activeTitle}</h1><p>{demo ? '在模拟设备上体验管理功能' : '通过 ADB 获取实际设备信息'}</p></div>{#if demo}<span class="tag">模拟数据</span>{/if}</div>
+      <div class="page-heading"><div><h1>{activeTitle}</h1><p>{demo ? '在模拟设备上体验管理功能' : '通过 ADB 诊断及切换信号源'}</p></div>{#if demo}<span class="tag">模拟数据</span>{/if}</div>
 
       {#if !demo}
         <section class="panel">
-          <div class="panel-heading"><div><h2>设备诊断</h2><p>当前连接仅用于读取设备信息。</p></div><span class="tag">{native ? '桌面端' : '浏览器预览'}</span></div>
+          <div class="panel-heading"><div><h2>设备诊断</h2><p>先读取实际设备信息，再开放匹配的控制功能。</p></div><span class="tag">{native ? '桌面端' : '浏览器预览'}</span></div>
           <form class="connect" onsubmit={(event) => { event.preventDefault(); void readDevice() }}>
             <label for="address">显示器 IP 地址</label>
-            <div class="connect-row"><input id="address" placeholder="192.168.2.100:5555" bind:value={address} disabled={busy}/><button class="primary" type="submit" disabled={!native || busy || !address.trim()}>{busy ? '正在读取…' : '连接并诊断'}</button></div>
+            <div class="connect-row"><input id="address" placeholder="192.168.2.100:5555" bind:value={address} oninput={invalidate} disabled={busy}/><button class="primary" type="submit" disabled={!native || busy || !address.trim()}>{busy ? '正在读取…' : '连接并诊断'}</button></div>
           </form>
           {#if !native}<p class="hint">浏览器版仅供界面预览，请使用桌面客户端连接设备。</p>{/if}
           {#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -114,7 +142,23 @@
             <dl class="diagnostics">{#each Object.entries(report) as [key, result]}<div><dt>{labels[key] ?? key}</dt><dd>{'value' in result ? result.value || '未返回数据' : result.error}</dd></div>{/each}</dl>
           {/if}
         </section>
-        <p class="hint">真实硬件控制尚未接入桌面界面；可以切换演示模式体验控件。</p>
+        {#if connection?.canSwitch}
+          <section class="panel">
+            <div class="panel-heading"><div><h2>信号源</h2><p>2025 款 · 实机测试功能</p></div><span class="tag">ADB</span></div>
+            <form class="connect" onsubmit={(event) => { event.preventDefault(); void applySource() }}>
+              <label for="live-source">目标输入源</label>
+              <div class="connect-row">
+                <select id="live-source" bind:value={requestedSource} disabled={busy}>{#each inputs('2025') as input}<option value={input}>{input}</option>{/each}</select>
+                <button class="primary" type="submit" disabled={busy}>{busy ? '正在执行…' : '切换信号源'}</button>
+              </div>
+            </form>
+            {#if message}<p class="hint" role="status">{message}</p>{/if}
+            <p class="hint">切换到其他输入可能使当前电脑的画面暂时消失。固件记录值不等同于视觉确认。</p>
+          </section>
+        {:else if connection}
+          <p class="hint">当前设备身份或信号源状态未满足控制条件，仅开放诊断。</p>
+        {/if}
+        <p class="hint">亮度、音量和高级画质的实机控制尚未接入；可在演示模式体验。</p>
       {:else if page === 'overview'}
         <section class="panel hero">
           <div class="hero-info">
@@ -167,14 +211,14 @@
         </section>
         <section class="panel"><div class="panel-heading"><div><h2>内置麦克风</h2><p>电脑录音设备接入</p></div><span class="tag">研究中</span></div><p class="hint">等待实际音频采集与 Windows 输入设备验证。</p></section>
       {:else if page === 'system'}
-        <section class="panel"><div class="panel-heading"><div><h2>设备信息</h2><p>演示型号 · {device.model}</p></div><button onclick={() => demo = false}>实际诊断</button></div><dl class="diagnostics"><div><dt>EDID</dt><dd>{device.model === '2025' ? 'XMI27B3' : 'XMI3009'}</dd></div><div><dt>系统 UI</dt><dd>未读取</dd></div><div><dt>固件</dt><dd>未读取</dd></div></dl></section>
+        <section class="panel"><div class="panel-heading"><div><h2>设备信息</h2><p>演示型号 · {device.model}</p></div><button onclick={() => { invalidate(); demo = false }}>实际诊断</button></div><dl class="diagnostics"><div><dt>EDID</dt><dd>{device.model === '2025' ? 'XMI27B3' : 'XMI3009'}</dd></div><div><dt>系统 UI</dt><dd>未读取</dd></div><div><dt>固件</dt><dd>未读取</dd></div></dl></section>
         <section class="panel"><div class="panel-heading"><div><h2>原生 4K UI</h2><p>系统合成分辨率与缩放</p></div><span class="tag">研究中</span></div><p class="hint">通过实机显示管线验证后再开放此功能。</p></section>
       {:else if page === 'automation'}
         <section class="panel"><div class="panel-heading"><div><h2>场景预设</h2><p>模拟应用不同的画质组合</p></div></div><div class="preset-list">{#each ['办公', '游戏', '影音'] as name}<button class:selected={selectedPreset === name} onclick={() => preset(name)}>{name}</button>{/each}</div><p class="hint">当前：{selectedPreset}</p><label class="control-row"><span>自动 HDR 联动（模拟开关）</span><input type="checkbox" class="toggle" bind:checked={presetAuto}/></label></section>
       {:else}
         <section class="panel controls"><div class="panel-heading"><div><h2>外观</h2><p>界面主题与设备预览</p></div></div><div class="control-row"><label for="theme">主题</label><select id="theme" bind:value={theme}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div><div class="control-row"><label for="model">演示型号</label><select id="model" value={device.model} onchange={e => selectModel(e.currentTarget.value as Model)}><option>2025</option><option>2026</option></select></div><div class="control-row"><span>重置演示设置</span><button onclick={() => { device = { ...initial }; selectedPreset = '自定义'; presetAuto = false }}>重置</button></div></section>
       {/if}
-      <footer>Redmi Monitor Studio <span>·</span> {demo ? '所有更改仅作用于模拟设备' : '只读诊断'}</footer>
+      <footer>Redmi Monitor Studio <span>·</span> {demo ? '所有更改仅作用于模拟设备' : '实机诊断与切源测试'}</footer>
     </section>
   </main>
 </div>
