@@ -43,3 +43,7 @@ The desktop CI builds the same source on native Windows x64 and Windows ARM64 ru
 ## Liquid Utility visual system
 
 Default glass mode uses static gradients, thin edge highlights, limited shadows, and a single small toolbar backdrop blur (8 px, with CSS support fallback). It does not sample the desktop wallpaper or reproduce Apple's refraction shader. The low-overhead mode removes the backdrop blur, large surface shadows and transitions; operating-system reduced-motion preferences remove animated movement. Controls retain native semantics. All animation is finite and event-driven; no new dependency, timer loop or GPU shader is introduced. Preferences are saved 180 ms after the last change and flushed on page hide. Old version-1 backups default to glass. Browser tests check filter count, finite animations, keyboard operation, preference migration and coalesced storage. The native WebView2 CPU/GPU usage and frame timing still need measurement on representative machines.
+
+## Offline simulation engine
+
+The Rust core now offers a bounded virtual fleet and explicit-event automation with priority resolution per device and setting. It is independent of ADB, Bluetooth, OS event collection and wall-clock scheduling. Run the simulation example without any monitor: `cargo run --manifest-path experiments/rust-core/Cargo.toml --example offline_lab`. The simulator is not the browser demo state, and is not yet connected to the desktop UI. See [offline engine notes](../docs/OFFLINE_ENGINE.md).

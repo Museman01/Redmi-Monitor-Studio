@@ -1,7 +1,9 @@
 name: Desktop preview
 on:
   push:
-    branches: ['experiment/desktop-ui']
+    branches: ['main', 'experiment/desktop-ui', 'feature/offline-engine']
+  pull_request:
+    branches: ['main']
   workflow_dispatch:
 permissions:
   contents: read

@@ -5,6 +5,7 @@ pub mod response;
 pub mod session;
 pub mod adb;
 pub mod live;
+pub mod simulation;
 pub const MAX_COMMAND: usize = 119;
 pub const MAX_RESPONSE: usize = 512;
 pub const SERVICE_UUID: &str = "7E3A0001-9B4C-4F12-A8D5-6C1E2B3A4D00";
