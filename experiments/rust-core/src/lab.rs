@@ -52,13 +52,13 @@ impl From<Fault> for FaultInput {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
-    Snapshot,
+    Snapshot {},
     PutRule { rule: RuleInput },
     DeleteRule { id: String },
     SetFault { target: String, fault: FaultInput },
     Dispatch { event: Trigger },
-    ClearJournal,
-    Reset,
+    ClearJournal {},
+    Reset {},
 }
 
 pub struct Lab { fleet: Fleet, rules: Vec<RuleInput> }
@@ -83,7 +83,7 @@ impl Lab {
     pub fn execute(&mut self, request: Request) -> Result<Value, String> {
         let mut matched = None;
         match request {
-            Request::Snapshot => {},
+            Request::Snapshot {} => {},
             Request::PutRule { rule } => {
                 self.compile(&rule)?;
                 if let Some(index) = self.rules.iter().position(|r| r.id == rule.id) {
@@ -103,8 +103,8 @@ impl Lab {
                 let entries = self.fleet.dispatch(&event.event(), &rules).map_err(|e| format!("{e:?}"))?;
                 matched = Some(entries.len());
             }
-            Request::ClearJournal => self.fleet.clear_journal(),
-            Request::Reset => *self = Self::default(),
+            Request::ClearJournal {} => self.fleet.clear_journal(),
+            Request::Reset {} => *self = Self::default(),
         }
         Ok(self.snapshot(matched))
     }
@@ -167,7 +167,7 @@ mod tests {
             json!({"op":"dispatch","event":{"kind":"minute","value":1440}}),
             json!({"op":"dispatch","event":{"kind":"hdr","value":"true"}}),
             json!({"op":"snapshot","unexpected":1}),
-        ] { assert!(run(&mut lab,bad).is_err()); }
+        ] { assert!(run(&mut lab,bad.clone()).is_err(), "accepted invalid request: {bad}"); }
         let s = run(&mut lab,json!({"op":"snapshot"})).unwrap();
         assert_eq!(s["rules"][0]["action"]["value"],70);
         assert_eq!(s["devices"][0]["writes"],0);
