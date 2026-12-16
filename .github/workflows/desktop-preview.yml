@@ -22,7 +22,7 @@ jobs:
         with:
           path: ~/.npm
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/package.json', 'desktop/package-lock.json') }}
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - uses: actions/upload-artifact@v4
         with:
           name: npm-lock-${{ runner.os }}-${{ runner.arch }}
@@ -54,9 +54,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
           key: cargo-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Cargo.toml', '**/Cargo.lock') }}
-      - run: cargo test --manifest-path experiments/rust-core/Cargo.toml
+      - run: cargo test --locked --manifest-path experiments/rust-core/Cargo.toml
       - name: Measure event dispatch
-        run: cargo test --release --manifest-path experiments/rust-core/Cargo.toml benchmark_event_dispatch -- --ignored --nocapture
+        run: cargo test --release --locked --manifest-path experiments/rust-core/Cargo.toml benchmark_event_dispatch -- --ignored --nocapture
   windows:
     strategy:
       fail-fast: false
@@ -92,7 +92,7 @@ jobs:
         with:
           path: ~/.npm
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/package.json', 'desktop/package-lock.json') }}
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - uses: actions/upload-artifact@v4
         with:
           name: npm-lock-${{ runner.os }}-${{ runner.arch }}
@@ -105,9 +105,9 @@ jobs:
             ~/.cargo/git
           key: cargo-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Cargo.toml', '**/Cargo.lock') }}
       - name: Native core tests
-        run: cargo test --manifest-path ../experiments/rust-core/Cargo.toml --target ${{ matrix.target }}
+        run: cargo test --locked --manifest-path ../experiments/rust-core/Cargo.toml --target ${{ matrix.target }}
       - name: Native desktop unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
       - name: Build desktop and NSIS installer
         run: npm run tauri build -- --target ${{ matrix.target }} --bundles nsis
       - uses: actions/upload-artifact@v4
@@ -117,6 +117,8 @@ jobs:
             desktop/src-tauri/Cargo.lock
             experiments/rust-core/Cargo.lock
           if-no-files-found: error
+      - name: Verify dependency locks were unchanged
+        run: git diff --exit-code -- package-lock.json src-tauri/Cargo.lock ../experiments/rust-core/Cargo.lock
       - name: Verify PE architecture and prepare distributables
         shell: pwsh
         run: |
