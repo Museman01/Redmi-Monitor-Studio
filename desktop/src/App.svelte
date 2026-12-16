@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { native, diagnose, switchSource, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession } from './device'
-  import type { LiveConnection, Input, Model, Discovery } from './device'
+  import { native, diagnose, switchSource, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession, authorizeSource, vendorProbe } from './device'
+  import type { LiveConnection, Input, Model, Discovery, VendorProbe } from './device'
   import { builtins, picture, presetName, loadPreferences, savePreferences, parsePreferences } from './preferences'
   import type { Theme, Effects, Preset, Preferences } from './preferences'
   import OfflineLab from './OfflineLab.svelte'
@@ -70,6 +70,8 @@
   let retryConnection = $state(false)
   let busy = $state(false)
   let connection = $state<LiveConnection | null>(null)
+  let controlAuthorized=$state(false)
+  let vendor=$state<VendorProbe|null>(null)
   const report = $derived(connection?.report ?? null)
   let message = $state('')
   let requestedSource = $state<Input>('DP')
@@ -133,7 +135,10 @@
   }
 
   function invalidate() {
+    const previous=connection
     connection = null
+    controlAuthorized=false;vendor=null
+    if(native&&previous)void closeSession(previous.session).catch(()=>{})
     message = ''
     error = ''
   }
@@ -149,7 +154,7 @@
     if(!connection || busy)return
     const session=connection.session
     busy=true
-    try {await closeSession(session);invalidate()}
+    try {await closeSession(session);connection=null;controlAuthorized=false;vendor=null;message='';error=''}
     catch(e){invalidate();error=String(e)}
     finally{busy=false}
   }
@@ -162,8 +167,22 @@
     finally { busy = false }
   }
 
+  async function toggleControl(){
+    if(!connection||busy)return
+    busy=true;error=''
+    try{controlAuthorized=await authorizeSource(connection.session,!controlAuthorized)}
+    catch(e){controlAuthorized=false;error=String(e)}
+    finally{busy=false}
+  }
+  async function probeVendor(){
+    if(!connection?.bound||busy)return
+    busy=true;error='';vendor=null
+    try{vendor=await vendorProbe(connection.session)}
+    catch(e){invalidate();error=String(e)}
+    finally{busy=false}
+  }
   async function applySource() {
-    if (demo || busy || !connection?.canSwitch) return
+    if (demo || busy || !connection?.canSwitch || !controlAuthorized) return
     const current = connection
     busy = true
     message = ''
@@ -173,7 +192,7 @@
       current.report = { ...current.report, source: { value: String(id) } }
       message = '固件回读：' + sourceName(id) + '。请确认画面是否已切换。'
     } catch (e) {
-      connection = null
+      invalidate()
       error = String(e) + '。操作结果可能未知，请重新诊断。'
     } finally { busy = false }
   }
@@ -255,14 +274,23 @@
             <dl class="diagnostics">{#each Object.entries(report) as [key, result]}<div><dt>{labels[key] ?? key}</dt><dd>{'value' in result ? result.value || '未返回数据' : result.error}</dd></div>{/each}</dl>
           {/if}
         </section>
+        {#if connection}
+          <section class="panel">
+            <div class="panel-heading"><div><h2>设备绑定与能力</h2><p>ADB 与 BLE 分开验证，不根据名称或地址自动合并。</p></div><span class="tag">{connection.bound?'已取得绑定证据':'仅诊断'}</span></div>
+            <p class="hint">{connection.bound?'已检查设备序列属性，控制前仍将复核；不等同于硬件认证。':'序列属性不可用或不稳定，不开放实机控制。'}</p>
+            <div class="control-row"><span>MTK 平台只读探测</span><button disabled={busy||!connection.bound} onclick={probeVendor}>读取平台信息</button></div>
+            {#if vendor}<dl class="diagnostics"><div><dt>硬件平台</dt><dd>{vendor.hardware?.value||vendor.hardware?.error||'未知'}</dd></div><div><dt>板级平台</dt><dd>{vendor.board?.value||vendor.board?.error||'未知'}</dd></div><div><dt>mitv.service</dt><dd>{vendor.mitv_service?.error?'未知':vendor.mitv_service?.present?'发现安装路径':'未发现安装路径'}</dd></div></dl><p class="hint">包存在不代表厂商接口可调用；不执行写入。</p>{/if}
+          </section>
+        {/if}
         {#if connection?.canSwitch}
           <section class="panel">
             <div class="panel-heading"><div><h2>信号源</h2><p>2025 款 · 实机测试功能</p></div><span class="tag">ADB</span></div>
+            <div class="control-row"><span>本次会话切源权限</span><button disabled={busy} onclick={toggleControl}>{controlAuthorized?'撤销控制权限':'确认授权切源'}</button></div>
             <form class="connect" onsubmit={(event) => { event.preventDefault(); void applySource() }}>
               <label for="live-source">目标输入源</label>
               <div class="connect-row">
                 <select id="live-source" bind:value={requestedSource} disabled={busy}>{#each inputs('2025') as input}<option value={input}>{input}</option>{/each}</select>
-                <button class="primary" type="submit" disabled={busy}>{busy ? '正在执行…' : '切换信号源'}</button>
+                <button class="primary" type="submit" disabled={busy||!controlAuthorized}>{busy ? '正在执行…' : '切换信号源'}</button>
               </div>
             </form>
             {#if message}<p class="hint" role="status">{message}</p>{/if}

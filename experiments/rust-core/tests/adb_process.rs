@@ -42,6 +42,13 @@ fn real_subprocess_roundtrip() {
     let (live, live_report) = LiveDevice::connect("192.0.2.1", exe.clone(), long).unwrap();
     assert_eq!(live_report, report);
     assert!(live.can_switch());
+    assert!(live.has_binding());
+    assert_eq!(live.vendor_probe().unwrap()["mitv_service"]["present"],true);
+    let (unbound,_) = LiveDevice::connect("192.0.2.8",exe.clone(),long).unwrap();
+    assert!(!unbound.has_binding());
+    assert!(!unbound.can_switch());
+    assert!(unbound.switch_source(29).is_err());
+    assert!(unbound.vendor_probe().is_err());
     assert_eq!(live.switch_source(29).unwrap(), 29);
     assert!(live.switch_source(30).is_err());
     assert!(live.switch_source(25).is_err());
