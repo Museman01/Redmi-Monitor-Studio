@@ -1,0 +1,43 @@
+name: Resolve dependency lockfiles
+on:
+  push:
+    branches: ['feature/lockfile-generation']
+    paths: ['.github/workflows/resolve-lockfiles.yml']
+permissions:
+  contents: read
+jobs:
+  lockfiles:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Generate clean dependency locks
+        run: |
+          set -euo pipefail
+          cd desktop
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
+          cd ..
+          cargo generate-lockfile --manifest-path desktop/src-tauri/Cargo.toml
+          cargo generate-lockfile --manifest-path experiments/rust-core/Cargo.toml
+          cargo metadata --manifest-path desktop/src-tauri/Cargo.toml --locked --no-deps --format-version 1 >/dev/null
+          cargo metadata --manifest-path experiments/rust-core/Cargo.toml --locked --no-deps --format-version 1 >/dev/null
+      - name: Emit verified lockfile bytes
+        run: |
+          set -euo pipefail
+          for path in desktop/package-lock.json desktop/src-tauri/Cargo.lock experiments/rust-core/Cargo.lock; do
+            echo "RMS_LOCK_BEGIN $path"
+            base64 -w 100 "$path" | sed 's/^/RMS_LOCK_DATA /'
+            echo "RMS_LOCK_END $path"
+            sha256sum "$path"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resolved-lockfiles
+          path: |
+            desktop/package-lock.json
+            desktop/src-tauri/Cargo.lock
+            experiments/rust-core/Cargo.lock
+          if-no-files-found: error
