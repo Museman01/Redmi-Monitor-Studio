@@ -59,3 +59,7 @@ The real device page can list existing IPv4 TCP ADB entries and legacy tabular m
 ## Experimental BLE diagnostic (Windows)
 
 The real-device page can explicitly scan the first Bluetooth adapter for a compatible custom MonitorSwitch GATT service, select a candidate and authenticate/read state. A compatible monitor-side companion must already be installed/configured by the user; no APK/JAR is bundled or deployed. Discovery is bounded, uses the service UUID, and stops before connecting. AUTH and STATE are the only commands exposed by the native UI, and the connection is closed after the probe. The token is not persisted or logged. The UUID/address are not cryptographic identity and the user must recognize the target. Actual BLE link encryption, MTU, notification timing and hardware interoperability remain to be verified. Core tests cover framed brightness/volume requests and readback failure; physical brightness/volume writes are not exposed yet.
+
+## Picture control contract
+
+The Rust core includes a firmware-scoped typed picture-control layer with dynamic capability/range validation, SDR/HDR and input context binding, preflight validation, per-setting readback and partial completion reporting. It has no concrete MTK transport or physical writes yet. See [picture control notes](../docs/PICTURE_CONTROL.md).
