@@ -63,3 +63,7 @@ The real-device page can explicitly scan the first Bluetooth adapter for a compa
 ## Picture control contract
 
 The Rust core includes a firmware-scoped typed picture-control layer with dynamic capability/range validation, SDR/HDR and input context binding, preflight validation, per-setting readback and partial completion reporting. It has no concrete MTK transport or physical writes yet. See [picture control notes](../docs/PICTURE_CONTROL.md).
+
+## Device binding and platform evidence
+
+ADB diagnosis now requires a stable, non-placeholder ro.serialno property to enable the existing source operation. The property is kept in memory, not displayed or persisted; it is rechecked with model and firmware fingerprint before writes/readbacks. This is additional binding evidence, not a cryptographic identity or proof of globally unique serial. A new session needs explicit source-control authorization. Native ADB and BLE operations share an exclusive gate and never fail over automatically. The bound ADB session can explicitly inspect ro.hardware, ro.board.platform and whether pm path mitv.service reports a package path; this does not establish callable MTK capabilities. BLE remains independent read-only diagnostics. The app still does not have a verified multi-transport physical identity registry or MTK write backend.
