@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod foreground;
 mod display_query;
+mod ble;
 use foreground::Observer;
 use redmi_wire_core::{live::LiveDevice, lab::Request, lab_store::LabStore};
 use serde_json::{json, Value};
@@ -94,6 +95,29 @@ async fn windows_displays() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(display_query::query).await.map_err(|e| e.to_string())?
 }
 
+// Serialize explicit BLE diagnostics; no background scanner or persistent connection.
+#[derive(Default)]
+struct BleBusy(std::sync::atomic::AtomicBool);
+struct BleGuard<'a>(&'a std::sync::atomic::AtomicBool);
+impl Drop for BleGuard<'_> {
+    fn drop(&mut self) { self.0.store(false,std::sync::atomic::Ordering::Release); }
+}
+fn ble_guard(busy:&BleBusy)->Result<BleGuard<'_>,String> {
+    busy.0.compare_exchange(false,true,std::sync::atomic::Ordering::AcqRel,std::sync::atomic::Ordering::Acquire)
+        .map_err(|_|"A BLE diagnostic is already running".to_string())?;
+    Ok(BleGuard(&busy.0))
+}
+#[tauri::command]
+async fn scan_ble(busy:tauri::State<'_,BleBusy>)->Result<Value,String> {
+    let _guard=ble_guard(busy.inner())?;
+    ble::scan().await
+}
+#[tauri::command]
+async fn probe_ble(address:String,token:String,busy:tauri::State<'_,BleBusy>)->Result<Value,String> {
+    let _guard=ble_guard(busy.inner())?;
+    ble::probe(address,token).await
+}
+
 fn window_shortcut() -> Shortcut {
     Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyM)
 }
@@ -126,6 +150,7 @@ fn set_window_shortcut(app: tauri::AppHandle, enabled: bool) -> Result<bool, Str
 fn main() {
     tauri::Builder::default()
         .manage(Shared::default())
+        .manage(BleBusy::default())
         .manage(ForegroundObserver::default())
         .plugin(tauri_plugin_global_shortcut::Builder::new()
             .with_handler(|app, shortcut, event| {
@@ -162,7 +187,7 @@ fn main() {
             tray.build(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays])
+        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }

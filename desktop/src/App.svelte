@@ -5,6 +5,7 @@
   import type { Theme, Effects, Preset, Preferences } from './preferences'
   import OfflineLab from './OfflineLab.svelte'
   import DisplayStatus from './DisplayStatus.svelte'
+  import BleDiagnostic from './BleDiagnostic.svelte'
 
   const pages = [
     ['overview', '概览', 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
@@ -270,6 +271,7 @@
         {:else if connection}
           <p class="hint">当前设备身份或信号源状态未满足控制条件，仅开放诊断。</p>
         {/if}
+        <BleDiagnostic disabled={busy}/>
         <p class="hint">亮度、音量和高级画质的实机控制尚未接入；可在演示模式体验。</p>
       {:else if page === 'overview'}
         <section class="panel hero">
