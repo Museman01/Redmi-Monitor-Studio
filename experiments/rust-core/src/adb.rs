@@ -54,12 +54,37 @@ fn read_bounded(mut file: std::fs::File) -> Result<Vec<u8>, AdbError> {
     if data.len() as u64 > MAX_OUTPUT { Err(AdbError::OutputLimit) } else { Ok(data) }
 }
 
+// A Windows process handle signals immediately on exit. Keep a bounded
+// timeout slice for output-size checks while avoiding periodic 10 ms wakeups.
+#[cfg(windows)]
+fn wait_slice(child: &std::process::Child, remaining: Duration) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Threading::WaitForSingleObject};
+    let millis=remaining.as_millis().min(50) as u32;
+    match unsafe { WaitForSingleObject(child.as_raw_handle(), millis.max(1)) } {
+        WAIT_OBJECT_0 | WAIT_TIMEOUT => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+#[cfg(not(windows))]
+fn wait_slice(_child: &std::process::Child, remaining: Duration) -> std::io::Result<()> {
+    thread::sleep(remaining.min(Duration::from_millis(10)));
+    Ok(())
+}
 fn run(executable: &Path, args: &[&str], timeout: Duration) -> Result<String, AdbError> {
     // Temporary files avoid pipe deadlock when adb starts a persistent server.
     let out = tempfile::tempfile()?;
     let err = tempfile::tempfile()?;
-    let mut child = Command::new(executable).args(args).stdin(Stdio::null())
-        .stdout(Stdio::from(out.try_clone()?)).stderr(Stdio::from(err.try_clone()?)).spawn()?;
+    let mut command = Command::new(executable);
+    command.args(args).stdin(Stdio::null())
+        .stdout(Stdio::from(out.try_clone()?)).stderr(Stdio::from(err.try_clone()?));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command.spawn()?;
     let start = Instant::now();
     let status = loop {
         let status = child.try_wait();
@@ -68,7 +93,9 @@ fn run(executable: &Path, args: &[&str], timeout: Duration) -> Result<String, Ad
             Ok(None) if start.elapsed() < timeout => {
                 match (out.metadata(), err.metadata()) {
                     (Ok(a), Ok(b)) if a.len() <= MAX_OUTPUT && b.len() <= MAX_OUTPUT => {
-                        thread::sleep(Duration::from_millis(10));
+                        if let Err(e)=wait_slice(&child,timeout.saturating_sub(start.elapsed())) {
+                            let _=child.kill();let _=child.wait();return Err(e.into());
+                        }
                     }
                     (Ok(_), Ok(_)) => {
                         let _ = child.kill(); let _ = child.wait();

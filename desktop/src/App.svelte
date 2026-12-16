@@ -30,7 +30,7 @@
   let shortcutBusy = $state(false)
   let shortcutMessage = $state('')
   $effect(() => {
-    if (native) void shortcutEnabled().then(value => shortcut = value).catch(() => {})
+    if (native && demo && page === 'settings') void shortcutEnabled().then(value => shortcut = value).catch(() => {})
   })
   async function toggleShortcut() {
     if (!native || shortcutBusy) return
@@ -65,8 +65,12 @@
     const timer = window.setTimeout(flushPreferences, 180)
     return () => window.clearTimeout(timer)
   })
+  let visible = $state(document.visibilityState !== 'hidden')
   $effect(() => {
-    const hidden = () => {if(document.visibilityState==='hidden')flushPreferences()}
+    const hidden = () => {
+      visible=document.visibilityState!=='hidden'
+      if(!visible)flushPreferences()
+    }
     window.addEventListener('pagehide', flushPreferences)
     document.addEventListener('visibilitychange', hidden)
     return () => {
@@ -229,7 +233,7 @@
   </svg>
 {/snippet}
 
-<div class="shell" data-theme={theme} data-effects={effects}>
+<div class="shell" data-theme={theme} data-effects={effects} data-visible={visible}>
   <aside class="rail">
     <div class="brand"><span class="mark">{@render icon(pages[1][2])}</span><div><strong>Monitor Studio</strong><small>显示器管理</small></div></div>
     <nav aria-label="主导航">

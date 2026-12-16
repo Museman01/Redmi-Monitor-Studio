@@ -1,0 +1,139 @@
+param(
+    [Parameter(Mandatory=$true)][string]$Exe,
+    [ValidateRange(5,120)][int]$SampleSeconds=60,
+    [ValidateRange(1,30)][int]$SettleSeconds=5,
+    [string]$Output="native-performance.json"
+)
+$ErrorActionPreference='Stop'
+$exePath=(Resolve-Path $Exe).Path
+$outputPath=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
+if ([IO.Path]::GetExtension($exePath) -ne '.exe') { throw 'Expected a desktop EXE' }
+# Refuse to measure a second instance. Never stop existing user processes.
+$name=[IO.Path]::GetFileNameWithoutExtension($exePath)
+if (Get-Process -Name $name -ErrorAction SilentlyContinue) { throw 'Close the existing desktop process before measurement.' }
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class RmsMeasureWindow {
+ [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+ [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hwnd,int command);
+}
+'@
+$profile=Join-Path ([IO.Path]::GetTempPath()) ("rms-measure-"+[guid]::NewGuid().ToString('N'))
+$oldProfile=[Environment]::GetEnvironmentVariable('WEBVIEW2_USER_DATA_FOLDER','Process')
+$root=$null
+$hwnd=[IntPtr]::Zero
+$logical=[Environment]::ProcessorCount
+$report=[ordered]@{
+ schema=1; status='incomplete'; executable=[IO.Path]::GetFileName($exePath)
+ sha256=(Get-FileHash $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+ os=[Environment]::OSVersion.VersionString; logicalProcessors=$logical
+ sampleSeconds=$SampleSeconds; settleSeconds=$SettleSeconds
+ startupVisibleMs=$null; restoreVisibleMs=$null
+ phases=@(); error=$null
+}
+function Get-TreeSample([int]$RootId) {
+    $table=@(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CreationDate)
+    $ids=[System.Collections.Generic.HashSet[int]]::new()
+    [void]$ids.Add($RootId)
+    do {
+        $changed=$false
+        foreach($row in $table) {
+            if($ids.Contains([int]$row.ParentProcessId) -and $ids.Add([int]$row.ProcessId)){$changed=$true}
+        }
+    } while($changed)
+    $entries=@()
+    $unreadable=0
+    foreach($idValue in $ids) {
+        try {
+            $p=Get-Process -Id $idValue -ErrorAction Stop
+            $entries+= [pscustomobject]@{
+                key=("$($p.Id):"+$p.StartTime.ToUniversalTime().Ticks)
+                name=$p.ProcessName; cpu=[double]$p.TotalProcessorTime.TotalSeconds
+                privateBytes=[long]$p.PrivateMemorySize64; workingBytes=[long]$p.WorkingSet64
+            }
+        }catch{$unreadable++}
+    }
+    if(-not ($entries | Where-Object {$_.key.StartsWith("$($RootId):")})){throw 'Desktop process exited or was unreadable.'}
+    return [pscustomobject]@{at=[Diagnostics.Stopwatch]::GetTimestamp(); entries=$entries; unreadable=$unreadable}
+}
+function Wait-Visibility([IntPtr]$Handle,[bool]$Visible) {
+    $watch=[Diagnostics.Stopwatch]::StartNew()
+    while($watch.Elapsed.TotalSeconds -lt 10){
+        if([RmsMeasureWindow]::IsWindowVisible($Handle) -eq $Visible){return $watch.ElapsedMilliseconds}
+        Start-Sleep -Milliseconds 50
+    }
+    throw 'Window visibility change timed out.'
+}
+function Measure-Phase([string]$Phase,[int]$RootId){
+    Start-Sleep -Seconds $SettleSeconds
+    $a=Get-TreeSample $RootId
+    Start-Sleep -Seconds $SampleSeconds
+    $b=Get-TreeSample $RootId
+    $elapsed=($b.at-$a.at)/[double][Diagnostics.Stopwatch]::Frequency
+    $before=@{}; foreach($e in $a.entries){$before[$e.key]=$e}
+    $after=@{}; foreach($e in $b.entries){$after[$e.key]=$e}
+    $cpu=0.0; $matched=0
+    foreach($e in $b.entries){
+        if($before.ContainsKey($e.key)){
+            $cpu += [Math]::Max(0,$e.cpu-$before[$e.key].cpu);$matched++
+        }
+    }
+    $stable=($matched -eq $a.entries.Count -and $matched -eq $b.entries.Count -and $a.unreadable -eq 0 -and $b.unreadable -eq 0)
+    $wv=@($b.entries | Where-Object {$_.name -eq 'msedgewebview2'}).Count
+    if($wv -eq 0){throw 'WebView2 descendants not observed; process tree incomplete.'}
+    return [ordered]@{
+        phase=$Phase; seconds=[Math]::Round($elapsed,3)
+        processes=$b.entries.Count; webviewProcesses=$wv
+        privateMiB=[Math]::Round((($b.entries|Measure-Object privateBytes -Sum).Sum/1MB),2)
+        workingSetMiB=[Math]::Round((($b.entries|Measure-Object workingBytes -Sum).Sum/1MB),2)
+        cpuPercentMachineLowerBound=[Math]::Round(100*$cpu/$elapsed/$logical,4)
+        cpuStableProcessSet=$stable; unreadableAtStart=$a.unreadable; unreadableAtEnd=$b.unreadable
+        processNames=@($b.entries|Group-Object name|ForEach-Object{[ordered]@{name=$_.Name;count=$_.Count}})
+    }
+}
+try {
+    [Environment]::SetEnvironmentVariable('WEBVIEW2_USER_DATA_FOLDER',$profile,'Process')
+    $watch=[Diagnostics.Stopwatch]::StartNew()
+    $root=Start-Process -FilePath $exePath -PassThru
+    while($watch.Elapsed.TotalSeconds -lt 30){
+        $root.Refresh()
+        if($root.HasExited){throw 'Desktop process exited during startup.'}
+        $hwnd=$root.MainWindowHandle
+        if($hwnd -ne [IntPtr]::Zero -and [RmsMeasureWindow]::IsWindowVisible($hwnd)){break}
+        Start-Sleep -Milliseconds 50
+    }
+    if($hwnd -eq [IntPtr]::Zero -or -not [RmsMeasureWindow]::IsWindowVisible($hwnd)){throw 'Visible main window not found.'}
+    $report.startupVisibleMs=$watch.ElapsedMilliseconds
+    $report.phases+= (Measure-Phase 'visible' $root.Id)
+    [void][RmsMeasureWindow]::ShowWindowAsync($hwnd,0)
+    [void](Wait-Visibility $hwnd $false)
+    $report.phases+= (Measure-Phase 'hidden' $root.Id)
+    [void][RmsMeasureWindow]::ShowWindowAsync($hwnd,9)
+    $report.restoreVisibleMs=Wait-Visibility $hwnd $true
+    $report.phases+= (Measure-Phase 'restored' $root.Id)
+    $report.status='ok'
+}catch{
+    $report.error=$_.Exception.Message
+    throw
+}finally{
+    [Environment]::SetEnvironmentVariable('WEBVIEW2_USER_DATA_FOLDER',$oldProfile,'Process')
+    if($null -ne $root){
+        try{
+            $root.Refresh()
+            if(-not $root.HasExited){
+                if($hwnd -ne [IntPtr]::Zero){[void][RmsMeasureWindow]::ShowWindowAsync($hwnd,9)}
+                [void]$root.CloseMainWindow()
+                if(-not $root.WaitForExit(5000)){$root.Kill();[void]$root.WaitForExit(5000)}
+            }
+        }catch{Write-Warning "Measurement process cleanup: $_"}
+    }
+    # Only our randomly named profile. No shared WebView2/ADB process termination.
+    if(Test-Path -LiteralPath $profile){
+        try{Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction Stop}catch{Write-Warning 'Temporary WebView2 profile still in use.'}
+    }
+    $dir=Split-Path -Parent $outputPath
+    if($dir){New-Item -ItemType Directory -Force -Path $dir|Out-Null}
+    $report|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $outputPath -Encoding utf8
+    Get-Content -LiteralPath $outputPath
+}
