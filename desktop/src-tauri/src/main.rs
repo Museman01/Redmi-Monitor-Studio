@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod foreground;
+mod time_observer;
 mod display_query;
 mod ble;
 use foreground::Observer;
@@ -159,6 +160,21 @@ async fn apply_ble(address:String,token:String,change:Value,confirmed:bool,busy:
     ble::apply(address,token,change).await
 }
 
+type ClockObserver=Arc<Mutex<time_observer::TimeObserver>>;
+#[tauri::command]
+fn time_status(state:tauri::State<'_,ClockObserver>)->Result<Value,String>{
+    state.lock().map_err(|_|"Time observer lock failed")?.status()
+}
+#[tauri::command]
+async fn set_time_observer(enabled:bool,state:tauri::State<'_,ClockObserver>,
+    lab:tauri::State<'_,Arc<Mutex<LabStore>>>)->Result<Value,String>{
+    let observer=Arc::clone(state.inner());
+    let lab=Arc::clone(lab.inner());
+    tauri::async_runtime::spawn_blocking(move||{
+        observer.lock().map_err(|_|"Time observer lock failed")?.set_enabled(enabled,lab)
+    }).await.map_err(|e|e.to_string())?
+}
+
 fn window_shortcut() -> Shortcut {
     Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyM)
 }
@@ -193,6 +209,7 @@ fn main() {
         .manage(Shared::default())
         .manage(DeviceBusy::default())
         .manage(ForegroundObserver::default())
+        .manage(ClockObserver::default())
         .plugin(tauri_plugin_global_shortcut::Builder::new()
             .with_handler(|app, shortcut, event| {
                 if shortcut == &window_shortcut() && event.state() == ShortcutState::Pressed {
@@ -228,7 +245,7 @@ fn main() {
             tray.build(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble, apply_ble])
+        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble, apply_ble, time_status, set_time_observer])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }

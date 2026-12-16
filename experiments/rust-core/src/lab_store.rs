@@ -1,5 +1,5 @@
 //! Durable virtual rules only; no physical endpoints, journal or execution state.
-use crate::lab::{Lab, Request, MAX_RULE_DOCUMENT_BYTES};
+use crate::lab::{Lab, Request, Trigger, MAX_RULE_DOCUMENT_BYTES};
 use serde_json::Value;
 use std::{fs::{self, File}, io::{Read, Write}, path::{Path, PathBuf}};
 
@@ -35,6 +35,10 @@ impl LabStore {
             Err(e) => Some(e),
         };
         Self { lab, path, warning }
+    }
+    /// No configuration write and no full snapshot allocation.
+    pub fn dispatch_event(&mut self, event: Trigger) -> Result<usize, String> {
+        self.lab.dispatch_event(event)
     }
     pub fn execute(&mut self, request: Request) -> Result<Value, String> {
         let changes_rules = matches!(&request, Request::PutRule { .. } | Request::DeleteRule { .. } |
@@ -80,6 +84,26 @@ mod tests {
         run(&mut s,json!({"op":"reset"})).unwrap();
         let v = run(&mut LabStore::open(path),json!({"op":"snapshot"})).unwrap();
         assert_eq!(v["rules"].as_array().unwrap().len(),0);
+    }
+    #[test]
+    fn time_dispatch_without_file_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rules.json");
+        let mut s = LabStore::open(path.clone());
+        let mut rule = put();
+        rule["rule"]["trigger"] = json!({"kind":"minute","value":1380});
+        run(&mut s,rule).unwrap();
+        // A directory cannot be replaced by the normal atomic rules-file save.
+        // Dispatch must still succeed without touching this path.
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert_eq!(s.dispatch_event(Trigger::Minute(1379)).unwrap(),0);
+        assert_eq!(s.dispatch_event(Trigger::Minute(1380)).unwrap(),1);
+        assert!(s.dispatch_event(Trigger::Minute(1440)).is_err());
+        let v=run(&mut s,json!({"op":"snapshot"})).unwrap();
+        assert_eq!(v["devices"][0]["state"]["backlight"],85);
+        assert_eq!(v["journal"].as_array().unwrap().len(),1);
+        assert!(path.is_dir());
     }
     #[test]
     fn failed_save_preserves_in_memory_rules() {

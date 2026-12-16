@@ -24,3 +24,7 @@ export const statusNames: Record<JournalEntry['status'],string> = {
 export type ForegroundStatus = {active:boolean;supported:boolean;latest:string|null;changes:number;dispatched:number;dropped:number;error:string|null}
 export function foregroundStatus():Promise<ForegroundStatus> {return invoke('foreground_status')}
 export function setForegroundObserver(enabled:boolean):Promise<ForegroundStatus> {return invoke('set_foreground_observer',{enabled})}
+
+export type TimeStatus={active:boolean;supported:boolean;minute:number|null;ticks:number;matched:number;dropped:number;error:string|null}
+export function timeStatus():Promise<TimeStatus>{return invoke('time_status')}
+export function setTimeObserver(enabled:boolean):Promise<TimeStatus>{return invoke('set_time_observer',{enabled})}

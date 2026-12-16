@@ -102,6 +102,19 @@ impl Lab {
         self.rules = next.rules;
         Ok(())
     }
+    /// Event adapters do not need to serialize the full UI snapshot.
+    pub fn dispatch_event(&mut self, event: Trigger) -> Result<usize, String> {
+        let event = event.event();
+        if !event.valid() { return Err("Invalid event".into()); }
+        if let Event::Minute(minute) = &event {
+            if !self.rules.iter().any(|r| r.enabled && matches!(&r.trigger, Trigger::Minute(v) if v == minute)) {
+                return Ok(0);
+            }
+        }
+        let rules = self.rules.iter().map(|r| self.compile(r)).collect::<Result<Vec<_>, _>>()?;
+        let entries = self.fleet.dispatch(&event, &rules).map_err(|e| format!("{e:?}"))?;
+        Ok(entries.len())
+    }
     pub fn execute(&mut self, request: Request) -> Result<Value, String> {
         let mut matched = None;
         match request {
@@ -121,9 +134,7 @@ impl Lab {
             }
             Request::SetFault { target, fault } => self.fleet.set_fault(&target, fault.into()).map_err(|e| format!("{e:?}"))?,
             Request::Dispatch { event } => {
-                let rules = self.rules.iter().map(|r| self.compile(r)).collect::<Result<Vec<_>, _>>()?;
-                let entries = self.fleet.dispatch(&event.event(), &rules).map_err(|e| format!("{e:?}"))?;
-                matched = Some(entries.len());
+                matched = Some(self.dispatch_event(event)?);
             }
             Request::ClearJournal {} => self.fleet.clear_journal(),
             Request::ImportRules { document } => self.import_rules(&document)?,

@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { native, sourceName } from './device'
-  import { execute, faultNames, statusNames, foregroundStatus, setForegroundObserver } from './lab'
-  import type { Action, Fault, Request, Rule, Snapshot, Trigger, ForegroundStatus } from './lab'
+  import { execute, faultNames, statusNames, foregroundStatus, setForegroundObserver, timeStatus, setTimeObserver } from './lab'
+  import type { Action, Fault, Request, Rule, Snapshot, Trigger, ForegroundStatus, TimeStatus } from './lab'
 
   let data = $state<Snapshot | null>(null)
   let observer = $state<ForegroundStatus | null>(null)
+  let clock = $state<TimeStatus | null>(null)
   let busy = $state(false)
   let error = $state('')
   let draft = $state<Rule>({id:'hdr-brightness',target:'virtual-2025',enabled:true,priority:10,
@@ -27,10 +28,18 @@
   function actionText(a: Action): string {
     return a.kind === 'source' ? '信号源 '+sourceName(a.value) : (a.kind === 'volume' ? '音量 ' : '亮度 ')+a.value+'%'
   }
+  function formatMinute(minute:number):string {
+    return String(Math.floor(minute/60)).padStart(2,'0')+':'+String(minute%60).padStart(2,'0')
+  }
+  function parseMinute(text:string):number|null {
+    if(!/^\d{2}:\d{2}$/.test(text))return null
+    const [h,m]=text.split(':').map(Number)
+    return h<24&&m<60?h*60+m:null
+  }
   function triggerText(t: Trigger): string {
     if(t.kind === 'hdr') return t.value ? 'HDR 开启' : 'HDR 关闭'
     if(t.kind === 'foreground_app') return '应用 '+t.value
-    return String(Math.floor(t.value/60)).padStart(2,'0')+':'+String(t.value%60).padStart(2,'0')
+    return formatMinute(t.value)
   }
   async function run(request: Request) {
     if(!native || busy) return
@@ -61,9 +70,19 @@
     busy=true; error=''
     try {
       observer = enabled === undefined ? await foregroundStatus() : await setForegroundObserver(enabled)
+      clock = await timeStatus()
       data = await execute({op:'snapshot'})
     } catch(e) { error=String(e) }
     finally { busy=false }
+  }
+  async function refreshClock(enabled?:boolean) {
+    if(!native||busy)return
+    busy=true;error=''
+    try{
+      clock=enabled===undefined?await timeStatus():await setTimeObserver(enabled)
+      data=await execute({op:'snapshot'})
+    }catch(e){error=String(e)}
+    finally{busy=false}
   }
   onMount(() => { if(native) void refreshObserver() })
 </script>
@@ -105,7 +124,7 @@
           {:else if draft.trigger.kind === 'foreground_app'}
             <label>应用名称<input required maxlength="128" bind:value={draft.trigger.value}/></label>
           {:else}
-            <label>分钟（0–1439）<input required type="number" min="0" max="1439" step="1" bind:value={draft.trigger.value}/></label>
+            <label>每日时间<input required type="time" step="60" value={formatMinute(draft.trigger.value)} oninput={e=>{const v=parseMinute(e.currentTarget.value);if(v!==null)draft.trigger={kind:'minute',value:v}}}/></label>
           {/if}
           <label>操作<select value={draft.action.kind} onchange={e=>{const kind=e.currentTarget.value as Action['kind'];draft.action={kind,value:kind==='source'?29:65}}}><option value="backlight">亮度</option><option value="volume">音量</option><option value="source">信号源</option></select></label>
           {#if draft.action.kind === 'source'}
@@ -126,6 +145,13 @@
           <p class="hint">监听：{observer.active?'运行中':'未开启'} · 当前应用：{observer.latest??'未知'} · 变化 {observer.changes} 次 · 已分发 {observer.dispatched} 次 · 丢弃 {observer.dropped} 次</p>
           {#if observer.error}<p class="error" role="alert">{observer.error}</p>{/if}
         {/if}
+        <h3>时间触发</h3>
+        <p class="hint">使用 Windows 本地时间，每分钟检查一次。默认关闭，仅执行模拟规则；不补跑错过的时间。</p>
+        <div class="lab-reset"><button disabled={!clock?.supported} onclick={()=>refreshClock(!clock?.active)}>{clock?.active?'停止时间触发':'启用时间触发'}</button><button onclick={()=>refreshClock()}>刷新时间状态</button></div>
+        {#if clock}
+          <p class="hint">{clock.active?'运行中':'已停止'} · 最近读取：{clock.minute===null?'未知':formatMinute(clock.minute)} · 检查 {clock.ticks} 次 · 匹配操作 {clock.matched} 条 · 丢弃 {clock.dropped} 次</p>
+          {#if clock.error}<p class="error" role="alert">{clock.error}</p>{/if}
+        {/if}
         <h3>事件与故障</h3>
         <form class="lab-form" onsubmit={e=>{e.preventDefault();void run({op:'set_fault',target:faultTarget,fault})}}>
           <label>故障目标<select bind:value={faultTarget}>{#each devices as d}<option value={d.id}>{d.model}</option>{/each}</select></label>
@@ -139,7 +165,7 @@
           {:else if event.kind==='foreground_app'}
             <label>事件应用<input required maxlength="128" bind:value={event.value}/></label>
           {:else}
-            <label>事件分钟<input required type="number" min="0" max="1439" step="1" bind:value={event.value}/></label>
+            <label>事件时间<input required type="time" step="60" value={formatMinute(event.value)} oninput={e=>{const v=parseMinute(e.currentTarget.value);if(v!==null)event={kind:'minute',value:v}}}/></label>
           {/if}
           <button class="primary" type="submit">触发事件</button>
         </form>
