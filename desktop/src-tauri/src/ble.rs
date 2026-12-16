@@ -1,4 +1,5 @@
-//! User-initiated BLE discovery and read-only companion diagnostic.
+//! User-initiated BLE discovery, diagnostics and explicit one-shot numeric controls.
+use redmi_wire_core::gatt::NumericChange;
 use serde_json::Value;
 
 #[cfg(windows)]
@@ -6,7 +7,13 @@ pub async fn scan() -> Result<Value,String> { platform::scan().await }
 #[cfg(not(windows))]
 pub async fn scan() -> Result<Value,String> { Err("BLE diagnostic is Windows-only".into()) }
 #[cfg(windows)]
-pub async fn probe(address:String, token:String) -> Result<Value,String> { platform::probe(address,token).await }
+pub async fn probe(address:String, token:String) -> Result<Value,String> { platform::transact(address,token,None).await }
+#[cfg(windows)]
+pub async fn apply(address:String,token:String,change:NumericChange)->Result<Value,String>{
+    platform::transact(address,token,Some(change)).await
+}
+#[cfg(not(windows))]
+pub async fn apply(_address:String,_token:String,_change:NumericChange)->Result<Value,String>{Err("BLE control is Windows-only".into())}
 #[cfg(not(windows))]
 pub async fn probe(_address:String,_token:String) -> Result<Value,String> { Err("BLE diagnostic is Windows-only".into()) }
 
@@ -17,7 +24,7 @@ mod platform {
         platform::{Manager, Adapter, Peripheral}};
     use futures_util::{Stream, StreamExt, FutureExt};
     use redmi_wire_core::{encode, Command, MAX_COMMAND, SERVICE_UUID, COMMAND_UUID, RESPONSE_UUID,
-        control::{Backend, State}, gatt::ReplyFrame, session::{Exchange, Session}};
+        control::{Backend, State}, gatt::{ReplyFrame,apply_numeric,NumericError}, session::{Exchange, Session}};
     use serde_json::json;
     use std::{future::Future, pin::Pin, time::Duration};
     use tokio::time::{sleep,timeout};
@@ -121,7 +128,8 @@ mod platform {
         json!({"source":state.source.map(|s|s as u8),"volume":state.volume,
             "backlight":state.backlight,"muted":state.muted})
     }
-    pub async fn probe(address:String,token:String)->Result<Value,String> {
+    pub async fn transact(address:String,token:String,change:Option<NumericChange>)->Result<Value,String> {
+        if change.is_some_and(|c|!c.valid()){return Err("Invalid numeric control range".into())}
         if address.len()>64 || encode(Command::Auth(&token)).is_err() {
             return Err("Invalid address or companion authentication token".into());
         }
@@ -135,18 +143,27 @@ mod platform {
         let result=async {
             step("Connect",p.connect()).await?;
             let link=prepare(&p).await?;
-            // Protocol AUTH and STATE only. No physical display-setting write.
+            // Only explicit absolute numeric changes; never arbitrary commands or source switching.
             tauri::async_runtime::spawn_blocking(move||{
                 let mut session=Session::new(link);
                 session.authenticate(&token).map_err(|_|"Companion authentication failed")?;
-                let state=session.read_state().map_err(|_|"Companion state read failed")?;
+                let state=match change{
+                    None=>session.read_state().map_err(|_|"Companion state read failed".to_string())?,
+                    Some(change)=>apply_numeric(session,change).map_err(|e|match e{
+                        NumericError::Invalid=>"Invalid numeric control range".into(),
+                        NumericError::Unsupported=>"Companion did not report this parameter; no write issued".into(),
+                        NumericError::Stale{actual}=>format!("Parameter changed to {actual}; refresh before applying. No write issued."),
+                        NumericError::NotConfirmed=>"Write not confirmed; refresh state before another operation".into(),
+                        NumericError::Session(_)=>"BLE operation failed; result may be unknown. Refresh state before another operation.".into(),
+                    })?,
+                };
                 Ok::<Value,String>(state_json(state))
             }).await.map_err(|_|"BLE diagnostic task failed".to_string())?
         }.await;
         let cleanup=step("Disconnect",p.disconnect()).await;
         match (result,cleanup) {
             (Ok(state),Ok(()))=>Ok(state),
-            (Ok(_),Err(_))=>Err("State received, but disconnect failed; check Bluetooth connection".into()),
+            (Ok(_),Err(_))=>Err("State received, but disconnect failed; operation may have applied. Check Bluetooth connection and refresh.".into()),
             (Err(e),_)=>Err(e),
         }
     }

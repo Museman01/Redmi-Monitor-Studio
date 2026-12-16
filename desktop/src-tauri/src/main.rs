@@ -150,6 +150,15 @@ async fn probe_ble(address:String,token:String,busy:tauri::State<'_,DeviceBusy>)
     ble::probe(address,token).await
 }
 
+#[tauri::command]
+async fn apply_ble(address:String,token:String,change:Value,confirmed:bool,busy:tauri::State<'_,DeviceBusy>)->Result<Value,String>{
+    if !confirmed{return Err("Explicit experimental control confirmation required".into())}
+    let change:redmi_wire_core::gatt::NumericChange=serde_json::from_value(change).map_err(|_|"Invalid BLE control request")?;
+    if !change.valid(){return Err("Invalid numeric control range".into())}
+    let _guard=device_guard(busy.inner())?;
+    ble::apply(address,token,change).await
+}
+
 fn window_shortcut() -> Shortcut {
     Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyM)
 }
@@ -219,7 +228,7 @@ fn main() {
             tray.build(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble])
+        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble, apply_ble])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }
