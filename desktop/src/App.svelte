@@ -3,6 +3,8 @@
   import type { LiveConnection, Input, Model } from './device'
   import { builtins, picture, presetName, loadPreferences, savePreferences, parsePreferences } from './preferences'
   import type { Theme, Effects, Preset, Preferences } from './preferences'
+  import OfflineLab from './OfflineLab.svelte'
+  import DisplayStatus from './DisplayStatus.svelte'
 
   const pages = [
     ['overview', '概览', 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
@@ -296,6 +298,7 @@
       {:else if page === 'system'}
         <section class="panel"><div class="panel-heading"><div><h2>设备信息</h2><p>演示型号 · {device.model}</p></div><button onclick={() => { invalidate(); demo = false }}>实际诊断</button></div><dl class="diagnostics"><div><dt>EDID</dt><dd>{device.model === '2025' ? 'XMI27B3' : 'XMI3009'}</dd></div><div><dt>系统 UI</dt><dd>未读取</dd></div><div><dt>固件</dt><dd>未读取</dd></div></dl></section>
         <section class="panel"><div class="panel-heading"><div><h2>原生 4K UI</h2><p>系统合成分辨率与缩放</p></div><span class="tag">研究中</span></div><p class="hint">通过实机显示管线验证后再开放此功能。</p></section>
+        <DisplayStatus/>
       {:else if page === 'automation'}
         <section class="panel"><div class="panel-heading"><div><h2>场景预设</h2><p>模拟应用不同的画质组合</p></div></div><div class="preset-list">{#each allPresets as p}<button class:selected={selectedPreset === p.name} onclick={() => preset(p.name)}>{p.name}</button>{/each}</div><p class="hint">当前：{selectedPreset}</p>
           <form class="connect" onsubmit={event => { event.preventDefault(); addPreset() }}>
@@ -307,6 +310,7 @@
             <div class="control-row"><span>{p.name}</span><button aria-label={'删除预设 '+p.name} onclick={() => deletePreset(p.name)}>删除</button></div>
           {/each}
           <p class="hint">真实 HDR 联动及应用检测待接入。</p></section>
+        <OfflineLab/>
       {:else}
         <section class="panel controls"><div class="panel-heading"><div><h2>外观</h2><p>界面主题与设备预览</p></div></div><div class="control-row"><label for="theme">主题</label><select id="theme" bind:value={theme}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div><div class="control-row"><label for="effects">视觉效果</label><select id="effects" bind:value={effects}><option value="glass">轻量玻璃（默认）</option><option value="lite">低开销模式</option></select></div><p class="hint">低开销模式关闭实时模糊与过渡动画，保留明确的选中和按压状态。</p><div class="control-row"><label for="model">演示型号</label><select id="model" value={device.model} onchange={e => selectModel(e.currentTarget.value as Model)}><option>2025</option><option>2026</option></select></div><div class="control-row"><span>重置演示设置</span><button onclick={() => { device = { ...initial } }}>重置</button></div></section>
         <section class="panel">

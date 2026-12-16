@@ -43,3 +43,11 @@ The desktop CI builds the same source on native Windows x64 and Windows ARM64 ru
 ## Liquid Utility visual system
 
 Default glass mode uses static gradients, thin edge highlights, limited shadows, and a single small toolbar backdrop blur (8 px, with CSS support fallback). It does not sample the desktop wallpaper or reproduce Apple's refraction shader. The low-overhead mode removes the backdrop blur, large surface shadows and transitions; operating-system reduced-motion preferences remove animated movement. Controls retain native semantics. All animation is finite and event-driven; no new dependency, timer loop or GPU shader is introduced. Preferences are saved 180 ms after the last change and flushed on page hide. Old version-1 backups default to glass. Browser tests check filter count, finite animations, keyboard operation, preference migration and coalesced storage. The native WebView2 CPU/GPU usage and frame timing still need measurement on representative machines.
+
+## Offline simulation engine
+
+The Rust core now offers a bounded virtual fleet and explicit-event automation with priority resolution per device and setting. It is independent of ADB, Bluetooth, OS event collection and wall-clock scheduling. Run the simulation example without any monitor: `cargo run --manifest-path experiments/rust-core/Cargo.toml --example offline_lab`. The native desktop Automation page now exposes a dedicated offline lab through typed IPC. It is separate from the browser demo and live ADB state. Rules are persisted in the app configuration directory as offline-rules.json and support separate JSON export/import. Journal, faults and virtual device state are process-local. Restoring rules never dispatches events. No real event polling or hardware writes. See [offline engine notes](../docs/OFFLINE_ENGINE.md).
+
+The offline lab also provides an opt-in Windows foreground event observer. It uses a blocking message loop, not polling, and dispatches only to virtual devices. It is disabled at startup and does not store application names on disk. Refresh the lab to inspect results. Native runtime behavior still requires testing.
+
+System page: manually inspect active Windows display outputs and distinguish HDR, WCG, SDR or unknown. The query is read-only and does not trigger rules. Native desktop unit tests now run in both architecture jobs before packaging.

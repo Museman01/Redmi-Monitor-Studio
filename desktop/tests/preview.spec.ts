@@ -169,3 +169,13 @@ test('legacy backup defaults to glass and slider writes are coalesced', async ({
   await page.waitForTimeout(350)
   expect((await page.evaluate(() => Reflect.get(window,'preferenceWrites') as number))-before).toBe(1)
 })
+
+
+test('browser lab clearly requires native engine', async ({page}) => {
+  await page.goto('/')
+  await page.getByRole('button',{name:'自动化',exact:true}).click()
+  const lab = page.getByRole('region',{name:'自动化实验室'})
+  await expect(lab.getByText('原生离线引擎需要桌面客户端。浏览器预览不会连接硬件或模拟执行结果。')).toBeVisible()
+  await expect(lab.getByRole('button',{name:'注入事件'})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'办公',exact:true})).toBeVisible()
+})

@@ -46,3 +46,11 @@ export async function setWindowShortcut(enabled: boolean): Promise<boolean> {
   if (!native) throw new Error('需要桌面客户端')
   return invoke<boolean>('set_window_shortcut', { enabled })
 }
+
+export type WindowsDisplay = {id:string;name:string;nameError:number|null;color:{
+  mode:'sdr'|'wcg'|'hdr'|'unknown';hdrSupported:boolean|null;bitsPerChannel:number|null;
+  api:string;error:string|null;advancedColorEnabled?:boolean}}
+export async function windowsDisplays():Promise<WindowsDisplay[]> {
+  if(!native) throw new Error('需要 Windows 桌面客户端')
+  return invoke<WindowsDisplay[]>('windows_displays')
+}

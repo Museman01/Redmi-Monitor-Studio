@@ -1,7 +1,9 @@
 name: Desktop preview
 on:
   push:
-    branches: ['experiment/desktop-ui']
+    branches: ['main', 'experiment/desktop-ui', 'feature/offline-engine']
+  pull_request:
+    branches: ['main']
   workflow_dispatch:
 permissions:
   contents: read
@@ -70,6 +72,8 @@ jobs:
       - run: npm install --no-audit --no-fund
       - name: Native core tests
         run: cargo test --manifest-path ../experiments/rust-core/Cargo.toml --target ${{ matrix.target }}
+      - name: Native desktop unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
       - name: Build desktop and NSIS installer
         run: npm run tauri build -- --target ${{ matrix.target }} --bundles nsis
       - name: Verify PE architecture and prepare distributables
