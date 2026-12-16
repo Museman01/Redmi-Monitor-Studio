@@ -26,12 +26,35 @@ mod platform {
     use redmi_wire_core::{encode, Command, MAX_COMMAND, SERVICE_UUID, COMMAND_UUID, RESPONSE_UUID,
         control::{Backend, State}, gatt::{ReplyFrame,apply_numeric_batch,NumericError}, session::{Exchange, Session}};
     use serde_json::json;
-    use std::{future::Future, pin::Pin, time::Duration};
+    use std::{future::Future, pin::Pin, sync::{Mutex,OnceLock}, time::{Duration,Instant}};
     use tokio::time::{sleep,timeout};
     use uuid::Uuid;
     const STEP:Duration=Duration::from_secs(5);
     const SCAN:Duration=Duration::from_secs(4);
     const MAX_CANDIDATES:usize=64;
+    const CACHE_TTL:Duration=Duration::from_secs(20);
+    type Entries=Vec<(Peripheral,Value)>;
+    struct Cached { at:Instant, epoch:u64, adapter:Adapter, entries:Entries }
+    static CACHE:OnceLock<Mutex<Option<Cached>>>=OnceLock::new();
+    fn cache()->&'static Mutex<Option<Cached>>{CACHE.get_or_init(||Mutex::new(None))}
+    fn remember(adapter:Adapter,entries:Entries){
+        let at=Instant::now();
+        let epoch=crate::lifecycle::epoch();
+        if let Ok(mut slot)=cache().lock(){*slot=Some(Cached{at,epoch,adapter,entries});}
+        // Single bounded expiry timer, not a scanner or persistent connection.
+        tauri::async_runtime::spawn(async move{
+            sleep(CACHE_TTL).await;
+            if let Ok(mut slot)=cache().lock(){
+                if slot.as_ref().is_some_and(|c|c.at==at){slot.take();}
+            }
+        });
+    }
+    fn take_cached(address:&str)->Option<(Adapter,Entries)>{
+        let c=cache().lock().ok()?.take()?;
+        if c.at.elapsed()>=CACHE_TTL||!crate::lifecycle::unchanged(c.epoch)
+            ||!c.entries.iter().any(|(_,v)|v["address"].as_str()==Some(address)){return None}
+        Some((c.adapter,c.entries))
+    }
     type Notifications=Pin<Box<dyn Stream<Item=ValueNotification>+Send>>;
     fn service()->Uuid { SERVICE_UUID.parse().expect("constant UUID") }
     async fn step<T>(operation:&str, f:impl Future<Output=btleplug::Result<T>>) -> Result<T,String> {
@@ -65,8 +88,11 @@ mod platform {
         Ok((adapter,entries))
     }
     pub async fn scan()->Result<Value,String> {
-        let (_adapter,entries)=candidates().await?;
-        Ok(json!(entries.into_iter().map(|(_,v)|v).collect::<Vec<_>>()))
+        if let Ok(mut slot)=cache().lock(){slot.take();}
+        let (adapter,entries)=candidates().await?;
+        let value=json!(entries.iter().map(|(_,v)|v).collect::<Vec<_>>());
+        remember(adapter,entries);
+        Ok(value)
     }
 
     struct Link {
@@ -74,12 +100,14 @@ mod platform {
         command:Characteristic,
         response:Characteristic,
         notifications:Notifications,
+        epoch:u64,
     }
     impl Exchange for Link {
         type Error=String;
         fn exchange(&mut self, command:&[u8])->Result<Vec<u8>,String> {
             // Called only inside spawn_blocking; use Tauri's existing async runtime.
             tauri::async_runtime::block_on(async {
+                if !crate::lifecycle::unchanged(self.epoch){return Err("系统电源状态已变化".into())}
                 if command.is_empty() || command.len()>MAX_COMMAND || command.last()!=Some(&b'\n') {
                     return Err("Invalid BLE command frame".into());
                 }
@@ -103,7 +131,7 @@ mod platform {
         }
     }
 
-    async fn prepare(p:&Peripheral)->Result<Link,String> {
+    async fn prepare(p:&Peripheral,epoch:u64)->Result<Link,String> {
         step("Discover GATT services",p.discover_services()).await?;
         let chars=p.characteristics();
         let command_uuid:Uuid=COMMAND_UUID.parse().expect("constant UUID");
@@ -121,7 +149,7 @@ mod platform {
         }
         let notifications=step("Notification stream",p.notifications()).await?;
         step("Subscribe",p.subscribe(&response)).await?;
-        Ok(Link{peripheral:p.clone(),command,response,notifications})
+        Ok(Link{peripheral:p.clone(),command,response,notifications,epoch})
     }
 
     fn state_json(state:State)->Value {
@@ -133,18 +161,24 @@ mod platform {
         if address.len()>64 || encode(Command::Auth(&token)).is_err() {
             return Err("Invalid address or companion authentication token".into());
         }
-        let (_adapter,entries)=candidates().await?;
+        let epoch=crate::lifecycle::epoch();
+        let (adapter,entries)=match take_cached(&address){Some(v)=>v,None=>candidates().await?};
         let mut matches=entries.into_iter().filter(|(_,v)|v["address"].as_str()==Some(address.as_str()));
-        let (p,_)=matches.next().ok_or("Selected companion is no longer advertised")?;
+        let (p,entry)=matches.next().ok_or("Selected companion is no longer advertised")?;
         if matches.next().is_some(){return Err("Ambiguous BLE address".into())}
+        let props=step("Check companion properties",p.properties()).await?.ok_or("BLE device unavailable")?;
+        if p.address().to_string()!=address||!props.services.contains(&service())||!crate::lifecycle::unchanged(epoch){
+            return Err("BLE 设备已变化，请重新搜索".into())
+        }
         if step("Check connection",p.is_connected()).await? {
             return Err("Companion is already connected; close the other client first".into());
         }
         let result=async {
             step("Connect",p.connect()).await?;
-            let link=prepare(&p).await?;
+            let link=prepare(&p,epoch).await?;
             // Only explicit absolute numeric changes; never arbitrary commands or source switching.
             tauri::async_runtime::spawn_blocking(move||{
+                if !crate::lifecycle::unchanged(epoch){return Err("系统电源状态已变化，请重新连接".into())}
                 let mut session=Session::new(link);
                 session.authenticate(&token).map_err(|_|"Companion authentication failed")?;
                 let state=match changes{
@@ -169,7 +203,11 @@ mod platform {
         }.await;
         let cleanup=step("Disconnect",p.disconnect()).await;
         match (result,cleanup) {
-            (Ok(state),Ok(()))=>Ok(state),
+            (Ok(state),Ok(()))=>{
+                if !crate::lifecycle::unchanged(epoch){return Err("系统电源状态已变化，请重新读取".into())}
+                remember(adapter,vec![(p,entry)]);
+                Ok(state)
+            },
             (Ok(_),Err(_))=>Err("Disconnect failed; refresh state.".into()),
             (Err(e),_)=>Err(e),
         }

@@ -241,7 +241,18 @@ impl Adb {
     pub fn fingerprint(&self) -> Result<String, AdbError> {
         self.shell(&["getprop", "ro.build.fingerprint"])
     }
+    fn diagnostic_properties(&self) -> Option<[String;4]> {
+        const QUERY:&str="printf 'RMS-PROPS-1\\n'; getprop ro.product.model && getprop ro.build.fingerprint && getprop ro.build.version.release && getprop ro.feature.graphics_4kui && printf 'RMS-END\\n'";
+        let output=self.shell(&[QUERY]).ok()?;
+        let lines:Vec<_>=output.lines().collect();
+        if lines.len()!=6||lines[0]!="RMS-PROPS-1"||lines[5]!="RMS-END"||
+            lines[1..5].iter().any(|v|v.len()>1024||v.chars().any(char::is_control)){
+            return None
+        }
+        Some(std::array::from_fn(|i|lines[i+1].to_owned()))
+    }
     pub fn diagnose(&self) -> Value {
+        let properties=self.diagnostic_properties();
         let commands: [(&str, &[&str]); 9] = [
             ("model", &["getprop", "ro.product.model"]),
             ("fingerprint", &["getprop", "ro.build.fingerprint"]),
@@ -254,6 +265,12 @@ impl Adb {
             ("audio_pcm", &["cat", "/proc/asound/pcm"]),
         ];
         Value::Object(commands.into_iter().map(|(key, cmd)| {
+            let batch_index=match key{
+                "model"=>Some(0),"fingerprint"=>Some(1),"android"=>Some(2),"graphics_4kui"=>Some(3),_=>None,
+            };
+            if let Some(value)=batch_index.and_then(|i|properties.as_ref().map(|p|&p[i])){
+                return (key.to_owned(),json!({"value":value}));
+            }
             (key.to_owned(), match self.shell(cmd) {
                 Ok(value) => json!({"value":value}),
                 Err(error) => json!({"error":error.to_string()}),

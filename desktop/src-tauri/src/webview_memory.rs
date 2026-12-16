@@ -73,18 +73,26 @@ mod visibility {
     use std::cell::RefCell;
     use windows_sys::Win32::{Foundation::{HWND,WPARAM,LPARAM,LRESULT},UI::{
         Shell::{SetWindowSubclass,RemoveWindowSubclass,DefSubclassProc},
-        WindowsAndMessaging::{WM_SHOWWINDOW,WM_SIZE,WM_WINDOWPOSCHANGED,WM_NCDESTROY},
+        WindowsAndMessaging::{IsWindowVisible,IsIconic,WM_SHOWWINDOW,WM_SIZE,WM_WINDOWPOSCHANGED,WM_NCDESTROY,WM_POWERBROADCAST},
     }};
     const ID:usize=0x524d53;
-    thread_local! {static WINDOW:RefCell<Option<WebviewWindow>>=const{RefCell::new(None)};}
+    thread_local! {
+        static WINDOW:RefCell<Option<WebviewWindow>>=const{RefCell::new(None)};
+        static LAST:std::cell::Cell<Option<(bool,bool)>>=const{std::cell::Cell::new(None)};
+    }
     unsafe extern "system" fn subclass(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM,id:usize,_:usize)->LRESULT{
         if msg==WM_NCDESTROY{
             RemoveWindowSubclass(hwnd,Some(subclass),id);
             WINDOW.with(|slot|{slot.borrow_mut().take();});
             return DefSubclassProc(hwnd,msg,w,l)
         }
+        // PBT_APMSUSPEND (4), PBT_APMRESUMESUSPEND (7), PBT_APMRESUMEAUTOMATIC (18).
+        if msg==WM_POWERBROADCAST&&matches!(w,4|7|18){crate::lifecycle::invalidate();}
         let result=DefSubclassProc(hwnd,msg,w,l);
-        if matches!(msg,WM_SHOWWINDOW|WM_SIZE|WM_WINDOWPOSCHANGED){
+        if matches!(msg,WM_SHOWWINDOW|WM_SIZE|WM_WINDOWPOSCHANGED|WM_POWERBROADCAST){
+            let current=(IsWindowVisible(hwnd)==0,IsIconic(hwnd)!=0);
+            let changed=LAST.with(|last|last.replace(Some(current))!=Some(current));
+            if !changed&&msg!=WM_POWERBROADCAST{return result}
             // Do not hold the thread-local borrow while dispatching the COM callback.
             let _=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
                 let window=WINDOW.with(|slot|slot.borrow().clone());
@@ -95,6 +103,7 @@ mod visibility {
     }
     pub fn install(window:&WebviewWindow)->Result<(),String>{
         let hwnd=window.hwnd().map_err(|e|e.to_string())?.0 as HWND;
+        LAST.with(|last|last.set(None));
         WINDOW.with(|slot|*slot.borrow_mut()=Some(window.clone()));
         if unsafe{SetWindowSubclass(hwnd,Some(subclass),ID,0)}==0{
             WINDOW.with(|slot|{slot.borrow_mut().take();});

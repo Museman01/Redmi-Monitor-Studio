@@ -280,3 +280,38 @@ test('continuous slider frame timing',async({page},info)=>{
   const fs=await import('node:fs/promises')
   await fs.writeFile(info.outputPath('frame-metrics.json'),json)
 })
+
+
+test('last known valid preferences recover without overwriting the corrupt source',async({page})=>{
+  await page.goto('/')
+  await page.locator('#brightness').fill('72')
+  await page.waitForTimeout(250)
+  await page.locator('#brightness').fill('82')
+  await page.waitForTimeout(250)
+  await page.evaluate(()=>localStorage.setItem('redmi-monitor-studio.preferences.v1','{broken'))
+  await page.reload()
+  await expect(page.locator('#brightness')).toHaveValue('72')
+  await page.getByRole('button',{name:'设置',exact:true}).click()
+  await expect(page.getByText('已恢复上一次有效配置。')).toBeVisible()
+  expect(await page.evaluate(()=>localStorage.getItem('redmi-monitor-studio.preferences.v1'))).toBe('{broken')
+})
+
+test('all seven pages at common logical DPI widths',async({page},info)=>{
+  test.setTimeout(120000)
+  for(const [width,height] of [[1040,760],[680,520],[390,844]]){
+    await page.setViewportSize({width,height})
+    await page.goto('/')
+    for(const theme of ['light','dark']){
+      await page.getByRole('button',{name:'设置',exact:true}).click()
+      await page.getByLabel('主题').selectOption(theme)
+      for(const [i,name] of ['概览','显示','游戏','音频','系统','自动化','设置'].entries()){
+        await page.getByRole('button',{name,exact:true}).click()
+        await expect(page.getByRole('heading',{level:1,name,exact:true})).toBeVisible()
+        if(name==='系统')await expect(page.getByRole('region',{name:'Windows 显示输出'})).toBeVisible()
+        if(name==='自动化')await expect(page.getByRole('region',{name:'自动化测试'})).toBeVisible()
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true)
+        await page.screenshot({path:info.outputPath('page-'+width+'-'+theme+'-'+i+'.png'),animations:'disabled',fullPage:true})
+      }
+    }
+  }
+})

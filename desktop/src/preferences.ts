@@ -8,6 +8,7 @@ type Picture = Pick<DemoState, 'brightness' | 'hdr' | 'gamut' | 'dimming' | 'tem
 export type Preset = { name: string; picture: Picture }
 export type Preferences = { version: 1; theme: Theme; effects: Effects; device: DemoState; presets: Preset[] }
 export const storageKey = 'redmi-monitor-studio.preferences.v1'
+export const backupKey=storageKey+'.previous'
 
 export function picture(s: DemoState): Picture {
   const { brightness, hdr, gamut, dimming, temperature, vrr, mode, crosshair, nightVision } = s
@@ -83,9 +84,20 @@ export function loadPreferences(): { value: Preferences; warning: string } {
     const raw = localStorage.getItem(storageKey)
     return { value: raw === null ? defaults() : parsePreferences(raw), warning: '' }
   } catch {
+    try{
+      const backup=localStorage.getItem(backupKey)
+      if(backup!==null)return {value:parsePreferences(backup),warning:'已恢复上一次有效配置。'}
+    }catch{}
     return { value: defaults(), warning: '本地配置无法读取，已使用默认值。' }
   }
 }
 export function savePreferences(serialized: string): void {
+  const previous=localStorage.getItem(storageKey)
+  if(previous===serialized)return
+  if(previous!==null){
+    let valid=false
+    try{parsePreferences(previous);valid=true}catch{}
+    if(valid)localStorage.setItem(backupKey,previous)
+  }
   localStorage.setItem(storageKey, serialized)
 }

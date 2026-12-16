@@ -22,6 +22,9 @@ fn real_subprocess_roundtrip() {
     let report = device.diagnose();
     assert_eq!(report.as_object().unwrap().len(), 9);
     assert_eq!(report["audio_pcm"]["value"], "模拟音频设备");
+    assert_eq!(report["model"]["value"],"MiTV-MFFU1");
+    assert_eq!(adb("192.0.2.9",long).diagnose(),report);
+    assert_eq!(adb("192.0.2.10",long).diagnose()["graphics_4kui"]["value"],"");
     assert_eq!(device.profile("").unwrap(), Some(Profile::GPro2025));
     let mut controller = Controller::new(Profile::GPro2025, AdbSourceBackend::new(device, Profile::GPro2025));
     assert_eq!(controller.set(Setting::Source(Source::Dp)).unwrap().source, Some(Source::Dp));

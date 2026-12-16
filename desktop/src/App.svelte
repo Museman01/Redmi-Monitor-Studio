@@ -186,7 +186,7 @@
     if(!connection||busy)return
     busy=true;error=''
     try{controlAuthorized=await authorizeSource(connection.session,!controlAuthorized)}
-    catch(e){controlAuthorized=false;error=String(e)}
+    catch(e){invalidate();error=String(e)}
     finally{busy=false}
   }
   async function probeVendor(){
@@ -278,7 +278,7 @@
           {/if}
           <form class="connect" onsubmit={(event) => { event.preventDefault(); void readDevice() }}>
             <label for="address">显示器 IP 地址</label>
-            <div class="connect-row"><input id="address" placeholder="192.168.2.100:5555" bind:value={address} oninput={invalidate} disabled={busy}/><button class="primary" type="submit" disabled={!native || busy || !address.trim()}>{busy ? '正在读取…' : '连接并诊断'}</button></div>
+            <div class="connect-row"><input id="address" placeholder="192.168.2.100:5555" bind:value={address} oninput={invalidate} disabled={busy}/><button class="primary" type="submit" disabled={!native || busy || !address.trim()}>{busy ? '正在读取…' : connection?'重新连接':'连接并诊断'}</button></div>
           </form>
           <label class="mode-switch" style="margin-top:12px"><input type="checkbox" class="toggle" bind:checked={retryConnection} disabled={busy||!native}/> 连接失败时重试（最多 3 次）</label>
           {#if connection}<button style="margin-top:12px" disabled={busy} onclick={disconnectDevice}>断开控制会话</button>{/if}
