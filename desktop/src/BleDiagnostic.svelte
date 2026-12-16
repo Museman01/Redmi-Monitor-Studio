@@ -29,7 +29,7 @@
 </script>
 <section class="panel" aria-label="BLE 通信诊断">
   <div class="panel-heading"><div><h2>BLE 通信诊断</h2><p>实验性 · 兼容自定义 GATT 服务</p></div><button onclick={scan} disabled={!native||busy||disabled}>{busy?'正在处理…':'搜索 BLE 服务'}</button></div>
-  <p class="hint">需要显示器端已配置兼容伴侣服务，不代表原厂蓝牙协议。请仅选择自己确认的设备。认证令牌会发送给所选伴侣，不保存、不用于自动配对。</p>
+  <p class="hint">需要显示器端已配置兼容伴侣服务，不代表原厂蓝牙协议。请仅选择自己确认的设备。认证令牌会发送给所选伴侣，不保存、不用于自动配对。BLE 诊断独立于 ADB 绑定，仅可读取，不自动切换控制通道。</p>
   {#if !native}<p class="hint">需要 Windows 桌面客户端。</p>{/if}
   {#if candidates}
     {#if candidates.length===0}<p class="hint">没有发现兼容服务；请检查显示器端伴侣和蓝牙状态。</p>

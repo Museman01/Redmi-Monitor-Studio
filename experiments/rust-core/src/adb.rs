@@ -185,6 +185,32 @@ impl Adb {
     pub fn profile(&self, edid: &str) -> Result<Option<Profile>, AdbError> {
         Ok(Profile::identify(edid, &self.shell(&["getprop", "ro.product.model"])?))
     }
+    /// Local-only binding evidence. A vendor property is not cryptographic identity.
+    pub fn serial(&self) -> Result<String, AdbError> {
+        let serial = self.shell(&["getprop","ro.serialno"])?;
+        let lower = serial.to_ascii_lowercase();
+        if serial.len()<4 || serial.len()>128 || !serial.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'-' || b==b'_')
+            || ["unknown","null","none","0123456789","1234567890","123456789abcdef","android"].contains(&lower.as_str())
+            || serial.bytes().all(|b|b==serial.as_bytes()[0]) {
+            return Err(AdbError::Identity)
+        }
+        Ok(serial)
+    }
+    pub fn vendor_probe(&self) -> Value {
+        // Package presence and properties only, no app launch or helper deployment.
+        let queries:[(&str,&[&str]);3]=[
+            ("hardware",&["getprop","ro.hardware"]),
+            ("board",&["getprop","ro.board.platform"]),
+            ("mitv_service",&["pm","path","mitv.service"]),
+        ];
+        Value::Object(queries.into_iter().map(|(key,args)|{
+            (key.into(),match self.shell(args){
+                Ok(value) if key=="mitv_service"=>json!({"present":value.lines().any(|line|line.starts_with("package:") && line.len()>8)}),
+                Ok(value)=>json!({"value":value}),
+                Err(_)=>json!({"error":"Read unavailable"}),
+            })
+        }).collect())
+    }
     pub fn fingerprint(&self) -> Result<String, AdbError> {
         self.shell(&["getprop", "ro.build.fingerprint"])
     }
@@ -211,12 +237,19 @@ impl Adb {
 
 /// Source-only backend. Last-source settings do not establish visual success.
 /// No 2026 device writes until its independent Android model is confirmed.
-pub struct AdbSourceBackend { adb: Adb, profile: Profile }
+pub struct AdbSourceBackend { adb: Adb, profile: Profile, binding: Option<(String,String)> }
 
 impl AdbSourceBackend {
-    pub fn new(adb: Adb, profile: Profile) -> Self { Self { adb, profile } }
+    pub fn new(adb: Adb, profile: Profile) -> Self { Self { adb, profile, binding:None } }
+    pub fn bound(adb:Adb,profile:Profile,serial:String,fingerprint:String)->Self{
+        Self{adb,profile,binding:Some((serial,fingerprint))}
+    }
     fn check_identity(&self) -> Result<(), AdbError> {
-        if self.adb.profile("")? != Some(self.profile) { Err(AdbError::Identity) } else { Ok(()) }
+        if self.adb.profile("")? != Some(self.profile) { return Err(AdbError::Identity); }
+        if let Some((serial,fingerprint))=&self.binding {
+            if self.adb.serial()? != *serial || self.adb.fingerprint()? != *fingerprint {return Err(AdbError::Identity);}
+        }
+        Ok(())
     }
 }
 
