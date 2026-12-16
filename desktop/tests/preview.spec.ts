@@ -315,3 +315,97 @@ test('all seven pages at common logical DPI widths',async({page},info)=>{
     }
   }
 })
+
+
+test('native-shaped BLE controls and journal pagination at narrow width',async({page},info)=>{
+  test.setTimeout(60000)
+  // Local browser IPC fixture: never invokes native services or physical devices.
+  await page.addInitScript(()=>{
+    const calls:Array<{cmd:string;args:Record<string,unknown>|undefined}>=[]
+    Reflect.set(window,'isTauri',true)
+    Reflect.set(window,'rmsMockCalls',calls)
+    const state={source:29,volume:40,backlight:65,muted:false}
+    const data={
+      devices:[{id:'virtual-2025',model:'2025',state,writes:128,fault:'none'}],
+      rules:[{id:'long-rule-name-for-layout',target:'virtual-2025',enabled:true,priority:10,trigger:{kind:'foreground_app',value:'a-long-application-name.exe'},action:{kind:'backlight',value:85}}],
+      journal:Array.from({length:128},(_,i)=>({sequence:128-i,target:'virtual-2025',rule:'long-rule-name-for-layout',action:{kind:'backlight',value:85},status:i===0?'failed':'confirmed',detail:i===0?'A-long-unbroken-error-value-0123456789012345678901234567890123456789':''})),
+      matched:null,storageWarning:null
+    }
+    Reflect.set(window,'__TAURI_INTERNALS__',{
+      invoke:async(cmd:string,args?:Record<string,unknown>)=>{
+        calls.push({cmd,args})
+        switch(cmd){
+          case 'report_ui_ready':case 'sync_window_memory':case 'close_session':return
+          case 'shortcut_enabled':return false
+          case 'connection_epoch':return '0'
+          case 'foreground_status':return {active:false,supported:true,latest:null,changes:0,dispatched:0,dropped:0,error:null}
+          case 'time_status':return {active:false,supported:true,minute:720,ticks:0,matched:0,dropped:0,error:null}
+          case 'offline_lab':return data
+          case 'scan_ble':return [{address:'AA:BB:CC:DD:EE:FF',name:'Fixture BLE',rssi:-50}]
+          case 'probe_ble':return state
+          case 'apply_ble':return {...state,backlight:82,volume:25}
+          default:throw Error('Unexpected fixture IPC: '+cmd)
+        }
+      }
+    })
+  })
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/')
+  await page.getByRole('button',{name:'自动化',exact:true}).click()
+  await expect(page.locator('.lab-entry')).toHaveCount(24)
+  await expect(page.locator('.lab-entry').first()).toContainText('#128')
+  for(let i=0;i<5;i++)await page.getByRole('button',{name:'下一页',exact:true}).click()
+  await expect(page.locator('.lab-entry')).toHaveCount(8)
+  await expect(page.locator('.lab-entry').last()).toContainText('#1')
+  await expect(page.getByRole('button',{name:'下一页',exact:true})).toBeDisabled()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true)
+  await page.screenshot({path:info.outputPath('native-shaped-journal-narrow.png'),fullPage:true,animations:'disabled'})
+  await page.getByRole('checkbox',{name:'模拟模式'}).uncheck()
+  const ble=page.getByRole('region',{name:'BLE 设备控制'})
+  await ble.getByRole('button',{name:'搜索设备'}).click()
+  await ble.getByLabel('设备',{exact:true}).selectOption('AA:BB:CC:DD:EE:FF')
+  await ble.getByLabel('认证令牌').fill('fixture-token')
+  await ble.getByRole('checkbox',{name:'确认设备'}).check()
+  await ble.getByRole('button',{name:'连接并读取'}).click()
+  await ble.getByRole('checkbox',{name:'允许控制'}).check()
+  await page.locator('#ble-backlight').fill('82')
+  await page.locator('#ble-volume').fill('25')
+  expect(await page.evaluate(()=> (Reflect.get(window,'rmsMockCalls') as Array<{cmd:string}>).filter(c=>c.cmd==='apply_ble').length)).toBe(0)
+  await ble.getByLabel('认证令牌').fill('fixture-token')
+  await ble.getByRole('checkbox',{name:'确认设备'}).check()
+  await ble.getByRole('checkbox',{name:'确认写入'}).check()
+  await page.screenshot({path:info.outputPath('native-shaped-ble-narrow.png'),fullPage:true,animations:'disabled'})
+  await ble.getByRole('button',{name:'应用（2 项）'}).click()
+  await expect(ble.getByText('已确认，已断开连接。')).toBeVisible()
+  const applies=await page.evaluate(()=> (Reflect.get(window,'rmsMockCalls') as Array<{cmd:string;args:unknown}>).filter(c=>c.cmd==='apply_ble'))
+  expect(applies).toHaveLength(1)
+  expect(applies[0].args).toMatchObject({confirmed:true,changes:[{kind:'backlight',expected:65,value:82},{kind:'volume',expected:40,value:25}]})
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true)
+})
+
+test('120 and 160 input events per burst retain final slider value',async({page})=>{
+  await page.addInitScript(()=>{
+    const original=Storage.prototype.setItem
+    let writes=0
+    Storage.prototype.setItem=function(key,value){
+      if(key==='redmi-monitor-studio.preferences.v1')writes++
+      original.call(this,key,value)
+    }
+    Object.defineProperty(window,'preferenceWrites',{get:()=>writes})
+  })
+  await page.goto('/')
+  for(const count of [120,160]){
+    const before=await page.evaluate(()=>Number(Reflect.get(window,'preferenceWrites')))
+    await page.locator('#brightness').evaluate(async(el,n)=>{
+      const input=el as HTMLInputElement
+      for(let i=0;i<n;i++){
+        input.value=String(1+(i%100))
+        input.dispatchEvent(new Event('input',{bubbles:true}))
+        await new Promise<void>(resolve=>setTimeout(resolve,Math.floor(1000/n)))
+      }
+    },count)
+    await expect(page.locator('#brightness')).toHaveValue(String(1+(count-1)%100))
+    await page.waitForTimeout(300)
+    expect((await page.evaluate(()=>Number(Reflect.get(window,'preferenceWrites'))))-before).toBe(1)
+  }
+})

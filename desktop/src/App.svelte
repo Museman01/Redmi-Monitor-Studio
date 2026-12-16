@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { native, diagnose, switchSource, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession, authorizeSource, vendorProbe, syncWindowMemory } from './device'
+  import { native, diagnose, switchSource, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession, authorizeSource, vendorProbe, syncWindowMemory, connectionEpoch } from './device'
   import type { LiveConnection, Input, Model, Discovery, VendorProbe } from './device'
   import { builtins, picture, presetName, loadPreferences, savePreferences, parsePreferences } from './preferences'
   import type { Theme, Effects, Preset, Preferences } from './preferences'
@@ -70,14 +70,22 @@
     const hidden = () => {
       visible=document.visibilityState!=='hidden'
       if(!visible)flushPreferences()
-      if(native)void syncWindowMemory().catch(()=>{})
+      if(native){
+        void syncWindowMemory().catch(()=>{})
+        if(visible)void reconcileConnection()
+      }
     }
     if(native)void syncWindowMemory().catch(()=>{})
     window.addEventListener('pagehide', flushPreferences)
     document.addEventListener('visibilitychange', hidden)
+    const networkChanged=()=>{if(native)void reconcileConnection(true)}
+    window.addEventListener('online',networkChanged)
+    window.addEventListener('offline',networkChanged)
     return () => {
       window.removeEventListener('pagehide', flushPreferences)
       document.removeEventListener('visibilitychange', hidden)
+      window.removeEventListener('online',networkChanged)
+      window.removeEventListener('offline',networkChanged)
     }
   })
   let address = $state('')
@@ -149,6 +157,17 @@
     }
   }
 
+  async function reconcileConnection(networkChanged=false){
+    const current=connection
+    if(!current||busy)return
+    try{
+      const epoch=await connectionEpoch()
+      if(!busy&&connection?.session===current.session&&(networkChanged||epoch!==current.epoch)){
+        invalidate()
+        error='连接状态已变化，请重新连接。'
+      }
+    }catch{/* Native operations independently validate the epoch. */}
+  }
   function invalidate() {
     const previous=connection
     connection = null
