@@ -19,10 +19,16 @@ impl LiveDevice {
     pub fn connect(address: &str, executable: impl Into<PathBuf>, timeout: Duration)
         -> Result<(Self, Value), String>
     {
+        Self::connect_inner(address, executable, timeout, false)
+    }
+    pub fn reconnect(address: &str, executable: impl Into<PathBuf>, timeout: Duration) -> Result<(Self, Value), String> {
+        Self::connect_inner(address, executable, timeout, true)
+    }
+    fn connect_inner(address: &str, executable: impl Into<PathBuf>, timeout: Duration, retry: bool) -> Result<(Self, Value), String> {
         let address = normalize_address(address).map_err(|e| e.to_string())?;
         let executable = executable.into();
         let adb = Adb::new(&address, executable.clone(), timeout).map_err(|e| e.to_string())?;
-        adb.connect().map_err(|e| e.to_string())?;
+        if retry { adb.reconnect() } else { adb.connect() }.map_err(|e| e.to_string())?;
         let report = adb.diagnose();
         let model = field(&report, "model").unwrap_or("");
         let fingerprint = field(&report, "fingerprint").unwrap_or("").to_owned();

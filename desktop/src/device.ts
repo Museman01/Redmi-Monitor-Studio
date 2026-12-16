@@ -13,9 +13,9 @@ export const native = isTauri()
 export const inputs = (model: Model): Input[] =>
   model === '2025' ? ['DP', 'HDMI 1', 'HDMI 2'] : ['DP', 'HDMI 1', 'HDMI 2', 'USB-C']
 
-export async function diagnose(address: string): Promise<LiveConnection> {
+export async function diagnose(address: string, retry = false): Promise<LiveConnection> {
   if (!native) throw new Error('真实设备诊断需要桌面客户端。')
-  return invoke<LiveConnection>('diagnose', { address: address.trim() })
+  return invoke<LiveConnection>('diagnose', { address: address.trim(), retry })
 }
 
 export async function switchSource(sessionId: number, source: Input): Promise<number> {
@@ -54,3 +54,8 @@ export async function windowsDisplays():Promise<WindowsDisplay[]> {
   if(!native) throw new Error('需要 Windows 桌面客户端')
   return invoke<WindowsDisplay[]>('windows_displays')
 }
+
+export type Candidate = {address:string;state:string;model:string|null;mdns:boolean}
+export type Discovery = {candidates:Candidate[];warning:string|null}
+export async function discoverAdb():Promise<Discovery> {if(!native)throw new Error('需要桌面客户端');return invoke('discover_adb')}
+export async function closeSession(sessionId:number):Promise<void> {return invoke('close_session',{sessionId})}

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { native, diagnose, switchSource, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut } from './device'
-  import type { LiveConnection, Input, Model } from './device'
+  import { native, diagnose, switchSource, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession } from './device'
+  import type { LiveConnection, Input, Model, Discovery } from './device'
   import { builtins, picture, presetName, loadPreferences, savePreferences, parsePreferences } from './preferences'
   import type { Theme, Effects, Preset, Preferences } from './preferences'
   import OfflineLab from './OfflineLab.svelte'
@@ -65,6 +65,8 @@
     return () => window.removeEventListener('pagehide', flush)
   })
   let address = $state('')
+  let discovered = $state<Discovery|null>(null)
+  let retryConnection = $state(false)
   let busy = $state(false)
   let connection = $state<LiveConnection | null>(null)
   const report = $derived(connection?.report ?? null)
@@ -135,11 +137,26 @@
     error = ''
   }
 
+  async function discoverDevices() {
+    if(!native || busy)return
+    busy=true;error='';discovered=null
+    try {discovered=await discoverAdb()}
+    catch(e){error=String(e)}
+    finally{busy=false}
+  }
+  async function disconnectDevice() {
+    if(!connection || busy)return
+    const session=connection.session
+    busy=true
+    try {await closeSession(session);invalidate()}
+    catch(e){invalidate();error=String(e)}
+    finally{busy=false}
+  }
   async function readDevice() {
     if (!native || busy || !address.trim()) return
     invalidate()
     busy = true
-    try { connection = await diagnose(address) }
+    try { connection = await diagnose(address,retryConnection) }
     catch (e) { error = String(e) }
     finally { busy = false }
   }
@@ -217,10 +234,20 @@
       {#if !demo}
         <section class="panel">
           <div class="panel-heading"><div><h2>设备诊断</h2><p>先读取实际设备信息，再开放匹配的控制功能。</p></div><span class="tag">{native ? '桌面端' : '浏览器预览'}</span></div>
+          <div class="control-row"><span>ADB 已知设备与局域网公告</span><button disabled={!native||busy} onclick={discoverDevices}>发现设备</button></div>
+          <p class="hint">仅列出 ADB 设备及 mDNS 公告，不扫描整个局域网；候选设备尚未核实型号。</p>
+          {#if discovered}
+            {#if discovered.warning}<p class="hint">{discovered.warning}</p>{/if}
+            {#each discovered.candidates as c (c.address)}
+              <div class="control-row"><div style="min-width:0;flex:1;overflow-wrap:anywhere"><strong>{c.address}</strong><p class="hint">{c.model??'型号待核实'} · {c.state} {c.mdns?'· mDNS':''}</p></div><button disabled={busy} onclick={()=>{address=c.address;invalidate()}}>选用地址</button></div>
+            {:else}<p class="hint">没有发现网络 ADB 候选设备，可手动输入 IP。</p>{/each}
+          {/if}
           <form class="connect" onsubmit={(event) => { event.preventDefault(); void readDevice() }}>
             <label for="address">显示器 IP 地址</label>
             <div class="connect-row"><input id="address" placeholder="192.168.2.100:5555" bind:value={address} oninput={invalidate} disabled={busy}/><button class="primary" type="submit" disabled={!native || busy || !address.trim()}>{busy ? '正在读取…' : '连接并诊断'}</button></div>
           </form>
+          <label class="mode-switch" style="margin-top:12px"><input type="checkbox" class="toggle" bind:checked={retryConnection} disabled={busy||!native}/> 连接失败时有限重试（仅握手，最多3次）</label>
+          {#if connection}<button style="margin-top:12px" disabled={busy} onclick={disconnectDevice}>结束控制会话</button>{/if}
           {#if !native}<p class="hint">浏览器版仅供界面预览，请使用桌面客户端连接设备。</p>{/if}
           {#if error}<p class="error" role="alert">{error}</p>{/if}
           {#if report}

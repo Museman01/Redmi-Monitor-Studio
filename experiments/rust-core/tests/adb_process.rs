@@ -11,6 +11,12 @@ fn real_subprocess_roundtrip() {
     assert!(status.success());
     let adb = |address: &str, timeout: Duration| Adb::new(address, exe.clone(), timeout).unwrap();
     let long = Duration::from_secs(10);
+    let discovered = redmi_wire_core::adb::discover(&exe,long).unwrap();
+    assert_eq!(discovered.candidates.len(),3);
+    assert!(discovered.candidates[0].mdns);
+    assert_eq!(discovered.candidates[2].state,"advertised");
+    let (reconnected, _) = LiveDevice::reconnect("192.0.2.1",exe.clone(),long).unwrap();
+    assert!(reconnected.can_switch());
     let device = adb("192.0.2.1", long);
     assert_eq!(device.connect().unwrap(), "connected");
     let report = device.diagnose();

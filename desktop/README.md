@@ -51,3 +51,7 @@ The Rust core now offers a bounded virtual fleet and explicit-event automation w
 The offline lab also provides an opt-in Windows foreground event observer. It uses a blocking message loop, not polling, and dispatches only to virtual devices. It is disabled at startup and does not store application names on disk. Refresh the lab to inspect results. Native runtime behavior still requires testing.
 
 System page: manually inspect active Windows display outputs and distinguish HDR, WCG, SDR or unknown. The query is read-only and does not trigger rules. Native desktop unit tests now run in both architecture jobs before packaging.
+
+## ADB discovery and recovery
+
+The real device page can list existing IPv4 TCP ADB entries and legacy tabular mDNS connect advertisements on demand. Candidates are not verified monitors; manual selection and diagnostics are required. No subnet scanning, pairing, or explicit auto-connect to discovered targets is performed by the app; the shared ADB server retains its own mDNS behavior. Newer JSON mDNS output and IPv6 are not parsed yet. The optional bounded retry applies only to the explicit connect/get-state handshake (offline or timeout, up to 3 attempts); authorization errors and all control writes are never retried. Closing the control session invalidates its token without globally disconnecting the shared ADB server. Physical identity still relies on model/fingerprint checks, not unique serial verification. Persistent automatic reconnection and BLE are not yet implemented.

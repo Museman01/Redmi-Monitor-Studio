@@ -2,6 +2,8 @@
 use crate::control::{Backend, Profile, Setting, State};
 use crate::Source;
 use serde_json::{json, Value};
+use serde::Serialize;
+use std::collections::BTreeMap;
 use std::{fmt, io::{Read, Seek, SeekFrom}, net::Ipv4Addr, path::{Path, PathBuf},
           process::{Command, Stdio}, thread, time::{Duration, Instant}};
 
@@ -94,6 +96,73 @@ fn run(executable: &Path, args: &[&str], timeout: Duration) -> Result<String, Ad
     String::from_utf8(stdout).map(|s| s.trim().to_owned()).map_err(|_| AdbError::InvalidUtf8)
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Candidate {
+    pub address: String,
+    pub state: String,
+    pub model: Option<String>,
+    pub mdns: bool,
+}
+#[derive(Debug, Serialize)]
+pub struct Discovery {
+    pub candidates: Vec<Candidate>,
+    pub warning: Option<String>,
+}
+const MAX_CANDIDATES: usize = 128;
+fn endpoint(raw: &str) -> Option<String> {
+    // Do not treat USB serials or bare IPv4 strings as connected TCP devices.
+    raw.contains(':').then(|| normalize_address(raw).ok()).flatten()
+}
+fn parse_candidates(devices: &str, mdns: &str) -> Vec<Candidate> {
+    let mut out = BTreeMap::<String, Candidate>::new();
+    for line in devices.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(address) = parts.next().and_then(endpoint) else { continue };
+        let Some(state) = parts.next() else { continue };
+        let state = match state { "device" | "offline" | "unauthorized" => state, _ => "unknown" };
+        let model = parts.find_map(|p| p.strip_prefix("model:")).filter(|v| v.len() <= 128 && !v.chars().any(char::is_control)).map(str::to_owned);
+        if let Some(old) = out.get_mut(&address) {
+            if old.state != state || old.model != model { old.state = "unknown".into(); old.model = None; }
+        } else if out.len() < MAX_CANDIDATES {
+            out.insert(address.clone(), Candidate {address,state:state.into(),model,mdns:false});
+        }
+    }
+    for line in mdns.lines() {
+        let parts: Vec<_> = line.split_whitespace().take(4).collect();
+        if parts.len() != 3 || !matches!(parts[1].trim_end_matches('.'), "_adb._tcp" | "_adb-tls-connect._tcp") { continue; }
+        let Some(address) = endpoint(parts[2]) else { continue };
+        if let Some(c) = out.get_mut(&address) { c.mdns = true; }
+        else if out.len() < MAX_CANDIDATES { out.insert(address.clone(), Candidate {address,state:"advertised".into(),model:None,mdns:true}); }
+    }
+    out.into_values().collect()
+}
+/// Only inspect existing ADB entries and advertised mDNS services.
+/// Never pair, scan a subnet, or issue an explicit connect to discovered addresses.
+pub fn discover(executable: &Path, timeout: Duration) -> Result<Discovery, AdbError> {
+    let devices = run(executable, &["devices","-l"], timeout)?;
+    let (mdns, warning) = match run(executable, &["mdns","services"], timeout) {
+        Ok(value) => (value,None),
+        Err(e) => (String::new(),Some(format!("mDNS unavailable: {e}"))),
+    };
+    Ok(Discovery {candidates:parse_candidates(&devices,&mdns),warning})
+}
+
+/// Retry only a user-initiated, read-only connection handshake.
+/// Unauthorized/unknown errors never retry; no command writes are accepted.
+fn retry_connect(mut connect: impl FnMut() -> Result<String, AdbError>, mut pause: impl FnMut(Duration)) -> Result<String, AdbError> {
+    for attempt in 0..3 {
+        match connect() {
+            Ok(value) => return Ok(value),
+            Err(e) => {
+                let retry = matches!(&e, AdbError::Timeout) || matches!(&e, AdbError::Unavailable(state) if state == "offline");
+                if !retry || attempt == 2 { return Err(e); }
+                pause(Duration::from_millis(250 * (1 << attempt)));
+            }
+        }
+    }
+    unreachable!()
+}
+
 pub struct Adb { address: String, executable: PathBuf, timeout: Duration }
 
 impl Adb {
@@ -107,6 +176,7 @@ impl Adb {
         if state != "device" { return Err(AdbError::Unavailable(state)); }
         Ok(result)
     }
+    pub fn reconnect(&self) -> Result<String, AdbError> { retry_connect(|| self.connect(), thread::sleep) }
     fn shell(&self, args: &[&str]) -> Result<String, AdbError> {
         let mut command = vec!["-s", &self.address, "shell"];
         command.extend_from_slice(args);
@@ -178,6 +248,29 @@ impl Backend for AdbSourceBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn discovery_filters_and_merges() {
+        let d = parse_candidates("List of devices attached\n192.0.2.1:5555 device model:MiTV-MFFU1 transport_id:1\n192.0.2.2:5555 unauthorized\nusb123 device model:phone\n192.0.2.3:5555 offline\n192.0.2.3:5555 device",
+            "List of discovered mdns services\nname _adb._tcp. 192.0.2.1:5555\nname2 _adb-tls-connect._tcp 192.0.2.4:37777\npair _adb-tls-pairing._tcp 192.0.2.5:5555\nbad _adb._tcp 192.0.2.999:5555");
+        assert_eq!(d.len(),4);
+        assert_eq!(d[0].model.as_deref(),Some("MiTV-MFFU1"));assert!(d[0].mdns);
+        assert_eq!(d[1].state,"unauthorized");assert_eq!(d[2].state,"unknown");assert_eq!(d[3].state,"advertised");
+        let many=(1..=200).map(|i|format!("192.0.2.{i}:5555 device")).collect::<Vec<_>>().join("\n");
+        assert_eq!(parse_candidates(&many,"").len(),MAX_CANDIDATES);
+    }
+    #[test]
+    fn bounded_reconnect_no_auth_retry() {
+        let mut calls=0;
+        let mut pauses=Vec::new();
+        let result=retry_connect(||{calls+=1;if calls<3{Err(AdbError::Unavailable("offline".into()))}else{Ok("connected".into())}},|d|pauses.push(d));
+        assert_eq!(result.unwrap(),"connected");assert_eq!(calls,3);
+        assert_eq!(pauses,[Duration::from_millis(250),Duration::from_millis(500)]);
+        calls=0;
+        assert!(retry_connect(||{calls+=1;Err(AdbError::Unavailable("unauthorized".into()))},|_|panic!("must not retry")).is_err());
+        assert_eq!(calls,1);
+        calls=0;
+        assert!(retry_connect(||{calls+=1;Err(AdbError::Timeout)},|_|{}).is_err());assert_eq!(calls,3);
+    }
     #[test]
     fn addresses() {
         assert_eq!(normalize_address(" 192.0.2.1 ").unwrap(), "192.0.2.1:5555");

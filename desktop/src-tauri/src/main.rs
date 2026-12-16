@@ -16,16 +16,37 @@ struct Session {
 type Shared = Arc<Mutex<Session>>;
 
 #[tauri::command]
-async fn diagnose(address: String, state: tauri::State<'_, Shared>) -> Result<Value, String> {
+async fn diagnose(address: String, retry: Option<bool>, state: tauri::State<'_, Shared>) -> Result<Value, String> {
     let shared = Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move || {
         let mut session = shared.lock().map_err(|_| "Session lock failed")?;
         session.device = None;
         session.generation = session.generation.checked_add(1).ok_or("Session counter exhausted")?;
-        let (device, report) = LiveDevice::connect(&address, "adb", Duration::from_secs(10))?;
+        let (device, report) = if retry.unwrap_or(false) {
+            LiveDevice::reconnect(&address, "adb", Duration::from_secs(10))?
+        } else { LiveDevice::connect(&address, "adb", Duration::from_secs(10))? };
         let result = json!({"session": session.generation, "canSwitch": device.can_switch(), "report": report});
         session.device = Some(device);
         Ok(result)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn discover_adb() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let result = redmi_wire_core::adb::discover(std::path::Path::new("adb"), Duration::from_secs(5)).map_err(|e| e.to_string())?;
+        serde_json::to_value(result).map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn close_session(session_id: u32, state: tauri::State<'_, Shared>) -> Result<(), String> {
+    let shared=Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut session=shared.lock().map_err(|_| "Session lock failed")?;
+        if session.generation != session_id { return Err("Stale connection".into()); }
+        session.device=None;
+        session.generation=session.generation.checked_add(1).ok_or("Session counter exhausted")?;
+        Ok(())
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -141,7 +162,7 @@ fn main() {
             tray.build(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays])
+        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }
