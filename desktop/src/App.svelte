@@ -300,7 +300,7 @@
           <p class="hint">当前设备身份或信号源状态未满足控制条件，仅开放诊断。</p>
         {/if}
         <BleDiagnostic disabled={busy}/>
-        <p class="hint">亮度、音量和高级画质的实机控制尚未接入；可在演示模式体验。</p>
+        <p class="hint">背光和音量可通过兼容 BLE 伴侣进行实验控制；尚未经过实机验证。高级画质的实机控制暂未接入。</p>
       {:else if page === 'overview'}
         <section class="panel hero">
           <div class="hero-info">
