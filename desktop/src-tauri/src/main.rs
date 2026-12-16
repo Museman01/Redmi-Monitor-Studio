@@ -3,6 +3,7 @@ mod foreground;
 mod time_observer;
 mod display_query;
 mod ble;
+mod webview_memory;
 use foreground::Observer;
 use redmi_wire_core::{live::LiveDevice, lab::Request, lab_store::LabStore};
 use serde_json::{json, Value};
@@ -183,7 +184,13 @@ fn show_window(app: &tauri::AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        webview_memory::sync(&window);
     }
+}
+
+#[tauri::command]
+fn sync_window_memory(window:tauri::WebviewWindow){
+    if window.label()=="main"{webview_memory::sync(&window);}
 }
 
 #[tauri::command]
@@ -209,6 +216,11 @@ fn main() {
         .manage(DeviceBusy::default())
         .manage(ForegroundObserver::default())
         .manage(ClockObserver::default())
+        .on_window_event(|window,event|{
+            if window.label()=="main" && matches!(event,tauri::WindowEvent::Focused(_)){
+                if let Some(view)=window.app_handle().get_webview_window("main"){webview_memory::sync(&view);}
+            }
+        })
         .plugin(tauri_plugin_global_shortcut::Builder::new()
             .with_handler(|app, shortcut, event| {
                 if shortcut == &window_shortcut() && event.state() == ShortcutState::Pressed {
@@ -229,7 +241,7 @@ fn main() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_window(app),
-                    "hide" => { if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); } }
+                    "hide" => { if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); webview_memory::sync(&w); } }
                     "quit" => app.exit(0),
                     _ => (),
                 })
@@ -244,7 +256,7 @@ fn main() {
             tray.build(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble, apply_ble, time_status, set_time_observer])
+        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, sync_window_memory])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }

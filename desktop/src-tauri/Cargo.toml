@@ -7,7 +7,7 @@ edition = "2021"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "~2.13.1", features = ["tray-icon"] }
 serde_json = "1"
 redmi-wire-core = { path = "../../experiments/rust-core" }
 tauri-plugin-global-shortcut = "2"
@@ -20,3 +20,7 @@ btleplug = "=0.11.8"
 futures-util = "0.3"
 tokio = { version = "1", features = ["time"] }
 uuid = "1"
+
+# Match Tauri 2.13 / Wry WebView2 COM binding versions.
+webview2-com = "0.39.1"
+windows-core = "0.62"

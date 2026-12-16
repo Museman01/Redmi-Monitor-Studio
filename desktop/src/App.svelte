@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { native, diagnose, switchSource, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession, authorizeSource, vendorProbe } from './device'
+  import { native, diagnose, switchSource, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession, authorizeSource, vendorProbe, syncWindowMemory } from './device'
   import type { LiveConnection, Input, Model, Discovery, VendorProbe } from './device'
   import { builtins, picture, presetName, loadPreferences, savePreferences, parsePreferences } from './preferences'
   import type { Theme, Effects, Preset, Preferences } from './preferences'
@@ -70,7 +70,9 @@
     const hidden = () => {
       visible=document.visibilityState!=='hidden'
       if(!visible)flushPreferences()
+      if(native)void syncWindowMemory().catch(()=>{})
     }
+    if(native)void syncWindowMemory().catch(()=>{})
     window.addEventListener('pagehide', flushPreferences)
     document.addEventListener('visibilitychange', hidden)
     return () => {

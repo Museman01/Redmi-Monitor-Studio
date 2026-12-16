@@ -63,3 +63,5 @@ export async function closeSession(sessionId:number):Promise<void> {return invok
 export function authorizeSource(sessionId:number,enabled:boolean):Promise<boolean>{return invoke('authorize_source',{sessionId,enabled})}
 export type VendorProbe = {hardware?:{value?:string;error?:string};board?:{value?:string;error?:string};mitv_service?:{present?:boolean;error?:string}}
 export function vendorProbe(sessionId:number):Promise<VendorProbe>{return invoke('vendor_probe',{sessionId})}
+
+export function syncWindowMemory():Promise<void>{return invoke('sync_window_memory')}

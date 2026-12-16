@@ -1,7 +1,7 @@
 name: Desktop preview
 on:
   push:
-    branches: ['main', 'experiment/desktop-ui', 'feature/offline-engine', 'feature/device-connection', 'feature/ble-transport', 'feature/picture-controls', 'feature/device-binding', 'feature/ble-controls', 'feature/time-trigger', 'feature/performance', 'feature/native-performance', 'feature/ble-batch']
+    branches: ['main', 'experiment/desktop-ui', 'feature/offline-engine', 'feature/device-connection', 'feature/ble-transport', 'feature/picture-controls', 'feature/device-binding', 'feature/ble-controls', 'feature/time-trigger', 'feature/performance', 'feature/native-performance', 'feature/ble-batch', 'feature/webview-memory']
   pull_request:
     branches: ['main']
   workflow_dispatch:
@@ -98,17 +98,23 @@ jobs:
           Get-ChildItem artifacts -Filter "*.exe" | Sort-Object Name | ForEach-Object {
             "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
           } | Set-Content artifacts/SHA256SUMS.txt -Encoding ascii
-      - name: Native runtime sample
+      - name: Native runtime sample (normal target)
         continue-on-error: true
         timeout-minutes: 5
         shell: pwsh
         run: |
-          ./scripts/measure-native.ps1 -Exe "artifacts/Redmi-Monitor-Studio-windows-${{ matrix.arch }}.exe" -SampleSeconds 15 -SettleSeconds 3 -Output "measurements/native-performance.json"
+          ./scripts/measure-native.ps1 -Exe "artifacts/Redmi-Monitor-Studio-windows-${{ matrix.arch }}.exe" -SampleSeconds 15 -SettleSeconds 3 -MemoryTarget normal -Output "measurements/normal.json"
+      - name: Native runtime sample (adaptive target)
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          ./scripts/measure-native.ps1 -Exe "artifacts/Redmi-Monitor-Studio-windows-${{ matrix.arch }}.exe" -SampleSeconds 15 -SettleSeconds 3 -MemoryTarget adaptive -Output "measurements/adaptive.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: native-performance-${{ matrix.arch }}
-          path: desktop/measurements/native-performance.json
+          path: desktop/measurements/*.json
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
