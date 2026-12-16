@@ -72,7 +72,7 @@ mod platform {
             let mut modes: Vec<DISPLAYCONFIG_MODE_INFO> = vec![unsafe { zeroed() }; modes_len as usize];
             let code = unsafe { QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut paths_len, paths.as_mut_ptr(),
                 &mut modes_len, modes.as_mut_ptr(), null_mut()) };
-            if code == ERROR_INSUFFICIENT_BUFFER as i32 { continue; }
+            if code == ERROR_INSUFFICIENT_BUFFER { continue; }
             if code != 0 { return Err(format!("QueryDisplayConfig: {code}")); }
             if paths_len as usize > paths.len() || modes_len as usize > modes.len() {
                 return Err("Invalid display topology count".into());
