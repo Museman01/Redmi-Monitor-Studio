@@ -55,3 +55,15 @@ System page: manually inspect active Windows display outputs and distinguish HDR
 ## ADB discovery and recovery
 
 The real device page can list existing IPv4 TCP ADB entries and legacy tabular mDNS connect advertisements on demand. Candidates are not verified monitors; manual selection and diagnostics are required. No subnet scanning, pairing, or explicit auto-connect to discovered targets is performed by the app; the shared ADB server retains its own mDNS behavior. Newer JSON mDNS output and IPv6 are not parsed yet. The optional bounded retry applies only to the explicit connect/get-state handshake (offline or timeout, up to 3 attempts); authorization errors and all control writes are never retried. Closing the control session invalidates its token without globally disconnecting the shared ADB server. Physical identity still relies on model/fingerprint checks, not unique serial verification. Persistent automatic reconnection and BLE are not yet implemented.
+
+## Experimental BLE diagnostic (Windows)
+
+The real-device page can explicitly scan the first Bluetooth adapter for a compatible custom MonitorSwitch GATT service, select a candidate and authenticate/read state. A compatible monitor-side companion must already be installed/configured by the user; no APK/JAR is bundled or deployed. Discovery is bounded, uses the service UUID, and stops before connecting. AUTH and STATE are the only commands exposed by the native UI, and the connection is closed after the probe. The token is not persisted or logged. The UUID/address are not cryptographic identity and the user must recognize the target. Actual BLE link encryption, MTU, notification timing and hardware interoperability remain to be verified. Core tests cover framed brightness/volume requests and readback failure; physical brightness/volume writes are not exposed yet.
+
+## Picture control contract
+
+The Rust core includes a firmware-scoped typed picture-control layer with dynamic capability/range validation, SDR/HDR and input context binding, preflight validation, per-setting readback and partial completion reporting. It has no concrete MTK transport or physical writes yet. See [picture control notes](../docs/PICTURE_CONTROL.md).
+
+## Device binding and platform evidence
+
+ADB diagnosis now requires a stable, non-placeholder ro.serialno property to enable the existing source operation. The property is kept in memory, not displayed or persisted; it is rechecked with model and firmware fingerprint before writes/readbacks. This is additional binding evidence, not a cryptographic identity or proof of globally unique serial. A new session needs explicit source-control authorization. Native ADB and BLE operations share an exclusive gate and never fail over automatically. The bound ADB session can explicitly inspect ro.hardware, ro.board.platform and whether pm path mitv.service reports a package path; this does not establish callable MTK capabilities. BLE remains independent read-only diagnostics. The app still does not have a verified multi-transport physical identity registry or MTK write backend.

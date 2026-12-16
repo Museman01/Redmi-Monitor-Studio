@@ -8,6 +8,7 @@ pub struct LiveDevice {
     executable: PathBuf,
     timeout: Duration,
     fingerprint: String,
+    serial: Option<String>,
     can_switch: bool,
 }
 
@@ -29,20 +30,35 @@ impl LiveDevice {
         let executable = executable.into();
         let adb = Adb::new(&address, executable.clone(), timeout).map_err(|e| e.to_string())?;
         if retry { adb.reconnect() } else { adb.connect() }.map_err(|e| e.to_string())?;
+        let serial_before=adb.serial().ok();
         let report = adb.diagnose();
+        let serial=adb.serial().ok().filter(|s|serial_before.as_ref()==Some(s));
         let model = field(&report, "model").unwrap_or("");
         let fingerprint = field(&report, "fingerprint").unwrap_or("").to_owned();
         if model.is_empty() || fingerprint.is_empty() {
             return Err("Device identification incomplete; reconnect before control".into());
         }
-        let can_switch = Profile::identify("", model) == Some(Profile::GPro2025)
+        let can_switch = serial.is_some() && Profile::identify("", model) == Some(Profile::GPro2025)
             && field(&report, "source").and_then(|s| s.parse::<u8>().ok())
                 .and_then(|s| Source::try_from(s).ok())
                 .is_some_and(|s| Profile::GPro2025.supports(s));
-        Ok((Self { address, executable, timeout, fingerprint, can_switch }, report))
+        Ok((Self { address, executable, timeout, fingerprint, serial, can_switch }, report))
     }
 
     pub fn can_switch(&self) -> bool { self.can_switch }
+    pub fn has_binding(&self)->bool{self.serial.is_some()}
+    pub fn vendor_probe(&self)->Result<Value,String>{
+        let serial=self.serial.as_ref().ok_or("Device serial unavailable; cannot bind probe")?;
+        let adb=Adb::new(&self.address,self.executable.clone(),self.timeout).map_err(|e|e.to_string())?;
+        let check=||->Result<(),String>{
+            if adb.serial().map_err(|_|"Device binding unavailable")? != *serial ||
+                adb.fingerprint().map_err(|_|"Firmware identity unavailable")? != self.fingerprint {
+                return Err("Device identity changed; reconnect".into())
+            }
+            Ok(())
+        };
+        check()?;let result=adb.vendor_probe();check()?;Ok(result)
+    }
 
     pub fn switch_source(&self, id: u8) -> Result<u8, String> {
         let source = Source::try_from(id).map_err(|_| "Invalid source")?;
@@ -56,7 +72,11 @@ impl LiveDevice {
         {
             return Err("Device identity changed; reconnect before control".into());
         }
-        let backend = AdbSourceBackend::new(adb, Profile::GPro2025);
+        let serial=self.serial.as_ref().ok_or("Device serial unavailable")?;
+        if adb.serial().map_err(|_|"Device binding unavailable")? != *serial {
+            return Err("Device binding changed; reconnect before control".into());
+        }
+        let backend = AdbSourceBackend::bound(adb, Profile::GPro2025, serial.clone(),self.fingerprint.clone());
         let state = Controller::new(Profile::GPro2025, backend).set(Setting::Source(source))
             .map_err(|e| format!("{e:?}"))?;
         state.source.map(|s| s as u8).ok_or_else(|| "No source readback".into())
