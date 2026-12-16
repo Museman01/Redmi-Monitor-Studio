@@ -151,10 +151,10 @@ mod platform {
                     None=>session.read_state().map_err(|_|"Companion state read failed".to_string())?,
                     Some(change)=>apply_numeric(session,change).map_err(|e|match e{
                         NumericError::Invalid=>"Invalid numeric control range".into(),
-                        NumericError::Unsupported=>"Companion did not report this parameter; no write issued".into(),
-                        NumericError::Stale{actual}=>format!("Parameter changed to {actual}; refresh before applying. No write issued."),
-                        NumericError::NotConfirmed=>"Write not confirmed; refresh state before another operation".into(),
-                        NumericError::Session(_)=>"BLE operation failed; result may be unknown. Refresh state before another operation.".into(),
+                        NumericError::Unsupported=>"Parameter unavailable".into(),
+                        NumericError::Stale{actual}=>format!("Parameter changed to {actual}; refresh state."),
+                        NumericError::NotConfirmed=>"Write not confirmed; refresh state".into(),
+                        NumericError::Session(_)=>"BLE operation failed; refresh state.".into(),
                     })?,
                 };
                 Ok::<Value,String>(state_json(state))
@@ -163,7 +163,7 @@ mod platform {
         let cleanup=step("Disconnect",p.disconnect()).await;
         match (result,cleanup) {
             (Ok(state),Ok(()))=>Ok(state),
-            (Ok(_),Err(_))=>Err("State received, but disconnect failed; operation may have applied. Check Bluetooth connection and refresh.".into()),
+            (Ok(_),Err(_))=>Err("Disconnect failed; refresh state.".into()),
             (Err(e),_)=>Err(e),
         }
     }

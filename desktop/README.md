@@ -73,3 +73,7 @@ Experimental BLE numeric control: after a successful state probe, explicitly ena
 ## Local time rules
 
 Automation tests support daily HH:MM rules using Windows local time. The opt-in native observer sleeps until the next minute boundary, stays active when the page is hidden, stops on explicit disable/exit, and never touches physical devices. The initial minute is a baseline; skipped minutes and repeated/backward local times are not replayed within the observer session. Busy lab events are dropped. No automatic startup or persistent observer state. Foreground and time dispatch avoid building the complete UI snapshot and do not save rule files.
+
+## Interface copy
+
+Use short task names, action labels, and current state. Omit inactive development placeholders from normal pages; document unsupported features and verification status in README and release notes. Keep simulation mode explicit, required connection prerequisites, operational confirmations, and actionable errors. Avoid redundant subtitles, footer slogans, and repeated technical implementation notes. References: [Windows app writing style](https://learn.microsoft.com/en-us/windows/apps/design/style/writing-style), [Windows desktop UI text](https://learn.microsoft.com/en-us/windows/win32/uxguide/text-ui), and [Monitorian](https://github.com/emoacht/Monitorian) as a functional display utility reference. No third-party UI text or code is copied verbatim.

@@ -88,9 +88,9 @@
 </script>
 
 <section class="panel lab-panel" aria-label="自动化测试">
-  <div class="panel-heading"><div><h2>自动化测试</h2><p>模拟设备、规则、事件与故障</p></div><span class="tag">离线</span></div>
+  <div class="panel-heading"><div><h2>自动化测试</h2></div><span class="tag">模拟</span></div>
   {#if !native}
-    <p class="hint">自动化测试需要桌面程序。浏览器不执行规则。</p>
+    <p class="hint">自动化测试需要桌面程序。</p>
   {:else}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     {#if !data}
@@ -107,12 +107,12 @@
           {/each}
         </div>
         <h3>规则编辑</h3>
-        {#if data.storageWarning}<p class="error" role="alert">规则文件读取失败：{data.storageWarning}。原文件未自动覆盖；下一次保存会替换它。</p>{/if}
+        {#if data.storageWarning}<p class="error" role="alert">规则读取失败：{data.storageWarning}。保存将覆盖原文件。</p>{/if}
         <div class="lab-reset"><button onclick={exportRules}>导出规则</button><label>导入规则<input type="file" accept=".json,application/json" onchange={chooseImport}/></label></div>
         {#if importDocument !== null}
           <div class="lab-reset"><span>使用文件中的规则替换当前全部规则？不会执行任何动作。</span><button onclick={()=>{const document=importDocument;importDocument=null;if(document!==null)void run({op:'import_rules',document})}}>确认导入</button><button onclick={()=>importDocument=null}>取消导入</button></div>
         {/if}
-        <p class="hint">相同 ID 覆盖原规则。同一设备的同一参数按优先级执行。规则保存在本地，恢复时不执行。</p>
+        <p class="hint">同一参数按优先级执行。</p>
         <form class="lab-form" onsubmit={e=>{e.preventDefault();save()}}>
           <label>规则 ID<input required maxlength="64" pattern="[A-Za-z0-9_\-]+" bind:value={draft.id}/></label>
           <label>目标设备<select bind:value={draft.target}>{#each devices as d}<option value={d.id}>{d.model}</option>{/each}</select></label>
@@ -136,17 +136,16 @@
         </form>
         {#each data.rules as rule (rule.id)}
           <div class="lab-rule"><div><strong>{rule.id}</strong><small>{rule.target} · {triggerText(rule.trigger)} → {actionText(rule.action)} · P{rule.priority} · {rule.enabled?'启用':'停用'}</small></div><button onclick={()=>edit(rule)} aria-label={'编辑规则 '+rule.id}>编辑</button><button onclick={()=>run({op:'delete_rule',id:rule.id})} aria-label={'删除规则 '+rule.id}>删除</button></div>
-        {:else}<p class="hint">无规则。保存规则后可测试事件。</p>{/each}
+        {:else}<p class="hint">无规则</p>{/each}
 
         <h3>前台应用监听</h3>
-        <p class="hint">默认关闭。只读取前台应用的文件名，不读取窗口内容或完整路径，不联网，仅触发模拟规则。离开页面后继续监听，关闭或退出时停止。</p>
         <div class="lab-reset"><button disabled={!observer?.supported} onclick={()=>refreshObserver(!observer?.active)}>{observer?.active?'停止前台监听':'启用前台监听'}</button><button onclick={()=>refreshObserver()}>刷新状态和日志</button></div>
         {#if observer}
           <p class="hint">监听：{observer.active?'运行中':'未开启'} · 当前应用：{observer.latest??'未知'} · 变化 {observer.changes} 次 · 已分发 {observer.dispatched} 次 · 丢弃 {observer.dropped} 次</p>
           {#if observer.error}<p class="error" role="alert">{observer.error}</p>{/if}
         {/if}
         <h3>时间触发</h3>
-        <p class="hint">使用 Windows 本地时间，每分钟检查一次。默认关闭，仅执行模拟规则；不补跑错过的时间。</p>
+        <p class="hint">Windows 本地时间</p>
         <div class="lab-reset"><button disabled={!clock?.supported} onclick={()=>refreshClock(!clock?.active)}>{clock?.active?'停止时间触发':'启用时间触发'}</button><button onclick={()=>refreshClock()}>刷新时间状态</button></div>
         {#if clock}
           <p class="hint">{clock.active?'运行中':'已停止'} · 最近读取：{clock.minute===null?'未知':formatMinute(clock.minute)} · 检查 {clock.ticks} 次 · 匹配操作 {clock.matched} 条 · 丢弃 {clock.dropped} 次</p>
