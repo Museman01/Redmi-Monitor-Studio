@@ -194,6 +194,17 @@ fn sync_window_memory(window:tauri::WebviewWindow){
 }
 
 #[tauri::command]
+fn report_ui_ready(window:tauri::WebviewWindow,elapsed_ms:f64){
+    if window.label()!="main"||!elapsed_ms.is_finite()||!(0.0..=60_000.0).contains(&elapsed_ms){return}
+    if !matches!(std::env::var("RMS_MEASURE_MEMORY_TARGET").ok().as_deref(),Some("normal"|"adaptive")){return}
+    if let Some(dir)=std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").map(std::path::PathBuf::from){
+        if dir.is_dir()&&dir.file_name().and_then(|n|n.to_str()).is_some_and(|n|n.starts_with("rms-measure-")){
+            let _=std::fs::write(dir.join("rms-ui-ready.txt"),format!("{elapsed_ms:.3}"));
+        }
+    }
+}
+
+#[tauri::command]
 fn shortcut_enabled(app: tauri::AppHandle) -> bool {
     app.global_shortcut().is_registered(window_shortcut())
 }
@@ -254,9 +265,12 @@ fn main() {
                 tray = tray.icon(icon.clone());
             }
             tray.build(app)?;
+            if let Some(window)=app.get_webview_window("main"){
+                if let Err(e)=webview_memory::install(&window){eprintln!("{e}");}
+            }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, sync_window_memory])
+        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, sync_window_memory, report_ui_ready])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }

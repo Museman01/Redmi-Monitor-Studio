@@ -241,3 +241,42 @@ test('optional pages are loaded on demand',async({page})=>{
   await expect(page.getByRole('region',{name:'BLE 设备控制'})).toBeVisible()
   expect(requests.some(u=>u.includes('/BleDiagnostic.svelte'))).toBe(true)
 })
+
+
+test('continuous slider frame timing',async({page},info)=>{
+  await page.setViewportSize({width:1040,height:760})
+  await page.goto('/')
+  await expect(page.locator('#brightness')).toBeVisible()
+  await expect.poll(()=>page.evaluate(()=>performance.getEntriesByName('rms-ui-ready').length)).toBe(1)
+  const samples=[]
+  for(const mode of ['glass','lite']){
+    await page.getByRole('button',{name:'设置',exact:true}).click()
+    await page.getByLabel('视觉效果').selectOption(mode)
+    await page.getByRole('button',{name:'概览',exact:true}).click()
+    const result=await page.evaluate(async()=>{
+      const input=document.querySelector<HTMLInputElement>('#brightness')!
+      const values:number[]=[]
+      let prev=0
+      for(let i=0;i<181;i++){
+        await new Promise<void>(resolve=>requestAnimationFrame(now=>{
+          if(i>0)values.push(now-prev)
+          prev=now
+          input.value=String(1+(i*7)%100)
+          input.dispatchEvent(new Event('input',{bubbles:true}))
+          resolve()
+        }))
+      }
+      values.sort((a,b)=>a-b)
+      return {frames:values.length,medianMs:values[Math.floor(values.length/2)],p95Ms:values[Math.ceil(values.length*.95)-1],maxMs:values[values.length-1],meanFps:1000*values.length/values.reduce((a,b)=>a+b,0)}
+    })
+    expect(result.frames).toBe(180)
+    expect(Number.isFinite(result.meanFps)).toBe(true)
+    await expect(page.locator('#brightness')).toHaveValue('61')
+    samples.push({mode,...result})
+  }
+  const json=JSON.stringify({kind:'headless-chromium-rAF',samples},null,2)
+  console.log(json)
+  await info.attach('frame-metrics',{body:json,contentType:'application/json'})
+  const fs=await import('node:fs/promises')
+  await fs.writeFile(info.outputPath('frame-metrics.json'),json)
+})

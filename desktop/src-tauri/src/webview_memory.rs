@@ -66,3 +66,44 @@ mod tests{
         }
     }
 }
+
+#[cfg(windows)]
+mod visibility {
+    use super::*;
+    use std::cell::RefCell;
+    use windows_sys::Win32::{Foundation::{HWND,WPARAM,LPARAM,LRESULT},UI::{
+        Shell::{SetWindowSubclass,RemoveWindowSubclass,DefSubclassProc},
+        WindowsAndMessaging::{WM_SHOWWINDOW,WM_SIZE,WM_WINDOWPOSCHANGED,WM_NCDESTROY},
+    }};
+    const ID:usize=0x524d53;
+    thread_local! {static WINDOW:RefCell<Option<WebviewWindow>>=const{RefCell::new(None)};}
+    unsafe extern "system" fn subclass(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM,id:usize,_:usize)->LRESULT{
+        if msg==WM_NCDESTROY{
+            RemoveWindowSubclass(hwnd,Some(subclass),id);
+            WINDOW.with(|slot|{slot.borrow_mut().take();});
+            return DefSubclassProc(hwnd,msg,w,l)
+        }
+        let result=DefSubclassProc(hwnd,msg,w,l);
+        if matches!(msg,WM_SHOWWINDOW|WM_SIZE|WM_WINDOWPOSCHANGED){
+            // Do not hold the thread-local borrow while dispatching the COM callback.
+            let _=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
+                let window=WINDOW.with(|slot|slot.borrow().clone());
+                if let Some(window)=window{super::sync(&window);}
+            }));
+        }
+        result
+    }
+    pub fn install(window:&WebviewWindow)->Result<(),String>{
+        let hwnd=window.hwnd().map_err(|e|e.to_string())?.0 as HWND;
+        WINDOW.with(|slot|*slot.borrow_mut()=Some(window.clone()));
+        if unsafe{SetWindowSubclass(hwnd,Some(subclass),ID,0)}==0{
+            WINDOW.with(|slot|{slot.borrow_mut().take();});
+            return Err("Window visibility observer unavailable".into())
+        }
+        Ok(())
+    }
+}
+#[cfg(windows)]
+pub fn install(window:&WebviewWindow)->Result<(),String>{visibility::install(window)}
+#[cfg(not(windows))]
+pub fn install(_window:&WebviewWindow)->Result<(),String>{Ok(())}

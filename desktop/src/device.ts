@@ -65,3 +65,5 @@ export type VendorProbe = {hardware?:{value?:string;error?:string};board?:{value
 export function vendorProbe(sessionId:number):Promise<VendorProbe>{return invoke('vendor_probe',{sessionId})}
 
 export function syncWindowMemory():Promise<void>{return invoke('sync_window_memory')}
+
+export function reportUiReady(elapsedMs:number):Promise<void>{return invoke('report_ui_ready',{elapsedMs})}

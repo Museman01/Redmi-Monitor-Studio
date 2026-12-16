@@ -1,7 +1,7 @@
 name: Desktop preview
 on:
   push:
-    branches: ['main', 'experiment/desktop-ui', 'feature/offline-engine', 'feature/device-connection', 'feature/ble-transport', 'feature/picture-controls', 'feature/device-binding', 'feature/ble-controls', 'feature/time-trigger', 'feature/performance', 'feature/native-performance', 'feature/ble-batch', 'feature/webview-memory']
+    branches: ['main', 'experiment/desktop-ui', 'feature/offline-engine', 'feature/device-connection', 'feature/ble-transport', 'feature/picture-controls', 'feature/device-binding', 'feature/ble-controls', 'feature/time-trigger', 'feature/performance', 'feature/native-performance', 'feature/ble-batch', 'feature/webview-memory', 'feature/runtime-benchmarks']
   pull_request:
     branches: ['main']
   workflow_dispatch:
@@ -27,7 +27,9 @@ jobs:
         if: always()
         with:
           name: desktop-ui-captures
-          path: desktop/test-results/**/*.png
+          path: |
+            desktop/test-results/**/*.png
+            desktop/test-results/**/frame-metrics.json
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
@@ -95,6 +97,9 @@ jobs:
           New-Item -ItemType Directory -Force artifacts | Out-Null
           Copy-Item $exe "artifacts/Redmi-Monitor-Studio-windows-${{ matrix.arch }}.exe"
           Copy-Item $installers[0].FullName "artifacts/Redmi-Monitor-Studio-windows-${{ matrix.arch }}-setup.exe"
+          Get-ChildItem artifacts -Filter "*.exe" | Sort-Object Name | ForEach-Object {
+            Write-Host ("EXE size: {0} = {1} bytes" -f $_.Name,$_.Length)
+          }
           Get-ChildItem artifacts -Filter "*.exe" | Sort-Object Name | ForEach-Object {
             "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
           } | Set-Content artifacts/SHA256SUMS.txt -Encoding ascii

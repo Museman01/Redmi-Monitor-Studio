@@ -25,6 +25,7 @@ $oldProfile=[Environment]::GetEnvironmentVariable('WEBVIEW2_USER_DATA_FOLDER','P
 $oldTarget=[Environment]::GetEnvironmentVariable('RMS_MEASURE_MEMORY_TARGET','Process')
 New-Item -ItemType Directory -Path $profile | Out-Null
 $targetTrace=Join-Path $profile 'rms-memory-target.txt'
+$readyTrace=Join-Path $profile 'rms-ui-ready.txt'
 $root=$null
 $hwnd=[IntPtr]::Zero
 $logical=[Environment]::ProcessorCount
@@ -33,7 +34,8 @@ $report=[ordered]@{
  sha256=(Get-FileHash $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
  os=[Environment]::OSVersion.VersionString; logicalProcessors=$logical
  sampleSeconds=$SampleSeconds; settleSeconds=$SettleSeconds
- startupVisibleMs=$null; restoreVisibleMs=$null
+ startupVisibleMs=$null; startupRenderReadyObservedMs=$null; navigationRenderReadyMs=$null; restoreVisibleMs=$null
+ executableBytes=(Get-Item -LiteralPath $exePath).Length
  phases=@(); error=$null
 }
 function Get-TreeSample([int]$RootId) {
@@ -112,6 +114,12 @@ try {
     }
     if($hwnd -eq [IntPtr]::Zero -or -not [RmsMeasureWindow]::IsWindowVisible($hwnd)){throw 'Visible main window not found.'}
     $report.startupVisibleMs=$watch.ElapsedMilliseconds
+    while($watch.Elapsed.TotalSeconds -lt 30 -and -not (Test-Path -LiteralPath $readyTrace)){
+        Start-Sleep -Milliseconds 25
+    }
+    if(-not (Test-Path -LiteralPath $readyTrace)){throw 'UI ready marker not received.'}
+    $report.startupRenderReadyObservedMs=$watch.ElapsedMilliseconds
+    $report.navigationRenderReadyMs=[double]::Parse((Get-Content -LiteralPath $readyTrace -Raw).Trim(),[Globalization.CultureInfo]::InvariantCulture)
     $report.phases+= (Measure-Phase 'visible' $root.Id)
     [void][RmsMeasureWindow]::ShowWindowAsync($hwnd,0)
     [void](Wait-Visibility $hwnd $false)
