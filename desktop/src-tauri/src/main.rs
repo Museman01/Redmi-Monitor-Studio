@@ -36,7 +36,7 @@ async fn diagnose(address: String, retry: Option<bool>, state: tauri::State<'_, 
 }
 
 #[tauri::command]
-async fn discover_adb(, busy:tauri::State<'_,DeviceBusy>) -> Result<Value, String> {
+async fn discover_adb(busy:tauri::State<'_,DeviceBusy>) -> Result<Value, String> {
     let _guard=device_guard(busy.inner())?;
     tauri::async_runtime::spawn_blocking(|| {
         let result = redmi_wire_core::adb::discover(std::path::Path::new("adb"), Duration::from_secs(5)).map_err(|e| e.to_string())?;
@@ -44,8 +44,7 @@ async fn discover_adb(, busy:tauri::State<'_,DeviceBusy>) -> Result<Value, Strin
     }).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
-async fn close_session(session_id: u32, state: tauri::State<'_, Shared>, busy:tauri::State<'_,DeviceBusy>) -> Result<(), String> {
-    let _guard=device_guard(busy.inner())?;
+async fn close_session(session_id: u32, state: tauri::State<'_, Shared>) -> Result<(), String> {
     let shared=Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move || {
         let mut session=shared.lock().map_err(|_| "Session lock failed")?;
