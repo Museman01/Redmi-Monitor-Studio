@@ -309,7 +309,13 @@ test('all seven pages at common logical DPI widths',async({page},info)=>{
         await expect(page.getByRole('heading',{level:1,name,exact:true})).toBeVisible()
         if(name==='系统')await expect(page.getByRole('region',{name:'Windows 显示输出'})).toBeVisible()
         if(name==='自动化')await expect(page.getByRole('region',{name:'自动化测试'})).toBeVisible()
-        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true)
+        {
+      const layout=await page.evaluate(()=>({
+        scrollWidth:document.documentElement.scrollWidth, viewport:innerWidth,
+        overflow:Array.from(document.querySelectorAll<HTMLElement>('main *')).filter(el=>el.getBoundingClientRect().right>innerWidth+1).slice(0,12).map(el=>({tag:el.tagName,class:String(el.className),right:Math.round(el.getBoundingClientRect().right)}))
+      }))
+      expect(layout.scrollWidth<=layout.viewport+1,JSON.stringify(layout)).toBe(true)
+    }
         await page.screenshot({path:info.outputPath('page-'+width+'-'+theme+'-'+i+'.png'),animations:'disabled',fullPage:true})
       }
     }
@@ -358,7 +364,13 @@ test('native-shaped BLE controls and journal pagination at narrow width',async({
   await expect(page.locator('.lab-entry')).toHaveCount(8)
   await expect(page.locator('.lab-entry').last()).toContainText('#1')
   await expect(page.getByRole('button',{name:'下一页',exact:true})).toBeDisabled()
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true)
+  {
+      const layout=await page.evaluate(()=>({
+        scrollWidth:document.documentElement.scrollWidth, viewport:innerWidth,
+        overflow:Array.from(document.querySelectorAll<HTMLElement>('main *')).filter(el=>el.getBoundingClientRect().right>innerWidth+1).slice(0,12).map(el=>({tag:el.tagName,class:String(el.className),right:Math.round(el.getBoundingClientRect().right)}))
+      }))
+      expect(layout.scrollWidth<=layout.viewport+1,JSON.stringify(layout)).toBe(true)
+    }
   await page.screenshot({path:info.outputPath('native-shaped-journal-narrow.png'),fullPage:true,animations:'disabled'})
   await page.getByRole('checkbox',{name:'模拟模式'}).uncheck()
   const ble=page.getByRole('region',{name:'BLE 设备控制'})
@@ -380,7 +392,13 @@ test('native-shaped BLE controls and journal pagination at narrow width',async({
   const applies=await page.evaluate(()=> (Reflect.get(window,'rmsMockCalls') as Array<{cmd:string;args:unknown}>).filter(c=>c.cmd==='apply_ble'))
   expect(applies).toHaveLength(1)
   expect(applies[0].args).toMatchObject({confirmed:true,changes:[{kind:'backlight',expected:65,value:82},{kind:'volume',expected:40,value:25}]})
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true)
+  {
+      const layout=await page.evaluate(()=>({
+        scrollWidth:document.documentElement.scrollWidth, viewport:innerWidth,
+        overflow:Array.from(document.querySelectorAll<HTMLElement>('main *')).filter(el=>el.getBoundingClientRect().right>innerWidth+1).slice(0,12).map(el=>({tag:el.tagName,class:String(el.className),right:Math.round(el.getBoundingClientRect().right)}))
+      }))
+      expect(layout.scrollWidth<=layout.viewport+1,JSON.stringify(layout)).toBe(true)
+    }
 })
 
 test('120 and 160 input events per burst retain final slider value',async({page})=>{

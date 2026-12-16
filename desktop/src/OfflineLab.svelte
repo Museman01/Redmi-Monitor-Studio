@@ -219,6 +219,13 @@
   .lab-rule>button { flex-shrink:0; }
   @media(max-width:480px){.lab-entry{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}.lab-status{max-width:100%;text-align:left}.lab-rule{flex-wrap:wrap}.lab-rule>div{flex-basis:100%}}
   .lab-status.failed { color:var(--danger); }
-  .lab-reset { margin-top:16px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .lab-reset { margin-top:16px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; min-width:0; }
+  .lab-reset>label { display:grid; gap:6px; min-width:0; max-width:100%; }
+  .lab-reset input[type=file] { width:100%; min-width:0; max-width:100%; }
+  .lab-reset>span { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+  .lab-filter { min-width:0; flex-wrap:wrap; }
+  .lab-filter select { min-width:0; }
+  .lab-device dl { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .lab-device dl>div { min-width:0; overflow-wrap:anywhere; }
   @media(max-width:560px) { .lab-devices,.lab-form { grid-template-columns:1fr; } }
 </style>

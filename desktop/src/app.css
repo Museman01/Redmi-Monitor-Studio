@@ -93,3 +93,6 @@ footer span { margin: 0 6px; }
 .panel-heading>div,.diagnostics>div{overflow-wrap:anywhere}
 .connect select,.connect input:not([type=checkbox]){min-width:0;max-width:100%}
 @media(max-width:480px){.panel-heading{flex-wrap:wrap}.control-row{flex-wrap:wrap;min-height:0;padding:10px 0}.control-row>label:first-child,.control-row>span:first-child{min-width:0;flex-basis:35%}.control-row input[type=range]{flex:1;min-width:60px}.control-row select{max-width:100%}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles button{min-width:0;overflow-wrap:anywhere}.diagnostics>div{grid-template-columns:minmax(0,1fr);gap:4px}.hero-actions{flex-wrap:wrap}.rail{overflow-y:auto}}
+
+input[type=file]{max-width:100%;min-width:0}
+@media(max-width:480px){.lab-panel .panel-heading>button{max-width:100%}.toolbar-right{max-width:100%;flex-wrap:wrap}.panel .connect{min-width:0}.panel .connect>*{min-width:0;max-width:100%}}
