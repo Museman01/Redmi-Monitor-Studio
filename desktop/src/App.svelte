@@ -3,9 +3,7 @@
   import type { LiveConnection, Input, Model, Discovery, VendorProbe } from './device'
   import { builtins, picture, presetName, loadPreferences, savePreferences, parsePreferences } from './preferences'
   import type { Theme, Effects, Preset, Preferences } from './preferences'
-  import OfflineLab from './OfflineLab.svelte'
-  import DisplayStatus from './DisplayStatus.svelte'
-  import BleDiagnostic from './BleDiagnostic.svelte'
+  // Optional pages are loaded only when visited; Vite caches the chunks.
 
   const pages = [
     ['overview', '概览', 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
@@ -23,7 +21,7 @@
   let theme = $state<Theme>(loaded.value.theme)
   let effects = $state<Effects>(loaded.value.effects)
   let device = $state(loaded.value.device)
-  let customPresets = $state<Preset[]>(loaded.value.presets)
+  let customPresets = $state.raw<Preset[]>(loaded.value.presets)
   let localWarning = $state(loaded.warning)
   let presetError = $state('')
   let presetDraft = $state('')
@@ -50,20 +48,31 @@
   function snapshot(): Preferences {
     return { version: 1, theme, effects, device: { ...device }, presets: customPresets.map(p => ({ name: p.name, picture: { ...p.picture } })) }
   }
-  // One trailing save after input settles, plus a flush on page exit.
-  function persist(data: Preferences) {
-    try { savePreferences(data) }
-    catch { localWarning = '本地配置无法保存；可导出备份。' }
+  // Track small scalar state and the immutable preset array, but build the
+  // snapshot only once input settles. Identical saves are skipped.
+  let lastSaved = JSON.stringify(loaded.value)
+  function flushPreferences() {
+    try {
+      const data = JSON.stringify(snapshot())
+      if(data === lastSaved)return
+      savePreferences(data)
+      lastSaved = data
+    } catch { localWarning = '本地配置无法保存；可导出备份。' }
   }
   $effect(() => {
-    const data = snapshot()
-    const timer = window.setTimeout(() => persist(data), 180)
+    // Synchronous reads register dependencies; no deep preset copy here.
+    void theme; void effects; void Object.values(device); void customPresets
+    const timer = window.setTimeout(flushPreferences, 180)
     return () => window.clearTimeout(timer)
   })
   $effect(() => {
-    const flush = () => persist(snapshot())
-    window.addEventListener('pagehide', flush)
-    return () => window.removeEventListener('pagehide', flush)
+    const hidden = () => {if(document.visibilityState==='hidden')flushPreferences()}
+    window.addEventListener('pagehide', flushPreferences)
+    document.addEventListener('visibilitychange', hidden)
+    return () => {
+      window.removeEventListener('pagehide', flushPreferences)
+      document.removeEventListener('visibilitychange', hidden)
+    }
   })
   let address = $state('')
   let discovered = $state<Discovery|null>(null)
@@ -297,7 +306,13 @@
         {:else if connection}
           <p class="hint">当前设备仅支持诊断。</p>
         {/if}
-        <BleDiagnostic disabled={busy}/>
+        {#await import('./BleDiagnostic.svelte')}
+          <p class="hint">正在加载…</p>
+        {:then module}
+          <module.default disabled={busy}/>
+        {:catch}
+          <p class="error" role="alert">加载失败，请重新打开页面。</p>
+        {/await}
       {:else if page === 'overview'}
         <section class="panel hero">
           <div class="hero-info">
@@ -350,7 +365,13 @@
         </section>
       {:else if page === 'system'}
         <section class="panel"><div class="panel-heading"><div><h2>设备信息</h2><p>模拟型号 · {device.model}</p></div><button onclick={() => { invalidate(); demo = false }}>设备诊断</button></div><dl class="diagnostics"><div><dt>EDID</dt><dd>{device.model === '2025' ? 'XMI27B3' : 'XMI3009'}</dd></div><div><dt>系统 UI</dt><dd>未读取</dd></div><div><dt>固件</dt><dd>未读取</dd></div></dl></section>
-        <DisplayStatus/>
+        {#await import('./DisplayStatus.svelte')}
+          <p class="hint">正在加载…</p>
+        {:then module}
+          <module.default/>
+        {:catch}
+          <p class="error" role="alert">加载失败，请重新打开页面。</p>
+        {/await}
       {:else if page === 'automation'}
         <section class="panel"><div class="panel-heading"><div><h2>画质预设</h2></div></div><div class="preset-list">{#each allPresets as p}<button class:selected={selectedPreset === p.name} onclick={() => preset(p.name)}>{p.name}</button>{/each}</div><p class="hint">当前：{selectedPreset}</p>
           <form class="connect" onsubmit={event => { event.preventDefault(); addPreset() }}>
@@ -362,7 +383,13 @@
             <div class="control-row"><span>{p.name}</span><button aria-label={'删除预设 '+p.name} onclick={() => deletePreset(p.name)}>删除</button></div>
           {/each}
         </section>
-        <OfflineLab/>
+        {#await import('./OfflineLab.svelte')}
+          <p class="hint">正在加载…</p>
+        {:then module}
+          <module.default/>
+        {:catch}
+          <p class="error" role="alert">加载失败，请重新打开页面。</p>
+        {/await}
       {:else}
         <section class="panel controls"><div class="panel-heading"><div><h2>外观</h2></div></div><div class="control-row"><label for="theme">主题</label><select id="theme" bind:value={theme}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div><div class="control-row"><label for="effects">视觉效果</label><select id="effects" bind:value={effects}><option value="glass">透明与动画（默认）</option><option value="lite">关闭模糊与动画</option></select></div><div class="control-row"><label for="model">模拟型号</label><select id="model" value={device.model} onchange={e => selectModel(e.currentTarget.value as Model)}><option>2025</option><option>2026</option></select></div><div class="control-row"><span>重置模拟设置</span><button onclick={() => { device = { ...initial } }}>重置</button></div></section>
         <section class="panel">

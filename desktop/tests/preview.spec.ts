@@ -206,3 +206,38 @@ test('unavailable functions are omitted from settings',async({page})=>{
   await expect(page.getByRole('heading',{name:'原生 4K UI'})).toHaveCount(0)
   await expect(page.getByRole('heading',{name:'Windows 显示输出'})).toBeVisible()
 })
+
+
+test('unchanged preferences do not write on startup or hide',async({page})=>{
+  await page.addInitScript(()=>{
+    const original=Storage.prototype.setItem
+    let writes=0
+    Storage.prototype.setItem=function(key,value){
+      if(key==='redmi-monitor-studio.preferences.v1')writes++
+      original.call(this,key,value)
+    }
+    Object.defineProperty(window,'preferenceWrites',{get:()=>writes})
+  })
+  await page.goto('/')
+  await page.waitForTimeout(300)
+  await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')))
+  expect(await page.evaluate(()=>Reflect.get(window,'preferenceWrites'))).toBe(0)
+  await page.locator('#brightness').fill('72')
+  await page.waitForTimeout(300)
+  await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')))
+  expect(await page.evaluate(()=>Reflect.get(window,'preferenceWrites'))).toBe(1)
+})
+test('optional pages are loaded on demand',async({page})=>{
+  const requests:string[]=[]
+  page.on('request',r=>requests.push(r.url()))
+  await page.goto('/')
+  await expect(page.locator('#brightness')).toBeVisible()
+  expect(requests.some(u=>u.includes('/OfflineLab.svelte'))).toBe(false)
+  expect(requests.some(u=>u.includes('/BleDiagnostic.svelte'))).toBe(false)
+  await page.getByRole('button',{name:'自动化',exact:true}).click()
+  await expect(page.getByRole('region',{name:'自动化测试'})).toBeVisible()
+  expect(requests.some(u=>u.includes('/OfflineLab.svelte'))).toBe(true)
+  await page.getByRole('checkbox',{name:'模拟模式'}).uncheck()
+  await expect(page.getByRole('region',{name:'BLE 设备控制'})).toBeVisible()
+  expect(requests.some(u=>u.includes('/BleDiagnostic.svelte'))).toBe(true)
+})

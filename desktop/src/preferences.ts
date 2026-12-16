@@ -86,6 +86,6 @@ export function loadPreferences(): { value: Preferences; warning: string } {
     return { value: defaults(), warning: '本地配置无法读取，已使用默认值。' }
   }
 }
-export function savePreferences(value: Preferences): void {
-  localStorage.setItem(storageKey, JSON.stringify(value))
+export function savePreferences(serialized: string): void {
+  localStorage.setItem(storageKey, serialized)
 }
