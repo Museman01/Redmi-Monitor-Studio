@@ -3,11 +3,18 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
+        ["devices", "-l"] => println!("List of devices attached\n192.0.2.1:5555 device model:MiTV-MFFU1\n192.0.2.3:5555 offline\nusb123 device model:phone"),
+        ["mdns", "services"] => println!("List of discovered mdns services\nmonitor _adb._tcp 192.0.2.1:5555\nother _adb-tls-connect._tcp 192.0.2.7:37777"),
         ["connect", "192.0.2.2:5555"] => thread::sleep(Duration::from_secs(5)),
         ["connect", "192.0.2.4:5555"] => { eprintln!("authorization denied"); process::exit(1); }
         ["connect", _] => println!("connected"),
         ["-s", "192.0.2.3:5555", "get-state"] => println!("offline"),
         ["-s", _, "get-state"] => println!("device"),
+        ["-s", "192.0.2.8:5555", "shell", "getprop", "ro.serialno"] => println!("unknown"),
+        ["-s", _, "shell", "getprop", "ro.serialno"] => println!("fixture-device-42"),
+        ["-s", _, "shell", "getprop", "ro.hardware"] => println!("fixture-hardware"),
+        ["-s", _, "shell", "getprop", "ro.board.platform"] => println!("fixture-platform"),
+        ["-s", _, "shell", "pm", "path", "mitv.service"] => println!("package:/system/fixture.apk"),
         ["-s", _, "shell", "getprop", "ro.product.model"] => println!("MiTV-MFFU1"),
         ["-s", _, "shell", "getprop", "ro.build.fingerprint"] => println!("fixture/fingerprint"),
         ["-s", _, "shell", "getprop", "ro.build.version.release"] => println!("14"),

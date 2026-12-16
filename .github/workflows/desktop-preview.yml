@@ -1,7 +1,7 @@
 name: Desktop preview
 on:
   push:
-    branches: ['main', 'experiment/desktop-ui', 'feature/offline-engine']
+    branches: ['main', 'experiment/desktop-ui', 'feature/offline-engine', 'feature/device-connection', 'feature/ble-transport', 'feature/picture-controls', 'feature/device-binding']
   pull_request:
     branches: ['main']
   workflow_dispatch:

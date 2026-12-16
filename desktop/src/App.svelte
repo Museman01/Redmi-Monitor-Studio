@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { native, diagnose, switchSource, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut } from './device'
-  import type { LiveConnection, Input, Model } from './device'
+  import { native, diagnose, switchSource, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession, authorizeSource, vendorProbe } from './device'
+  import type { LiveConnection, Input, Model, Discovery, VendorProbe } from './device'
   import { builtins, picture, presetName, loadPreferences, savePreferences, parsePreferences } from './preferences'
   import type { Theme, Effects, Preset, Preferences } from './preferences'
   import OfflineLab from './OfflineLab.svelte'
   import DisplayStatus from './DisplayStatus.svelte'
+  import BleDiagnostic from './BleDiagnostic.svelte'
 
   const pages = [
     ['overview', '概览', 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
@@ -65,8 +66,12 @@
     return () => window.removeEventListener('pagehide', flush)
   })
   let address = $state('')
+  let discovered = $state<Discovery|null>(null)
+  let retryConnection = $state(false)
   let busy = $state(false)
   let connection = $state<LiveConnection | null>(null)
+  let controlAuthorized=$state(false)
+  let vendor=$state<VendorProbe|null>(null)
   const report = $derived(connection?.report ?? null)
   let message = $state('')
   let requestedSource = $state<Input>('DP')
@@ -130,22 +135,54 @@
   }
 
   function invalidate() {
+    const previous=connection
     connection = null
+    controlAuthorized=false;vendor=null
+    if(native&&previous)void closeSession(previous.session).catch(()=>{})
     message = ''
     error = ''
   }
 
+  async function discoverDevices() {
+    if(!native || busy)return
+    busy=true;error='';discovered=null
+    try {discovered=await discoverAdb()}
+    catch(e){error=String(e)}
+    finally{busy=false}
+  }
+  async function disconnectDevice() {
+    if(!connection || busy)return
+    const session=connection.session
+    busy=true
+    try {await closeSession(session);connection=null;controlAuthorized=false;vendor=null;message='';error=''}
+    catch(e){invalidate();error=String(e)}
+    finally{busy=false}
+  }
   async function readDevice() {
     if (!native || busy || !address.trim()) return
     invalidate()
     busy = true
-    try { connection = await diagnose(address) }
+    try { connection = await diagnose(address,retryConnection) }
     catch (e) { error = String(e) }
     finally { busy = false }
   }
 
+  async function toggleControl(){
+    if(!connection||busy)return
+    busy=true;error=''
+    try{controlAuthorized=await authorizeSource(connection.session,!controlAuthorized)}
+    catch(e){controlAuthorized=false;error=String(e)}
+    finally{busy=false}
+  }
+  async function probeVendor(){
+    if(!connection?.bound||busy)return
+    busy=true;error='';vendor=null
+    try{vendor=await vendorProbe(connection.session)}
+    catch(e){invalidate();error=String(e)}
+    finally{busy=false}
+  }
   async function applySource() {
-    if (demo || busy || !connection?.canSwitch) return
+    if (demo || busy || !connection?.canSwitch || !controlAuthorized) return
     const current = connection
     busy = true
     message = ''
@@ -155,7 +192,7 @@
       current.report = { ...current.report, source: { value: String(id) } }
       message = '固件回读：' + sourceName(id) + '。请确认画面是否已切换。'
     } catch (e) {
-      connection = null
+      invalidate()
       error = String(e) + '。操作结果可能未知，请重新诊断。'
     } finally { busy = false }
   }
@@ -217,24 +254,43 @@
       {#if !demo}
         <section class="panel">
           <div class="panel-heading"><div><h2>设备诊断</h2><p>先读取实际设备信息，再开放匹配的控制功能。</p></div><span class="tag">{native ? '桌面端' : '浏览器预览'}</span></div>
+          <div class="control-row"><span>ADB 已知设备与局域网公告</span><button disabled={!native||busy} onclick={discoverDevices}>发现设备</button></div>
+          <p class="hint">仅列出 ADB 设备及 mDNS 公告，不扫描整个局域网；候选设备尚未核实型号。</p>
+          {#if discovered}
+            {#if discovered.warning}<p class="hint">{discovered.warning}</p>{/if}
+            {#each discovered.candidates as c (c.address)}
+              <div class="control-row"><div style="min-width:0;flex:1;overflow-wrap:anywhere"><strong>{c.address}</strong><p class="hint">{c.model??'型号待核实'} · {c.state} {c.mdns?'· mDNS':''}</p></div><button disabled={busy} onclick={()=>{address=c.address;invalidate()}}>选用地址</button></div>
+            {:else}<p class="hint">没有发现网络 ADB 候选设备，可手动输入 IP。</p>{/each}
+          {/if}
           <form class="connect" onsubmit={(event) => { event.preventDefault(); void readDevice() }}>
             <label for="address">显示器 IP 地址</label>
             <div class="connect-row"><input id="address" placeholder="192.168.2.100:5555" bind:value={address} oninput={invalidate} disabled={busy}/><button class="primary" type="submit" disabled={!native || busy || !address.trim()}>{busy ? '正在读取…' : '连接并诊断'}</button></div>
           </form>
+          <label class="mode-switch" style="margin-top:12px"><input type="checkbox" class="toggle" bind:checked={retryConnection} disabled={busy||!native}/> 连接失败时有限重试（仅握手，最多3次）</label>
+          {#if connection}<button style="margin-top:12px" disabled={busy} onclick={disconnectDevice}>结束控制会话</button>{/if}
           {#if !native}<p class="hint">浏览器版仅供界面预览，请使用桌面客户端连接设备。</p>{/if}
           {#if error}<p class="error" role="alert">{error}</p>{/if}
           {#if report}
             <dl class="diagnostics">{#each Object.entries(report) as [key, result]}<div><dt>{labels[key] ?? key}</dt><dd>{'value' in result ? result.value || '未返回数据' : result.error}</dd></div>{/each}</dl>
           {/if}
         </section>
+        {#if connection}
+          <section class="panel">
+            <div class="panel-heading"><div><h2>设备绑定与能力</h2><p>ADB 与 BLE 分开验证，不根据名称或地址自动合并。</p></div><span class="tag">{connection.bound?'已取得绑定证据':'仅诊断'}</span></div>
+            <p class="hint">{connection.bound?'已检查设备序列属性，控制前仍将复核；不等同于硬件认证。':'序列属性不可用或不稳定，不开放实机控制。'}</p>
+            <div class="control-row"><span>MTK 平台只读探测</span><button disabled={busy||!connection.bound} onclick={probeVendor}>读取平台信息</button></div>
+            {#if vendor}<dl class="diagnostics"><div><dt>硬件平台</dt><dd>{vendor.hardware?.value||vendor.hardware?.error||'未知'}</dd></div><div><dt>板级平台</dt><dd>{vendor.board?.value||vendor.board?.error||'未知'}</dd></div><div><dt>mitv.service</dt><dd>{vendor.mitv_service?.error?'未知':vendor.mitv_service?.present?'发现安装路径':'未发现安装路径'}</dd></div></dl><p class="hint">包存在不代表厂商接口可调用；不执行写入。</p>{/if}
+          </section>
+        {/if}
         {#if connection?.canSwitch}
           <section class="panel">
             <div class="panel-heading"><div><h2>信号源</h2><p>2025 款 · 实机测试功能</p></div><span class="tag">ADB</span></div>
+            <div class="control-row"><span>本次会话切源权限</span><button disabled={busy} onclick={toggleControl}>{controlAuthorized?'撤销控制权限':'确认授权切源'}</button></div>
             <form class="connect" onsubmit={(event) => { event.preventDefault(); void applySource() }}>
               <label for="live-source">目标输入源</label>
               <div class="connect-row">
                 <select id="live-source" bind:value={requestedSource} disabled={busy}>{#each inputs('2025') as input}<option value={input}>{input}</option>{/each}</select>
-                <button class="primary" type="submit" disabled={busy}>{busy ? '正在执行…' : '切换信号源'}</button>
+                <button class="primary" type="submit" disabled={busy||!controlAuthorized}>{busy ? '正在执行…' : '切换信号源'}</button>
               </div>
             </form>
             {#if message}<p class="hint" role="status">{message}</p>{/if}
@@ -243,6 +299,7 @@
         {:else if connection}
           <p class="hint">当前设备身份或信号源状态未满足控制条件，仅开放诊断。</p>
         {/if}
+        <BleDiagnostic disabled={busy}/>
         <p class="hint">亮度、音量和高级画质的实机控制尚未接入；可在演示模式体验。</p>
       {:else if page === 'overview'}
         <section class="panel hero">

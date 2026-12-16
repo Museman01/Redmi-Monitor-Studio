@@ -1,0 +1,153 @@
+//! User-initiated BLE discovery and read-only companion diagnostic.
+use serde_json::Value;
+
+#[cfg(windows)]
+pub async fn scan() -> Result<Value,String> { platform::scan().await }
+#[cfg(not(windows))]
+pub async fn scan() -> Result<Value,String> { Err("BLE diagnostic is Windows-only".into()) }
+#[cfg(windows)]
+pub async fn probe(address:String, token:String) -> Result<Value,String> { platform::probe(address,token).await }
+#[cfg(not(windows))]
+pub async fn probe(_address:String,_token:String) -> Result<Value,String> { Err("BLE diagnostic is Windows-only".into()) }
+
+#[cfg(windows)]
+mod platform {
+    use super::*;
+    use btleplug::{api::{Central, Manager as _, Peripheral as _, ScanFilter, Characteristic, CharPropFlags, WriteType, ValueNotification},
+        platform::{Manager, Adapter, Peripheral}};
+    use futures_util::{Stream, StreamExt, FutureExt};
+    use redmi_wire_core::{encode, Command, MAX_COMMAND, SERVICE_UUID, COMMAND_UUID, RESPONSE_UUID,
+        control::{Backend, State}, gatt::ReplyFrame, session::{Exchange, Session}};
+    use serde_json::json;
+    use std::{future::Future, pin::Pin, time::Duration};
+    use tokio::time::{sleep,timeout};
+    use uuid::Uuid;
+    const STEP:Duration=Duration::from_secs(5);
+    const SCAN:Duration=Duration::from_secs(4);
+    const MAX_CANDIDATES:usize=64;
+    type Notifications=Pin<Box<dyn Stream<Item=ValueNotification>+Send>>;
+    fn service()->Uuid { SERVICE_UUID.parse().expect("constant UUID") }
+    async fn step<T>(operation:&str, f:impl Future<Output=btleplug::Result<T>>) -> Result<T,String> {
+        // Do not expose driver errors that might include authentication payloads.
+        timeout(STEP,f).await.map_err(|_|format!("{operation}: timeout"))?
+            .map_err(|_|format!("{operation}: Bluetooth operation failed"))
+    }
+    async fn candidates()->Result<(Adapter,Vec<(Peripheral,Value)>),String> {
+        let manager=step("Bluetooth manager",Manager::new()).await?;
+        let adapters=step("List adapters",manager.adapters()).await?;
+        let adapter=adapters.into_iter().next().ok_or("No Bluetooth adapter")?;
+        let start=step("Start scan",adapter.start_scan(ScanFilter{services:vec![service()]})).await;
+        if let Err(e)=start { let _=step("Stop scan",adapter.stop_scan()).await; return Err(e); }
+        sleep(SCAN).await;
+        step("Stop scan",adapter.stop_scan()).await?;
+        let peripherals=step("List peripherals",adapter.peripherals()).await?;
+        let entries=timeout(STEP,async {
+            let mut out=Vec::new();
+            for p in peripherals.into_iter().take(256) {
+                let Ok(Some(props))=p.properties().await else {continue};
+                if !props.services.contains(&service()) {continue}
+                let address=p.address().to_string();
+                if out.iter().any(|(_,v):&(Peripheral,Value)|v["address"]==address) {continue}
+                let name=props.local_name.unwrap_or_else(||"BLE companion".into()).chars().take(100).collect::<String>();
+                let entry=json!({"address":address,"name":name,"rssi":props.rssi});
+                out.push((p,entry));
+                if out.len()>=MAX_CANDIDATES {break}
+            }
+            out
+        }).await.map_err(|_|"BLE candidate query timed out")?;
+        Ok((adapter,entries))
+    }
+    pub async fn scan()->Result<Value,String> {
+        let (_adapter,entries)=candidates().await?;
+        Ok(json!(entries.into_iter().map(|(_,v)|v).collect::<Vec<_>>()))
+    }
+
+    struct Link {
+        peripheral:Peripheral,
+        command:Characteristic,
+        response:Characteristic,
+        notifications:Notifications,
+    }
+    impl Exchange for Link {
+        type Error=String;
+        fn exchange(&mut self, command:&[u8])->Result<Vec<u8>,String> {
+            // Called only inside spawn_blocking; use Tauri's existing async runtime.
+            tauri::async_runtime::block_on(async {
+                if command.is_empty() || command.len()>MAX_COMMAND || command.last()!=Some(&b'\n') {
+                    return Err("Invalid BLE command frame".into());
+                }
+                // No protocol transaction ID: reject queued stale replies instead
+                // of draining and guessing which command they belong to.
+                if self.notifications.next().now_or_never().is_some() {
+                    return Err("Unexpected queued BLE notification; reconnect".into());
+                }
+                timeout(STEP,async {
+                    self.peripheral.write(&self.command,command,WriteType::WithResponse).await
+                        .map_err(|_|"BLE command write failed".to_string())?;
+                    let mut frame=ReplyFrame::default();
+                    for _ in 0..64 {
+                        let n=self.notifications.next().await.ok_or("BLE notification stream ended")?;
+                        if n.uuid!=self.response.uuid {continue}
+                        if let Some(reply)=frame.push(&n.value).map_err(|_|"Invalid BLE reply framing")? {return Ok(reply);}
+                    }
+                    Err("BLE notification limit exceeded".into())
+                }).await.map_err(|_|"BLE exchange timed out".to_string())?
+            })
+        }
+    }
+
+    async fn prepare(p:&Peripheral)->Result<Link,String> {
+        step("Discover GATT services",p.discover_services()).await?;
+        let chars=p.characteristics();
+        let command_uuid:Uuid=COMMAND_UUID.parse().expect("constant UUID");
+        let response_uuid:Uuid=RESPONSE_UUID.parse().expect("constant UUID");
+        let get=|uuid| {
+            let mut matches=chars.iter().filter(|c|c.service_uuid==service() && c.uuid==uuid);
+            let first=matches.next().cloned().ok_or("Required GATT characteristic missing")?;
+            if matches.next().is_some(){return Err("Ambiguous GATT characteristic")}
+            Ok(first)
+        };
+        let command=get(command_uuid)?;
+        let response=get(response_uuid)?;
+        if !command.properties.contains(CharPropFlags::WRITE) || !response.properties.intersects(CharPropFlags::NOTIFY|CharPropFlags::INDICATE){
+            return Err("Companion does not support acknowledged writes and notifications".into());
+        }
+        let notifications=step("Notification stream",p.notifications()).await?;
+        step("Subscribe",p.subscribe(&response)).await?;
+        Ok(Link{peripheral:p.clone(),command,response,notifications})
+    }
+
+    fn state_json(state:State)->Value {
+        json!({"source":state.source.map(|s|s as u8),"volume":state.volume,
+            "backlight":state.backlight,"muted":state.muted})
+    }
+    pub async fn probe(address:String,token:String)->Result<Value,String> {
+        if address.len()>64 || encode(Command::Auth(&token)).is_err() {
+            return Err("Invalid address or companion authentication token".into());
+        }
+        let (_adapter,entries)=candidates().await?;
+        let mut matches=entries.into_iter().filter(|(_,v)|v["address"].as_str()==Some(address.as_str()));
+        let (p,_)=matches.next().ok_or("Selected companion is no longer advertised")?;
+        if matches.next().is_some(){return Err("Ambiguous BLE address".into())}
+        if step("Check connection",p.is_connected()).await? {
+            return Err("Companion is already connected; close the other client first".into());
+        }
+        let result=async {
+            step("Connect",p.connect()).await?;
+            let link=prepare(&p).await?;
+            // Protocol AUTH and STATE only. No physical display-setting write.
+            tauri::async_runtime::spawn_blocking(move||{
+                let mut session=Session::new(link);
+                session.authenticate(&token).map_err(|_|"Companion authentication failed")?;
+                let state=session.read_state().map_err(|_|"Companion state read failed")?;
+                Ok::<Value,String>(state_json(state))
+            }).await.map_err(|_|"BLE diagnostic task failed".to_string())?
+        }.await;
+        let cleanup=step("Disconnect",p.disconnect()).await;
+        match (result,cleanup) {
+            (Ok(state),Ok(()))=>Ok(state),
+            (Ok(_),Err(_))=>Err("State received, but disconnect failed; check Bluetooth connection".into()),
+            (Err(e),_)=>Err(e),
+        }
+    }
+}

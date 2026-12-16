@@ -11,6 +11,12 @@ fn real_subprocess_roundtrip() {
     assert!(status.success());
     let adb = |address: &str, timeout: Duration| Adb::new(address, exe.clone(), timeout).unwrap();
     let long = Duration::from_secs(10);
+    let discovered = redmi_wire_core::adb::discover(&exe,long).unwrap();
+    assert_eq!(discovered.candidates.len(),3);
+    assert!(discovered.candidates[0].mdns);
+    assert_eq!(discovered.candidates[2].state,"advertised");
+    let (reconnected, _) = LiveDevice::reconnect("192.0.2.1",exe.clone(),long).unwrap();
+    assert!(reconnected.can_switch());
     let device = adb("192.0.2.1", long);
     assert_eq!(device.connect().unwrap(), "connected");
     let report = device.diagnose();
@@ -36,6 +42,13 @@ fn real_subprocess_roundtrip() {
     let (live, live_report) = LiveDevice::connect("192.0.2.1", exe.clone(), long).unwrap();
     assert_eq!(live_report, report);
     assert!(live.can_switch());
+    assert!(live.has_binding());
+    assert_eq!(live.vendor_probe().unwrap()["mitv_service"]["present"],true);
+    let (unbound,_) = LiveDevice::connect("192.0.2.8",exe.clone(),long).unwrap();
+    assert!(!unbound.has_binding());
+    assert!(!unbound.can_switch());
+    assert!(unbound.switch_source(29).is_err());
+    assert!(unbound.vendor_probe().is_err());
     assert_eq!(live.switch_source(29).unwrap(), 29);
     assert!(live.switch_source(30).is_err());
     assert!(live.switch_source(25).is_err());

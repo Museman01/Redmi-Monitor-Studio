@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod foreground;
 mod display_query;
+mod ble;
 use foreground::Observer;
 use redmi_wire_core::{live::LiveDevice, lab::Request, lab_store::LabStore};
 use serde_json::{json, Value};
@@ -12,32 +13,85 @@ use std::{sync::{Arc, Mutex}, time::Duration};
 struct Session {
     generation: u32,
     device: Option<LiveDevice>,
+    authorized: bool,
 }
 type Shared = Arc<Mutex<Session>>;
 
 #[tauri::command]
-async fn diagnose(address: String, state: tauri::State<'_, Shared>) -> Result<Value, String> {
+async fn diagnose(address: String, retry: Option<bool>, state: tauri::State<'_, Shared>, busy:tauri::State<'_,DeviceBusy>) -> Result<Value, String> {
+    let _guard=device_guard(busy.inner())?;
     let shared = Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move || {
         let mut session = shared.lock().map_err(|_| "Session lock failed")?;
         session.device = None;
+        session.authorized = false;
         session.generation = session.generation.checked_add(1).ok_or("Session counter exhausted")?;
-        let (device, report) = LiveDevice::connect(&address, "adb", Duration::from_secs(10))?;
-        let result = json!({"session": session.generation, "canSwitch": device.can_switch(), "report": report});
+        let (device, report) = if retry.unwrap_or(false) {
+            LiveDevice::reconnect(&address, "adb", Duration::from_secs(10))?
+        } else { LiveDevice::connect(&address, "adb", Duration::from_secs(10))? };
+        let result = json!({"session": session.generation, "canSwitch": device.can_switch(), "bound":device.has_binding(), "report": report});
         session.device = Some(device);
         Ok(result)
     }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn switch_source(session_id: u32, source: u8, state: tauri::State<'_, Shared>) -> Result<u8, String> {
+async fn discover_adb(busy:tauri::State<'_,DeviceBusy>) -> Result<Value, String> {
+    let _guard=device_guard(busy.inner())?;
+    tauri::async_runtime::spawn_blocking(|| {
+        let result = redmi_wire_core::adb::discover(std::path::Path::new("adb"), Duration::from_secs(5)).map_err(|e| e.to_string())?;
+        serde_json::to_value(result).map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn close_session(session_id: u32, state: tauri::State<'_, Shared>) -> Result<(), String> {
+    let shared=Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut session=shared.lock().map_err(|_| "Session lock failed")?;
+        if session.generation != session_id { return Err("Stale connection".into()); }
+        session.device=None;
+        session.authorized=false;
+        session.generation=session.generation.checked_add(1).ok_or("Session counter exhausted")?;
+        Ok(())
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn authorize_source(session_id:u32,enabled:bool,state:tauri::State<'_,Shared>, busy:tauri::State<'_,DeviceBusy>)->Result<bool,String>{
+    let _guard=device_guard(busy.inner())?;
+    let shared=Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move||{
+        let mut session=shared.lock().map_err(|_|"Session lock failed")?;
+        if session.generation!=session_id{return Err("Stale connection".into())}
+        if enabled && !session.device.as_ref().is_some_and(LiveDevice::can_switch){return Err("Device is not eligible for source control".into())}
+        session.authorized=enabled;
+        Ok(session.authorized)
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+async fn vendor_probe(session_id:u32,state:tauri::State<'_,Shared>, busy:tauri::State<'_,DeviceBusy>)->Result<Value,String>{
+    let _guard=device_guard(busy.inner())?;
+    let shared=Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move||{
+        let mut session=shared.lock().map_err(|_|"Session lock failed")?;
+        if session.generation!=session_id{return Err("Stale connection".into())}
+        let device=session.device.as_ref().ok_or("Reconnect before probe")?;
+        let result=device.vendor_probe();
+        if result.is_err(){session.device=None;session.authorized=false;}
+        result
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+async fn switch_source(session_id: u32, source: u8, state: tauri::State<'_, Shared>, busy:tauri::State<'_,DeviceBusy>) -> Result<u8, String> {
+    let _guard=device_guard(busy.inner())?;
     let shared = Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move || {
         let mut session = shared.lock().map_err(|_| "Session lock failed")?;
         if session.generation != session_id { return Err("Stale connection; reconnect".into()); }
+        if !session.authorized {return Err("Explicit control authorization required".into())}
         let device = session.device.take().ok_or("Reconnect before control")?;
         let result = device.switch_source(source);
-        if result.is_ok() { session.device = Some(device); }
+        if result.is_ok() { session.device = Some(device); } else {session.authorized=false;}
         result
     }).await.map_err(|e| e.to_string())?
 }
@@ -73,6 +127,29 @@ async fn windows_displays() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(display_query::query).await.map_err(|e| e.to_string())?
 }
 
+// Serialize physical ADB/BLE operations across channels; no implicit failover.
+#[derive(Default)]
+struct DeviceBusy(std::sync::atomic::AtomicBool);
+struct DeviceGuard<'a>(&'a std::sync::atomic::AtomicBool);
+impl Drop for DeviceGuard<'_> {
+    fn drop(&mut self) { self.0.store(false,std::sync::atomic::Ordering::Release); }
+}
+fn device_guard(busy:&DeviceBusy)->Result<DeviceGuard<'_>,String> {
+    busy.0.compare_exchange(false,true,std::sync::atomic::Ordering::AcqRel,std::sync::atomic::Ordering::Acquire)
+        .map_err(|_|"Another physical device operation is running".to_string())?;
+    Ok(DeviceGuard(&busy.0))
+}
+#[tauri::command]
+async fn scan_ble(busy:tauri::State<'_,DeviceBusy>)->Result<Value,String> {
+    let _guard=device_guard(busy.inner())?;
+    ble::scan().await
+}
+#[tauri::command]
+async fn probe_ble(address:String,token:String,busy:tauri::State<'_,DeviceBusy>)->Result<Value,String> {
+    let _guard=device_guard(busy.inner())?;
+    ble::probe(address,token).await
+}
+
 fn window_shortcut() -> Shortcut {
     Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyM)
 }
@@ -105,6 +182,7 @@ fn set_window_shortcut(app: tauri::AppHandle, enabled: bool) -> Result<bool, Str
 fn main() {
     tauri::Builder::default()
         .manage(Shared::default())
+        .manage(DeviceBusy::default())
         .manage(ForegroundObserver::default())
         .plugin(tauri_plugin_global_shortcut::Builder::new()
             .with_handler(|app, shortcut, event| {
@@ -141,7 +219,7 @@ fn main() {
             tray.build(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays])
+        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }
