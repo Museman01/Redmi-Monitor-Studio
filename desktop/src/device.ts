@@ -14,12 +14,12 @@ export const inputs = (model: Model): Input[] =>
   model === '2025' ? ['DP', 'HDMI 1', 'HDMI 2'] : ['DP', 'HDMI 1', 'HDMI 2', 'USB-C']
 
 export async function diagnose(address: string, retry = false): Promise<LiveConnection> {
-  if (!native) throw new Error('真实设备诊断需要桌面客户端。')
+  if (!native) throw new Error('设备诊断需要桌面程序。')
   return invoke<LiveConnection>('diagnose', { address: address.trim(), retry })
 }
 
 export async function switchSource(sessionId: number, source: Input): Promise<number> {
-  if (!native) throw new Error('实际设备控制需要桌面客户端。')
+  if (!native) throw new Error('设备控制需要桌面程序。')
   return invoke<number>('switch_source', { sessionId, source: sourceIds[source] })
 }
 

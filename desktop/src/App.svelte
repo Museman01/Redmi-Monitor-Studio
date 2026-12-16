@@ -222,7 +222,7 @@
 
 <div class="shell" data-theme={theme} data-effects={effects}>
   <aside class="rail">
-    <div class="brand"><span class="mark">{@render icon(pages[1][2])}</span><div><strong>Monitor Studio</strong><small>REDMI · G PRO</small></div></div>
+    <div class="brand"><span class="mark">{@render icon(pages[1][2])}</span><div><strong>Monitor Studio</strong><small>显示器管理</small></div></div>
     <nav aria-label="主导航">
       {#if demo}
         {#each pages as [key, label, path]}
@@ -234,7 +234,7 @@
         <div class="real-nav">{@render icon(pages[1][2])}<span>设备控制</span></div>
       {/if}
     </nav>
-    <div class="rail-footer"><span class="dot" class:live={!demo && report !== null}></span>{demo ? '演示模式' : report ? '诊断已完成' : '设备未连接'}<small>0.1 · Preview</small></div>
+    <div class="rail-footer"><span class="dot" class:live={!demo && report !== null}></span>{demo ? '演示模式' : report ? '诊断已完成' : '设备未连接'}<small>v0.1.0</small></div>
   </aside>
 
   <main>
@@ -249,26 +249,26 @@
     </header>
 
     <section class="content">
-      <div class="page-heading"><div><h1>{activeTitle}</h1><p>{demo ? '在模拟设备上体验管理功能' : '通过 ADB 诊断及切换信号源'}</p></div>{#if demo}<span class="tag">模拟数据</span>{/if}</div>
+      <div class="page-heading"><div><h1>{activeTitle}</h1><p>{demo ? '模拟设备设置' : 'ADB 与 BLE'}</p></div>{#if demo}<span class="tag">模拟数据</span>{/if}</div>
 
       {#if !demo}
         <section class="panel">
-          <div class="panel-heading"><div><h2>设备诊断</h2><p>先读取实际设备信息，再开放匹配的控制功能。</p></div><span class="tag">{native ? '桌面端' : '浏览器预览'}</span></div>
-          <div class="control-row"><span>ADB 已知设备与局域网公告</span><button disabled={!native||busy} onclick={discoverDevices}>发现设备</button></div>
-          <p class="hint">仅列出 ADB 设备及 mDNS 公告，不扫描整个局域网；候选设备尚未核实型号。</p>
+          <div class="panel-heading"><div><h2>设备诊断</h2><p>读取设备信息</p></div><span class="tag">{native ? '桌面端' : '浏览器预览'}</span></div>
+          <div class="control-row"><span>网络 ADB 设备</span><button disabled={!native||busy} onclick={discoverDevices}>发现设备</button></div>
+          <p class="hint">通过 ADB 和 mDNS 查找设备，不扫描子网。连接后检查型号。</p>
           {#if discovered}
             {#if discovered.warning}<p class="hint">{discovered.warning}</p>{/if}
             {#each discovered.candidates as c (c.address)}
-              <div class="control-row"><div style="min-width:0;flex:1;overflow-wrap:anywhere"><strong>{c.address}</strong><p class="hint">{c.model??'型号待核实'} · {c.state} {c.mdns?'· mDNS':''}</p></div><button disabled={busy} onclick={()=>{address=c.address;invalidate()}}>选用地址</button></div>
-            {:else}<p class="hint">没有发现网络 ADB 候选设备，可手动输入 IP。</p>{/each}
+              <div class="control-row"><div style="min-width:0;flex:1;overflow-wrap:anywhere"><strong>{c.address}</strong><p class="hint">{c.model??'型号待核实'} · {c.state} {c.mdns?'· mDNS':''}</p></div><button disabled={busy} onclick={()=>{address=c.address;invalidate()}}>选择</button></div>
+            {:else}<p class="hint">未发现设备，请输入 IP 地址。</p>{/each}
           {/if}
           <form class="connect" onsubmit={(event) => { event.preventDefault(); void readDevice() }}>
             <label for="address">显示器 IP 地址</label>
             <div class="connect-row"><input id="address" placeholder="192.168.2.100:5555" bind:value={address} oninput={invalidate} disabled={busy}/><button class="primary" type="submit" disabled={!native || busy || !address.trim()}>{busy ? '正在读取…' : '连接并诊断'}</button></div>
           </form>
-          <label class="mode-switch" style="margin-top:12px"><input type="checkbox" class="toggle" bind:checked={retryConnection} disabled={busy||!native}/> 连接失败时有限重试（仅握手，最多3次）</label>
-          {#if connection}<button style="margin-top:12px" disabled={busy} onclick={disconnectDevice}>结束控制会话</button>{/if}
-          {#if !native}<p class="hint">浏览器版仅供界面预览，请使用桌面客户端连接设备。</p>{/if}
+          <label class="mode-switch" style="margin-top:12px"><input type="checkbox" class="toggle" bind:checked={retryConnection} disabled={busy||!native}/> 连接失败时重试（最多 3 次）</label>
+          {#if connection}<button style="margin-top:12px" disabled={busy} onclick={disconnectDevice}>断开控制会话</button>{/if}
+          {#if !native}<p class="hint">连接设备需要桌面程序。</p>{/if}
           {#if error}<p class="error" role="alert">{error}</p>{/if}
           {#if report}
             <dl class="diagnostics">{#each Object.entries(report) as [key, result]}<div><dt>{labels[key] ?? key}</dt><dd>{'value' in result ? result.value || '未返回数据' : result.error}</dd></div>{/each}</dl>
@@ -276,16 +276,16 @@
         </section>
         {#if connection}
           <section class="panel">
-            <div class="panel-heading"><div><h2>设备绑定与能力</h2><p>ADB 与 BLE 分开验证，不根据名称或地址自动合并。</p></div><span class="tag">{connection.bound?'已取得绑定证据':'仅诊断'}</span></div>
-            <p class="hint">{connection.bound?'已检查设备序列属性，控制前仍将复核；不等同于硬件认证。':'序列属性不可用或不稳定，不开放实机控制。'}</p>
-            <div class="control-row"><span>MTK 平台只读探测</span><button disabled={busy||!connection.bound} onclick={probeVendor}>读取平台信息</button></div>
-            {#if vendor}<dl class="diagnostics"><div><dt>硬件平台</dt><dd>{vendor.hardware?.value||vendor.hardware?.error||'未知'}</dd></div><div><dt>板级平台</dt><dd>{vendor.board?.value||vendor.board?.error||'未知'}</dd></div><div><dt>mitv.service</dt><dd>{vendor.mitv_service?.error?'未知':vendor.mitv_service?.present?'发现安装路径':'未发现安装路径'}</dd></div></dl><p class="hint">包存在不代表厂商接口可调用；不执行写入。</p>{/if}
+            <div class="panel-heading"><div><h2>设备识别</h2><p>ADB 和 BLE 分别识别设备。</p></div><span class="tag">{connection.bound?'已读取序列号':'仅诊断'}</span></div>
+            <p class="hint">{connection.bound?'已检查序列属性，控制前重新核对。':'序列属性缺失或不一致，仅可诊断。'}</p>
+            <div class="control-row"><span>MTK 平台信息</span><button disabled={busy||!connection.bound} onclick={probeVendor}>读取平台信息</button></div>
+            {#if vendor}<dl class="diagnostics"><div><dt>硬件平台</dt><dd>{vendor.hardware?.value||vendor.hardware?.error||'未知'}</dd></div><div><dt>板级平台</dt><dd>{vendor.board?.value||vendor.board?.error||'未知'}</dd></div><div><dt>mitv.service</dt><dd>{vendor.mitv_service?.error?'未知':vendor.mitv_service?.present?'发现安装路径':'未发现安装路径'}</dd></div></dl><p class="hint">仅查询安装状态，不调用厂商接口。</p>{/if}
           </section>
         {/if}
         {#if connection?.canSwitch}
           <section class="panel">
-            <div class="panel-heading"><div><h2>信号源</h2><p>2025 款 · 实机测试功能</p></div><span class="tag">ADB</span></div>
-            <div class="control-row"><span>本次会话切源权限</span><button disabled={busy} onclick={toggleControl}>{controlAuthorized?'撤销控制权限':'确认授权切源'}</button></div>
+            <div class="panel-heading"><div><h2>信号源</h2><p>2025 款 · 未经实机验证</p></div><span class="tag">ADB</span></div>
+            <div class="control-row"><span>信号源控制权限</span><button disabled={busy} onclick={toggleControl}>{controlAuthorized?'撤销权限':'允许切换'}</button></div>
             <form class="connect" onsubmit={(event) => { event.preventDefault(); void applySource() }}>
               <label for="live-source">目标输入源</label>
               <div class="connect-row">
@@ -294,13 +294,13 @@
               </div>
             </form>
             {#if message}<p class="hint" role="status">{message}</p>{/if}
-            <p class="hint">切换到其他输入可能使当前电脑的画面暂时消失。固件记录值不等同于视觉确认。</p>
+            <p class="hint">切换输入可能导致当前画面消失。回读值不代表画面已切换。</p>
           </section>
         {:else if connection}
-          <p class="hint">当前设备身份或信号源状态未满足控制条件，仅开放诊断。</p>
+          <p class="hint">当前设备仅支持诊断。</p>
         {/if}
         <BleDiagnostic disabled={busy}/>
-        <p class="hint">背光和音量可通过兼容 BLE 伴侣进行实验控制；尚未经过实机验证。高级画质的实机控制暂未接入。</p>
+        <p class="hint">BLE 背光和音量控制尚未实机验证；高级画质控制未接入。</p>
       {:else if page === 'overview'}
         <section class="panel hero">
           <div class="hero-info">
@@ -314,7 +314,7 @@
           </div>
           {@render monitor()}
         </section>
-        <h2 class="section-title">快捷控制</h2>
+        <h2 class="section-title">基本设置</h2>
         <section class="panel controls">
           <div class="control-row"><span>{@render icon('M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2')}<label for="brightness">背光亮度</label></span><input id="brightness" style:--progress={(device.brightness - 1) / 99 * 100 + '%'} type="range" min="1" max="100" bind:value={device.brightness} /><output for="brightness">{device.brightness}%</output></div>
           <div class="control-row"><span>{@render icon(pages[3][2])}<label for="volume">扬声器音量</label></span><input id="volume" style:--progress={device.volume + '%'} type="range" min="0" max="100" bind:value={device.volume}/><output for="volume">{device.volume}%</output></div>
@@ -325,7 +325,7 @@
           <button onclick={() => page = 'display'}><span>MiniLED</span><strong>{device.dimming}</strong><small>分区控光</small></button>
           <button onclick={() => page = 'game'}><span>VRR</span><strong>{device.vrr ? '开启' : '关闭'}</strong><small>可变刷新率</small></button>
         </div>
-        <h2 class="section-title">场景预设</h2>
+        <h2 class="section-title">画质预设</h2>
         <div class="preset-list">{#each allPresets as p}<button class:selected={selectedPreset === p.name} onclick={() => preset(p.name)}>{p.name}</button>{/each}</div>
       {:else if page === 'display'}
         <section class="panel controls">
@@ -339,8 +339,8 @@
         <section class="panel"><div class="panel-heading"><div><h2>输入源</h2><p>选择外接设备</p></div></div><div class="preset-list">{#each inputs(device.model) as input}<button class:selected={device.input === input} onclick={() => device.input = input}>{input}</button>{/each}</div></section>
       {:else if page === 'game'}
         <section class="panel controls">
-          <div class="panel-heading"><div><h2>游戏显示</h2><p>刷新率与辅助功能</p></div></div>
-          <div class="control-row"><label for="refresh">双模刷新率</label><select id="refresh" bind:value={device.mode}><option>4K · 160 Hz</option><option>FHD · 320 Hz</option></select></div>
+          <div class="panel-heading"><div><h2>刷新率与游戏设置</h2><p>刷新率与辅助功能</p></div></div>
+          <div class="control-row"><label for="refresh">分辨率与刷新率</label><select id="refresh" bind:value={device.mode}><option>4K · 160 Hz</option><option>FHD · 320 Hz</option></select></div>
           <label class="control-row"><span>VRR / FreeSync</span><input type="checkbox" class="toggle" bind:checked={device.vrr}/></label>
           <label class="control-row"><span>游戏准星</span><input type="checkbox" class="toggle" bind:checked={device.crosshair}/></label>
           <label class="control-row"><span>暗部增强</span><input type="checkbox" class="toggle" bind:checked={device.nightVision}/></label>
@@ -351,13 +351,13 @@
           <div class="control-row"><label for="audio-volume">音量</label><input id="audio-volume" style:--progress={device.volume + '%'} type="range" min="0" max="100" bind:value={device.volume}/><output>{device.volume}%</output></div>
           <label class="control-row"><span>静音</span><input type="checkbox" class="toggle" bind:checked={device.muted}/></label>
         </section>
-        <section class="panel"><div class="panel-heading"><div><h2>内置麦克风</h2><p>电脑录音设备接入</p></div><span class="tag">研究中</span></div><p class="hint">等待实际音频采集与 Windows 输入设备验证。</p></section>
+        <section class="panel"><div class="panel-heading"><div><h2>内置麦克风</h2><p>电脑音频输入</p></div><span class="tag">未实现</span></div><p class="hint">尚未支持音频采集。</p></section>
       {:else if page === 'system'}
         <section class="panel"><div class="panel-heading"><div><h2>设备信息</h2><p>演示型号 · {device.model}</p></div><button onclick={() => { invalidate(); demo = false }}>实际诊断</button></div><dl class="diagnostics"><div><dt>EDID</dt><dd>{device.model === '2025' ? 'XMI27B3' : 'XMI3009'}</dd></div><div><dt>系统 UI</dt><dd>未读取</dd></div><div><dt>固件</dt><dd>未读取</dd></div></dl></section>
-        <section class="panel"><div class="panel-heading"><div><h2>原生 4K UI</h2><p>系统合成分辨率与缩放</p></div><span class="tag">研究中</span></div><p class="hint">通过实机显示管线验证后再开放此功能。</p></section>
+        <section class="panel"><div class="panel-heading"><div><h2>原生 4K UI</h2><p>系统合成分辨率与缩放</p></div><span class="tag">未实现</span></div><p class="hint">尚未支持系统 UI 分辨率修改。</p></section>
         <DisplayStatus/>
       {:else if page === 'automation'}
-        <section class="panel"><div class="panel-heading"><div><h2>场景预设</h2><p>模拟应用不同的画质组合</p></div></div><div class="preset-list">{#each allPresets as p}<button class:selected={selectedPreset === p.name} onclick={() => preset(p.name)}>{p.name}</button>{/each}</div><p class="hint">当前：{selectedPreset}</p>
+        <section class="panel"><div class="panel-heading"><div><h2>画质预设</h2><p>保存和应用模拟画质设置</p></div></div><div class="preset-list">{#each allPresets as p}<button class:selected={selectedPreset === p.name} onclick={() => preset(p.name)}>{p.name}</button>{/each}</div><p class="hint">当前：{selectedPreset}</p>
           <form class="connect" onsubmit={event => { event.preventDefault(); addPreset() }}>
             <label for="preset-name">保存当前画质为自定义预设</label>
             <div class="connect-row"><input id="preset-name" maxlength="24" placeholder="例如：夜间办公" bind:value={presetDraft}/><button type="submit" disabled={!presetDraft.trim()}>保存预设</button></div>
@@ -366,10 +366,10 @@
           {#each customPresets as p (p.name)}
             <div class="control-row"><span>{p.name}</span><button aria-label={'删除预设 '+p.name} onclick={() => deletePreset(p.name)}>删除</button></div>
           {/each}
-          <p class="hint">真实 HDR 联动及应用检测待接入。</p></section>
+          <p class="hint">实体设备的自动控制尚未接入。</p></section>
         <OfflineLab/>
       {:else}
-        <section class="panel controls"><div class="panel-heading"><div><h2>外观</h2><p>界面主题与设备预览</p></div></div><div class="control-row"><label for="theme">主题</label><select id="theme" bind:value={theme}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div><div class="control-row"><label for="effects">视觉效果</label><select id="effects" bind:value={effects}><option value="glass">轻量玻璃（默认）</option><option value="lite">低开销模式</option></select></div><p class="hint">低开销模式关闭实时模糊与过渡动画，保留明确的选中和按压状态。</p><div class="control-row"><label for="model">演示型号</label><select id="model" value={device.model} onchange={e => selectModel(e.currentTarget.value as Model)}><option>2025</option><option>2026</option></select></div><div class="control-row"><span>重置演示设置</span><button onclick={() => { device = { ...initial } }}>重置</button></div></section>
+        <section class="panel controls"><div class="panel-heading"><div><h2>外观</h2><p>主题与显示效果</p></div></div><div class="control-row"><label for="theme">主题</label><select id="theme" bind:value={theme}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div><div class="control-row"><label for="effects">视觉效果</label><select id="effects" bind:value={effects}><option value="glass">透明与动画（默认）</option><option value="lite">关闭模糊与动画</option></select></div><p class="hint">关闭实时模糊与过渡动画，保留选中和按压反馈。</p><div class="control-row"><label for="model">演示型号</label><select id="model" value={device.model} onchange={e => selectModel(e.currentTarget.value as Model)}><option>2025</option><option>2026</option></select></div><div class="control-row"><span>重置演示设置</span><button onclick={() => { device = { ...initial } }}>重置</button></div></section>
         <section class="panel">
           <div class="panel-heading"><div><h2>本地配置</h2><p>主题、演示参数及自定义预设自动保存。</p></div></div>
           <button onclick={exportBackup}>导出配置</button>
@@ -379,13 +379,13 @@
           <p class="hint">备份不包含真实设备地址、连接会话或诊断信息。</p>
         </section>
         <section class="panel">
-          <div class="panel-heading"><div><h2>桌面集成</h2><p>系统托盘可打开、隐藏窗口或退出软件。</p></div></div>
-          <div class="control-row"><span>Ctrl + Shift + M 唤出窗口</span><button disabled={!native || shortcutBusy} onclick={toggleShortcut}>{shortcut ? '关闭快捷键' : '启用快捷键'}</button></div>
-          <p class="hint">{native ? '快捷键仅在本次运行中生效，默认关闭，不执行任何设备操作。' : '浏览器预览不支持托盘与全局快捷键。'}</p>
+          <div class="panel-heading"><div><h2>托盘与快捷键</h2><p>托盘菜单：打开、隐藏、退出。</p></div></div>
+          <div class="control-row"><span>Ctrl + Shift + M 打开窗口</span><button disabled={!native || shortcutBusy} onclick={toggleShortcut}>{shortcut ? '关闭快捷键' : '启用快捷键'}</button></div>
+          <p class="hint">{native ? '默认关闭，仅本次运行有效。' : '浏览器预览不支持托盘与全局快捷键。'}</p>
           {#if shortcutMessage}<p class="error" role="alert">{shortcutMessage}</p>{/if}
         </section>
       {/if}
-      <footer>Redmi Monitor Studio <span>·</span> {demo ? '所有更改仅作用于模拟设备' : '实机诊断与切源测试'}</footer>
+      <footer>Redmi Monitor Studio <span>·</span> {demo ? '模拟模式，不控制实体设备' : '设备诊断与控制'}</footer>
     </section>
   </main>
 </div>

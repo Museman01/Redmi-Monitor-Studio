@@ -68,10 +68,10 @@
   onMount(() => { if(native) void refreshObserver() })
 </script>
 
-<section class="panel lab-panel" aria-label="自动化实验室">
-  <div class="panel-heading"><div><h2>自动化实验室</h2><p>Rust 虚拟设备 · 手动注入事件 · 不连接实际显示器</p></div><span class="tag">离线</span></div>
+<section class="panel lab-panel" aria-label="自动化测试">
+  <div class="panel-heading"><div><h2>自动化测试</h2><p>模拟设备、规则、事件与故障</p></div><span class="tag">离线</span></div>
   {#if !native}
-    <p class="hint">原生离线引擎需要桌面客户端。浏览器预览不会连接硬件或模拟执行结果。</p>
+    <p class="hint">自动化测试需要桌面程序。浏览器不执行规则。</p>
   {:else}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     {#if !data}
@@ -93,7 +93,7 @@
         {#if importDocument !== null}
           <div class="lab-reset"><span>使用文件中的规则替换当前全部规则？不会执行任何动作。</span><button onclick={()=>{const document=importDocument;importDocument=null;if(document!==null)void run({op:'import_rules',document})}}>确认导入</button><button onclick={()=>importDocument=null}>取消导入</button></div>
         {/if}
-        <p class="hint">相同 ID 保存时覆盖原规则；相同目标及参数按优先级执行。规则自动保存至本地文件；恢复规则不会触发操作。</p>
+        <p class="hint">相同 ID 覆盖原规则。同一设备的同一参数按优先级执行。规则保存在本地，恢复时不执行。</p>
         <form class="lab-form" onsubmit={e=>{e.preventDefault();save()}}>
           <label>规则 ID<input required maxlength="64" pattern="[A-Za-z0-9_\-]+" bind:value={draft.id}/></label>
           <label>目标设备<select bind:value={draft.target}>{#each devices as d}<option value={d.id}>{d.model}</option>{/each}</select></label>
@@ -117,11 +117,11 @@
         </form>
         {#each data.rules as rule (rule.id)}
           <div class="lab-rule"><div><strong>{rule.id}</strong><small>{rule.target} · {triggerText(rule.trigger)} → {actionText(rule.action)} · P{rule.priority} · {rule.enabled?'启用':'停用'}</small></div><button onclick={()=>edit(rule)} aria-label={'编辑规则 '+rule.id}>编辑</button><button onclick={()=>run({op:'delete_rule',id:rule.id})} aria-label={'删除规则 '+rule.id}>删除</button></div>
-        {:else}<p class="hint">尚无规则。保存一条规则后可注入事件测试。</p>{/each}
+        {:else}<p class="hint">无规则。保存规则后可测试事件。</p>{/each}
 
-        <h3>Windows 前台事件</h3>
-        <p class="hint">默认关闭，仅在本次运行中生效。启用后读取前台应用的可执行文件名，不读取窗口标题、内容或完整路径，不发送网络请求；只触发虚拟规则。离开此页面后仍会监听，关闭监听或退出软件即可停止。</p>
-        <div class="lab-reset"><button disabled={!observer?.supported} onclick={()=>refreshObserver(!observer?.active)}>{observer?.active?'停止前台监听':'启用前台监听'}</button><button onclick={()=>refreshObserver()}>刷新状态及日志</button></div>
+        <h3>前台应用监听</h3>
+        <p class="hint">默认关闭。只读取前台应用的文件名，不读取窗口内容或完整路径，不联网，仅触发模拟规则。离开页面后继续监听，关闭或退出时停止。</p>
+        <div class="lab-reset"><button disabled={!observer?.supported} onclick={()=>refreshObserver(!observer?.active)}>{observer?.active?'停止前台监听':'启用前台监听'}</button><button onclick={()=>refreshObserver()}>刷新状态和日志</button></div>
         {#if observer}
           <p class="hint">监听：{observer.active?'运行中':'未开启'} · 当前应用：{observer.latest??'未知'} · 变化 {observer.changes} 次 · 已分发 {observer.dispatched} 次 · 丢弃 {observer.dropped} 次</p>
           {#if observer.error}<p class="error" role="alert">{observer.error}</p>{/if}
@@ -130,7 +130,7 @@
         <form class="lab-form" onsubmit={e=>{e.preventDefault();void run({op:'set_fault',target:faultTarget,fault})}}>
           <label>故障目标<select bind:value={faultTarget}>{#each devices as d}<option value={d.id}>{d.model}</option>{/each}</select></label>
           <label>故障类型<select bind:value={fault}>{#each faults as [value,label]}<option {value}>{label}</option>{/each}</select></label>
-          <button type="submit">应用故障</button>
+          <button type="submit">设置故障</button>
         </form>
         <form class="lab-form" onsubmit={e=>{e.preventDefault();void run({op:'dispatch',event:{...event}})}}>
           <label>模拟事件<select value={event.kind} onchange={e=>event=defaultTrigger(e.currentTarget.value as Trigger['kind'])}><option value="hdr">HDR</option><option value="foreground_app">前台应用</option><option value="minute">时间</option></select></label>
@@ -141,10 +141,10 @@
           {:else}
             <label>事件分钟<input required type="number" min="0" max="1439" step="1" bind:value={event.value}/></label>
           {/if}
-          <button class="primary" type="submit">注入事件</button>
+          <button class="primary" type="submit">触发事件</button>
         </form>
-        {#if data.matched !== null}<p role="status" class="hint">匹配操作：{data.matched} 条。请检查下方结果。</p>{/if}
-        <div class="panel-heading lab-log-heading"><div><h3>操作日志</h3><p>最新128条 · 当前进程内存</p></div><button onclick={()=>run({op:'clear_journal'})}>清空日志</button></div>
+        {#if data.matched !== null}<p role="status" class="hint">匹配操作：{data.matched} 条。</p>{/if}
+        <div class="panel-heading lab-log-heading"><div><h3>操作日志</h3><p>最近 128 条，仅本次运行</p></div><button onclick={()=>run({op:'clear_journal'})}>清空日志</button></div>
         <label class="lab-filter">筛选设备<select bind:value={filter}><option value="all">全部</option>{#each devices as d}<option value={d.id}>{d.model}</option>{/each}</select></label>
         <div class="lab-journal">
           {#each entries as entry (entry.sequence)}
@@ -153,8 +153,8 @@
         </div>
         <div class="lab-reset">
           {#if confirmReset}
-            <span>清除所有实验规则、状态与日志？</span><button onclick={()=>{confirmReset=false;void run({op:'reset'})}}>确认重置</button><button onclick={()=>confirmReset=false}>取消</button>
-          {:else}<button onclick={()=>confirmReset=true}>重置实验室</button>{/if}
+            <span>清除全部模拟规则、状态和日志？</span><button onclick={()=>{confirmReset=false;void run({op:'reset'})}}>确认重置</button><button onclick={()=>confirmReset=false}>取消</button>
+          {:else}<button onclick={()=>confirmReset=true}>重置测试</button>{/if}
         </div>
       </fieldset>
     {/if}

@@ -174,8 +174,23 @@ test('legacy backup defaults to glass and slider writes are coalesced', async ({
 test('browser lab clearly requires native engine', async ({page}) => {
   await page.goto('/')
   await page.getByRole('button',{name:'自动化',exact:true}).click()
-  const lab = page.getByRole('region',{name:'自动化实验室'})
-  await expect(lab.getByText('原生离线引擎需要桌面客户端。浏览器预览不会连接硬件或模拟执行结果。')).toBeVisible()
-  await expect(lab.getByRole('button',{name:'注入事件'})).toHaveCount(0)
+  const lab = page.getByRole('region',{name:'自动化测试'})
+  await expect(lab.getByText('自动化测试需要桌面程序。浏览器不执行规则。')).toBeVisible()
+  await expect(lab.getByRole('button',{name:'触发事件'})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'办公',exact:true})).toBeVisible()
+})
+
+
+test('functional copy and explicit capability status', async ({page}) => {
+  await page.goto('/')
+  await expect(page.getByText('v0.1.0',{exact:true})).toBeVisible()
+  await expect(page.getByText('基本设置',{exact:true})).toBeVisible()
+  await expect(page.getByText('模拟设备设置',{exact:true})).toBeVisible()
+  await page.getByRole('button',{name:'设置',exact:true}).click()
+  await expect(page.getByLabel('视觉效果').locator('option[value="glass"]')).toHaveText('透明与动画（默认）')
+  await expect(page.getByLabel('视觉效果').locator('option[value="lite"]')).toHaveText('关闭模糊与动画')
+  await page.getByRole('checkbox',{name:'演示模式'}).uncheck()
+  await expect(page.getByRole('region',{name:'BLE 设备控制'})).toBeVisible()
+  await expect(page.getByText('BLE 背光和音量控制尚未实机验证；高级画质控制未接入。')).toBeVisible()
+  await expect(page.getByRole('button',{name:'连接并诊断'})).toBeDisabled()
 })

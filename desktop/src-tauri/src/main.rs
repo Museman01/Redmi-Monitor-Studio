@@ -203,8 +203,8 @@ fn main() {
         .setup(|app| {
             let path = app.path().app_config_dir()?.join("offline-rules.json");
             app.manage(Arc::new(Mutex::new(LabStore::open(path))));
-            let open = MenuItem::with_id(app, "open", "打开主窗口", true, None::<&str>)?;
-            let hide = MenuItem::with_id(app, "hide", "隐藏主窗口", true, None::<&str>)?;
+            let open = MenuItem::with_id(app, "open", "打开窗口", true, None::<&str>)?;
+            let hide = MenuItem::with_id(app, "hide", "隐藏窗口", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &hide, &quit])?;
             let mut tray = TrayIconBuilder::new()
