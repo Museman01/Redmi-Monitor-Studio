@@ -129,7 +129,7 @@ mod platform {
                     Some(Err(e)) => { s.dropped = s.dropped.saturating_add(1); s.error = Some(e); }
                     None => s.dropped = s.dropped.saturating_add(1),
                 }
-            }
+            };
         });
     }
 

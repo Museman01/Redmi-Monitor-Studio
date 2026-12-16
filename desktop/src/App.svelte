@@ -4,6 +4,7 @@
   import { builtins, picture, presetName, loadPreferences, savePreferences, parsePreferences } from './preferences'
   import type { Theme, Effects, Preset, Preferences } from './preferences'
   import OfflineLab from './OfflineLab.svelte'
+  import DisplayStatus from './DisplayStatus.svelte'
 
   const pages = [
     ['overview', '概览', 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
@@ -297,6 +298,7 @@
       {:else if page === 'system'}
         <section class="panel"><div class="panel-heading"><div><h2>设备信息</h2><p>演示型号 · {device.model}</p></div><button onclick={() => { invalidate(); demo = false }}>实际诊断</button></div><dl class="diagnostics"><div><dt>EDID</dt><dd>{device.model === '2025' ? 'XMI27B3' : 'XMI3009'}</dd></div><div><dt>系统 UI</dt><dd>未读取</dd></div><div><dt>固件</dt><dd>未读取</dd></div></dl></section>
         <section class="panel"><div class="panel-heading"><div><h2>原生 4K UI</h2><p>系统合成分辨率与缩放</p></div><span class="tag">研究中</span></div><p class="hint">通过实机显示管线验证后再开放此功能。</p></section>
+        <DisplayStatus/>
       {:else if page === 'automation'}
         <section class="panel"><div class="panel-heading"><div><h2>场景预设</h2><p>模拟应用不同的画质组合</p></div></div><div class="preset-list">{#each allPresets as p}<button class:selected={selectedPreset === p.name} onclick={() => preset(p.name)}>{p.name}</button>{/each}</div><p class="hint">当前：{selectedPreset}</p>
           <form class="connect" onsubmit={event => { event.preventDefault(); addPreset() }}>

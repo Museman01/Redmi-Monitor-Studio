@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod foreground;
+mod display_query;
 use foreground::Observer;
 use redmi_wire_core::{live::LiveDevice, lab::Request, lab_store::LabStore};
 use serde_json::{json, Value};
@@ -65,6 +66,11 @@ async fn set_foreground_observer(enabled: bool, state: tauri::State<'_, Foregrou
     tauri::async_runtime::spawn_blocking(move || {
         observer.lock().map_err(|_| "Observer lock failed")?.set_enabled(enabled,lab)
     }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn windows_displays() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(display_query::query).await.map_err(|e| e.to_string())?
 }
 
 fn window_shortcut() -> Shortcut {
@@ -135,7 +141,7 @@ fn main() {
             tray.build(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer])
+        .invoke_handler(tauri::generate_handler![diagnose, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }
