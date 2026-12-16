@@ -1,5 +1,5 @@
-//! User-initiated BLE discovery, diagnostics and explicit one-shot numeric controls.
-use redmi_wire_core::gatt::NumericChange;
+//! User-initiated BLE discovery and bounded numeric transactions.
+use redmi_wire_core::gatt::{NumericChange,valid_batch};
 use serde_json::Value;
 
 #[cfg(windows)]
@@ -9,11 +9,11 @@ pub async fn scan() -> Result<Value,String> { Err("BLE diagnostic is Windows-onl
 #[cfg(windows)]
 pub async fn probe(address:String, token:String) -> Result<Value,String> { platform::transact(address,token,None).await }
 #[cfg(windows)]
-pub async fn apply(address:String,token:String,change:NumericChange)->Result<Value,String>{
-    platform::transact(address,token,Some(change)).await
+pub async fn apply(address:String,token:String,changes:Vec<NumericChange>)->Result<Value,String>{
+    platform::transact(address,token,Some(changes)).await
 }
 #[cfg(not(windows))]
-pub async fn apply(_address:String,_token:String,_change:NumericChange)->Result<Value,String>{Err("BLE control is Windows-only".into())}
+pub async fn apply(_address:String,_token:String,_changes:Vec<NumericChange>)->Result<Value,String>{Err("BLE control is Windows-only".into())}
 #[cfg(not(windows))]
 pub async fn probe(_address:String,_token:String) -> Result<Value,String> { Err("BLE diagnostic is Windows-only".into()) }
 
@@ -24,7 +24,7 @@ mod platform {
         platform::{Manager, Adapter, Peripheral}};
     use futures_util::{Stream, StreamExt, FutureExt};
     use redmi_wire_core::{encode, Command, MAX_COMMAND, SERVICE_UUID, COMMAND_UUID, RESPONSE_UUID,
-        control::{Backend, State}, gatt::{ReplyFrame,apply_numeric,NumericError}, session::{Exchange, Session}};
+        control::{Backend, State}, gatt::{ReplyFrame,apply_numeric_batch,NumericError}, session::{Exchange, Session}};
     use serde_json::json;
     use std::{future::Future, pin::Pin, time::Duration};
     use tokio::time::{sleep,timeout};
@@ -128,8 +128,8 @@ mod platform {
         json!({"source":state.source.map(|s|s as u8),"volume":state.volume,
             "backlight":state.backlight,"muted":state.muted})
     }
-    pub async fn transact(address:String,token:String,change:Option<NumericChange>)->Result<Value,String> {
-        if change.is_some_and(|c|!c.valid()){return Err("Invalid numeric control range".into())}
+    pub async fn transact(address:String,token:String,changes:Option<Vec<NumericChange>>)->Result<Value,String> {
+        if changes.as_ref().is_some_and(|c|!valid_batch(c)){return Err("Invalid numeric control range".into())}
         if address.len()>64 || encode(Command::Auth(&token)).is_err() {
             return Err("Invalid address or companion authentication token".into());
         }
@@ -147,14 +147,21 @@ mod platform {
             tauri::async_runtime::spawn_blocking(move||{
                 let mut session=Session::new(link);
                 session.authenticate(&token).map_err(|_|"Companion authentication failed")?;
-                let state=match change{
+                let state=match changes{
                     None=>session.read_state().map_err(|_|"Companion state read failed".to_string())?,
-                    Some(change)=>apply_numeric(session,change).map_err(|e|match e{
-                        NumericError::Invalid=>"Invalid numeric control range".into(),
-                        NumericError::Unsupported=>"Parameter unavailable".into(),
-                        NumericError::Stale{actual}=>format!("Parameter changed to {actual}; refresh state."),
-                        NumericError::NotConfirmed=>"Write not confirmed; refresh state".into(),
-                        NumericError::Session(_)=>"BLE operation failed; refresh state.".into(),
+                    Some(changes)=>apply_numeric_batch(session,&changes).map_err(|e|{
+                        let parameter=e.failed.and_then(|i|changes.get(i)).map(|c|match c{
+                            NumericChange::Backlight{..}=>"背光",
+                            NumericChange::Volume{..}=>"音量",
+                        }).unwrap_or("参数");
+                        let reason=match e.reason{
+                            NumericError::Invalid=>"参数无效".into(),
+                            NumericError::Unsupported=>"参数不可用".into(),
+                            NumericError::Stale{actual}=>format!("当前值已变为 {actual}%"),
+                            NumericError::NotConfirmed=>"回读不一致".into(),
+                            NumericError::Session(_)=>"通信失败".into(),
+                        };
+                        format!("{parameter}：{reason}；此前确认 {} 项，请重新读取。",e.completed)
                     })?,
                 };
                 Ok::<Value,String>(state_json(state))
