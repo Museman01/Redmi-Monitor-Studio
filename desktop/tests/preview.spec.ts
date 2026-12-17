@@ -331,6 +331,7 @@ test('native-shaped BLE controls and journal pagination at narrow width',async({
     Reflect.set(window,'isTauri',true)
     Reflect.set(window,'rmsMockCalls',calls)
     const state={source:29,volume:40,backlight:65,muted:false}
+    let hdrActive=false
     const data={
       devices:[{id:'virtual-2025',model:'2025',state,writes:128,fault:'none'}],
       rules:[{id:'long-rule-name-for-layout',target:'virtual-2025',enabled:true,priority:10,trigger:{kind:'foreground_app',value:'a-long-application-name.exe'},action:{kind:'backlight',value:85}}],
@@ -346,6 +347,10 @@ test('native-shaped BLE controls and journal pagination at narrow width',async({
           case 'connection_epoch':return '0'
           case 'foreground_status':return {active:false,supported:true,latest:null,changes:0,dispatched:0,dropped:0,error:null}
           case 'time_status':return {active:false,supported:true,minute:720,ticks:0,matched:0,dropped:0,error:null}
+          case 'windows_displays':return [{id:'00000000:00000001:1',name:'Fixture Display',nameError:null,color:{mode:'sdr',hdrSupported:true,bitsPerChannel:10,api:'advanced_color_2',error:null}}]
+          case 'set_hdr_observer':hdrActive=args?.enabled===true
+          // fall through to status: only fixture state is changed
+          case 'hdr_status':return {active:hdrActive,supported:true,id:hdrActive?'00000000:00000001:1':null,name:hdrActive?'Fixture Display':null,mode:hdrActive?'sdr':null,samples:hdrActive?1:0,edges:0,matched:0,dropped:0,error:null}
           case 'offline_lab':return data
           case 'scan_ble':return [{address:'AA:BB:CC:DD:EE:FF',name:'Fixture BLE',rssi:-50}]
           case 'probe_ble':return state
@@ -359,6 +364,16 @@ test('native-shaped BLE controls and journal pagination at narrow width',async({
   await page.goto('/')
   await page.getByRole('button',{name:'自动化',exact:true}).click()
   await expect(page.locator('.lab-entry')).toHaveCount(24)
+  await expect(page.getByRole('button',{name:'启用 HDR 监听'})).toBeDisabled()
+  await page.getByRole('button',{name:'读取显示输出'}).click()
+  await page.getByLabel('监听输出').selectOption('00000000:00000001:1')
+  await page.getByRole('button',{name:'启用 HDR 监听'}).click()
+  await expect(page.getByRole('button',{name:'停止 HDR 监听'})).toBeVisible()
+  await expect(page.getByText(/运行中 · Fixture Display · SDR/)).toBeVisible()
+  await page.getByRole('button',{name:'停止 HDR 监听'}).click()
+  await expect(page.getByRole('button',{name:'启用 HDR 监听'})).toBeVisible()
+  const hdrCalls=await page.evaluate(()=> (Reflect.get(window,'rmsMockCalls') as Array<{cmd:string;args:unknown}>).filter(c=>c.cmd==='set_hdr_observer'))
+  expect(hdrCalls.map(c=>c.args)).toEqual([{enabled:true,id:'00000000:00000001:1'},{enabled:false,id:null}])
   await expect(page.locator('.lab-entry').first()).toContainText('#128')
   for(let i=0;i<5;i++)await page.getByRole('button',{name:'下一页',exact:true}).click()
   await expect(page.locator('.lab-entry')).toHaveCount(8)
