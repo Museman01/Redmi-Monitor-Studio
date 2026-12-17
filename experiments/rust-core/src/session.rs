@@ -62,6 +62,12 @@ impl<T: Exchange> Session<T> {
         self.request(Command::Ping, CommandName::Ping).map(|_| ())
     }
 
+    // Only the verified GATT change path should use this non-idempotent operation.
+    pub(crate) fn toggle_mute(&mut self) -> Result<(), SessionError<T::Error>> {
+        self.require_ready()?;
+        self.request(Command::Mute, CommandName::Mute).map(|_| ())
+    }
+
     /// The caller must reconnect and purge stale replies before constructing a new session.
     pub fn into_transport(self) -> T { self.transport }
 }

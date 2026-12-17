@@ -640,3 +640,53 @@ test('desktop starts with the actual display and only offers the connected displ
   expect(await page.evaluate(()=>Reflect.get(window,'nativeSourceWrites'))).toEqual([{sessionId:7,source:24}])
   await page.screenshot({path:info.outputPath('connected-display.png'),fullPage:true,animations:'disabled'})
 })
+
+test('live BLE mute stages a single confirmed write without changing volume', async ({page}) => {
+  await page.addInitScript(()=>{
+    const writes:unknown[]=[]
+    const state={source:29,volume:40,backlight:65,muted:false,capabilities:{
+      backlight:{min:1,max:100,step:1,unit:'percent'},
+      volume:{min:0,max:100,step:1,unit:'percent'},mute:true},receipt:'1',receiptTtlSeconds:120}
+    Reflect.set(window,'isTauri',true)
+    Reflect.set(window,'muteFixtureWrites',writes)
+    Reflect.set(window,'__TAURI_INTERNALS__',{invoke:async(cmd:string,args:unknown)=>{
+      switch(cmd){
+        case 'windows_displays':return []
+        case 'connection_epoch':return '0'
+        case 'scan_ble':return [{address:'AA:BB:CC:DD:EE:FF',name:'Fixture BLE',rssi:-50}]
+        case 'probe_ble':return state
+        case 'apply_ble':
+          writes.push(args)
+          return {...state,muted:true,receipt:'2'}
+        default:return undefined
+      }
+    }})
+  })
+  await page.goto('/')
+  const ble=page.getByRole('region',{name:'蓝牙控制'})
+  await ble.getByRole('button',{name:'搜索设备'}).click()
+  await ble.getByLabel('设备',{exact:true}).selectOption('AA:BB:CC:DD:EE:FF')
+  await ble.getByLabel('连接令牌').fill('fixture')
+  await ble.getByRole('checkbox',{name:'确认设备'}).check()
+  await ble.getByRole('button',{name:'连接并读取'}).click()
+  await ble.getByRole('checkbox',{name:'允许控制'}).check()
+  const mute=ble.getByRole('checkbox',{name:'静音扬声器'})
+  await expect(mute).not.toBeChecked()
+  await mute.check()
+  await ble.locator('#ble-volume').fill('30')
+  await expect(ble.getByText(/静音要单独应用/)).toBeVisible()
+  await expect(ble.getByRole('button',{name:/应用/})).toBeDisabled()
+  await ble.locator('#ble-volume').fill('40')
+  await expect(ble.getByRole('button',{name:/应用/})).toBeDisabled()
+  expect(await page.evaluate(()=>Reflect.get(window,'muteFixtureWrites'))).toEqual([])
+  await ble.getByLabel('连接令牌').fill('fixture')
+  await ble.getByRole('checkbox',{name:'确认设备'}).check()
+  await ble.getByRole('checkbox',{name:'确认更改'}).check()
+  await ble.getByRole('button',{name:'应用（1 项）'}).click()
+  await expect(ble.getByRole('status')).toHaveText('已应用。')
+  await expect(mute).toBeChecked()
+  await expect(ble.locator('#ble-volume')).toHaveValue('40')
+  expect(await page.evaluate(()=>Reflect.get(window,'muteFixtureWrites'))).toEqual([
+    {address:'AA:BB:CC:DD:EE:FF',token:'fixture',receipt:'1',confirmed:true,changes:[{kind:'mute',expected:false,value:true}]}
+  ])
+})

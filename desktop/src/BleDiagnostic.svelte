@@ -3,7 +3,7 @@
   import {native,sourceName} from './device'
   type Candidate={address:string;name:string;rssi:number|null}
   import {applyControl,inControlRange as valid} from './control'
-  import type {BleObservation as State,ControlRange as Range,NumericChange as Change} from './control'
+  import type {BleObservation as State,ControlRange as Range,BleChange as Change} from './control'
   let {disabled=false}: {disabled?:boolean}=$props()
   let candidates=$state<Candidate[]|null>(null)
   let selected=$state('')
@@ -15,6 +15,7 @@
   let experimental=$state(false)
   let backlight=$state<number|undefined>(undefined)
   let volume=$state<number|undefined>(undefined)
+  let muted=$state<boolean|undefined>(undefined)
   let controlConfirmed=$state(false)
   let notice=$state('')
   function progress(value:number|undefined,range:Range):string{return ((value??range.min)-range.min)/Math.max(1,range.max-range.min)*100+'%'}
@@ -23,11 +24,13 @@
     if(!result)return out
     if(result.backlight!==null&&valid(backlight,result.capabilities.backlight)&&backlight!==result.backlight)out.push({kind:'backlight',expected:result.backlight,value:backlight})
     if(result.volume!==null&&valid(volume,result.capabilities.volume)&&volume!==result.volume)out.push({kind:'volume',expected:result.volume,value:volume})
+    if(result.capabilities.mute===true&&result.muted!==null&&typeof muted==='boolean'&&muted!==result.muted)out.push({kind:'mute',expected:result.muted,value:muted})
     return out
   })
-  const validChange=$derived(result!==null&&changes.length>0&&(result.capabilities.backlight===null||valid(backlight,result.capabilities.backlight))&&(result.capabilities.volume===null||valid(volume,result.capabilities.volume)))
-  function syncValues(){backlight=result?.backlight??undefined;volume=result?.volume??undefined;controlConfirmed=false}
-  function resetControl(){experimental=false;backlight=undefined;volume=undefined;controlConfirmed=false;notice=''}
+  const mixedMute=$derived(changes.length>1&&changes.some(c=>c.kind==='mute'))
+  const validChange=$derived(result!==null&&changes.length>0&&!mixedMute&&(result.capabilities.backlight===null||valid(backlight,result.capabilities.backlight))&&(result.capabilities.volume===null||valid(volume,result.capabilities.volume)))
+  function syncValues(){backlight=result?.backlight??undefined;volume=result?.volume??undefined;muted=result?.muted??undefined;controlConfirmed=false}
+  function resetControl(){experimental=false;backlight=undefined;volume=undefined;muted=undefined;controlConfirmed=false;notice=''}
   async function scan(){
     if(!native||busy||disabled)return
     busy=true;error='';result=null;selected='';token='';authorized=false;candidates=null;resetControl()
@@ -80,7 +83,7 @@
   {#if result}
     <dl class="diagnostics"><div><dt>输入源</dt><dd>{result.source===null?'未知':sourceName(result.source)}</dd></div><div><dt>背光</dt><dd>{result.backlight??'未知'}{result.backlight===null?'':'%'}</dd></div><div><dt>音量</dt><dd>{result.volume??'未知'}{result.volume===null?'':'%'}</dd></div><div><dt>静音</dt><dd>{result.muted===null?'未知':result.muted?'是':'否'}</dd></div></dl>
     <p class="hint">已断开</p>
-    {#if result.capabilities.backlight!==null||result.capabilities.volume!==null}
+    {#if result.capabilities.backlight!==null||result.capabilities.volume!==null||result.capabilities.mute===true}
       <label class="mode-switch"><input type="checkbox" class="toggle" bind:checked={experimental} disabled={busy||disabled} onchange={syncValues}/> 允许控制</label>
       {#if experimental}
         <form class="connect" onsubmit={e=>{e.preventDefault();void apply()}}>
@@ -90,6 +93,10 @@
           {#if result.capabilities.volume!==null}
             <div class="control-row"><label for="ble-volume">音量</label><input id="ble-volume" type="range" min={result.capabilities.volume.min} max={result.capabilities.volume.max} step={result.capabilities.volume.step} bind:value={volume} style:--progress={progress(volume,result.capabilities.volume)} disabled={busy||disabled} oninput={()=>controlConfirmed=false}/><output for="ble-volume">{volume}%</output></div>
           {/if}
+          {#if result.capabilities.mute===true&&result.muted!==null}
+            <label class="mode-switch"><input type="checkbox" class="toggle" checked={muted===true} disabled={busy||disabled} onchange={e=>{muted=e.currentTarget.checked;controlConfirmed=false}}/> 静音扬声器</label>
+          {/if}
+          {#if mixedMute}<p class="hint">静音要单独应用。请先撤销静音或其他未应用的更改。</p>{/if}
           <label class="mode-switch"><input type="checkbox" class="toggle" bind:checked={controlConfirmed} disabled={busy||disabled}/> 确认更改</label>
           <p class="hint">应用前请确认设备并重新输入令牌。超过 {result.receiptTtlSeconds} 秒需重新读取。</p>
           <button class="primary" type="submit" disabled={!native||busy||disabled||!experimental||!validChange||!controlConfirmed||!token||!authorized}>应用{changes.length>0?'（'+changes.length+' 项）':''}</button>

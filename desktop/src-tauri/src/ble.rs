@@ -46,11 +46,11 @@ mod platform {
     fn eligible(r:&Receipt,address:&str,number:&str,epoch:u64,age:Duration,changes:&[NumericChange])->bool{
         r.address==address&&r.number.to_string()==number&&r.epoch==epoch&&age<RECEIPT_TTL
             &&valid_batch(changes)&&changes.iter().all(|c|{
-                let (key,expected)=match *c{
-                    NumericChange::Backlight{expected,..}=>("backlight",expected),
-                    NumericChange::Volume{expected,..}=>("volume",expected),
-                };
-                r.state[key].as_u64()==Some(u64::from(expected))
+                match *c{
+                    NumericChange::Backlight{expected,..}=>r.state["backlight"].as_u64()==Some(expected.into()),
+                    NumericChange::Volume{expected,..}=>r.state["volume"].as_u64()==Some(expected.into()),
+                    NumericChange::Mute{expected,..}=>r.state["muted"].as_bool()==Some(expected),
+                }
             })
     }
     fn issue(address:String,epoch:u64,mut state:Value)->Result<Value,String>{
@@ -121,6 +121,16 @@ mod platform {
             assert!(!eligible(&r,"fixture","7",3,Duration::ZERO,&[NumericChange::Backlight{expected:65,value:85}]));
             assert!(r.state["capabilities"]["backlight"].is_null());
             assert_eq!(r.state["capabilities"]["volume"]["max"],100);
+        }
+        #[test]
+        fn mute_receipt_requires_a_matching_boolean(){
+            let mut r=Receipt{number:7,address:"fixture".into(),epoch:3,at:Instant::now(),state:state_json(State::default())};
+            let change=[NumericChange::Mute{expected:false,value:true}];
+            assert!(!eligible(&r,"fixture","7",3,Duration::ZERO,&change));
+            r.state=state_json(State{muted:Some(true),..State::default()});
+            assert!(!eligible(&r,"fixture","7",3,Duration::ZERO,&change));
+            r.state=state_json(State{muted:Some(false),..State::default()});
+            assert!(eligible(&r,"fixture","7",3,Duration::ZERO,&change));
         }
         #[test]
         fn cache_is_bounded_to_address_epoch_and_age(){
@@ -235,7 +245,8 @@ mod platform {
             "backlight":state.backlight,"muted":state.muted,
             "capabilities":{
                 "backlight":state.backlight.map(|_|json!({"min":1,"max":100,"step":1,"unit":"percent"})),
-                "volume":state.volume.map(|_|json!({"min":0,"max":100,"step":1,"unit":"percent"}))
+                "volume":state.volume.map(|_|json!({"min":0,"max":100,"step":1,"unit":"percent"})),
+                "mute":state.muted.is_some()
             }})
     }
     async fn transact(address:String,token:String,changes:Option<Vec<NumericChange>>,epoch:u64)->Result<Value,String> {
@@ -258,7 +269,7 @@ mod platform {
         let result=async {
             step("Connect",p.connect()).await?;
             let link=prepare(&p,epoch).await?;
-            // Only explicit absolute numeric changes; never arbitrary commands or source switching.
+            // Only explicit allowlisted changes; never arbitrary commands or source switching.
             tauri::async_runtime::spawn_blocking(move||{
                 if !crate::lifecycle::unchanged(epoch){return Err("系统电源状态已变化，请重新连接".into())}
                 let mut session=Session::new(link);
@@ -269,10 +280,12 @@ mod platform {
                         let parameter=e.failed.and_then(|i|changes.get(i)).map(|c|match c{
                             NumericChange::Backlight{..}=>"背光",
                             NumericChange::Volume{..}=>"音量",
+                            NumericChange::Mute{..}=>"静音",
                         }).unwrap_or("参数");
                         let reason=match e.reason{
                             NumericError::Invalid=>"参数无效".into(),
                             NumericError::Unsupported=>"参数不可用".into(),
+                            NumericError::Stale{actual} if parameter=="静音"=>if actual==0{"当前已取消静音".into()}else{"当前已静音".into()},
                             NumericError::Stale{actual}=>format!("当前值已变为 {actual}%"),
                             NumericError::NotConfirmed=>"回读不一致".into(),
                             NumericError::Session(_)=>"通信失败".into(),

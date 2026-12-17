@@ -57,27 +57,37 @@ impl<T: Exchange> VerifiedGatt<T> {
     pub fn is_open(&self) -> bool { self.session.is_some() }
 }
 
-/// Explicit numeric change against a previously observed companion value.
+/// Explicit change against a previously observed companion value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
 pub enum NumericChange {
     Backlight { expected:u8, value:u8 },
     Volume { expected:u8, value:u8 },
+    Mute { expected:bool, value:bool },
+}
+enum Operation { Set(Setting), ToggleMute }
+impl Operation {
+    fn send<T:Exchange>(self,session:&mut Session<T>)->Result<(),SessionError<T::Error>> {
+        match self { Self::Set(setting)=>session.write(setting), Self::ToggleMute=>session.toggle_mute() }
+    }
 }
 impl NumericChange {
     pub fn valid(self)->bool {
         match self {
             Self::Backlight{expected,value} => (1..=100).contains(&expected)&&(1..=100).contains(&value),
             Self::Volume{expected,value} => expected<=100&&value<=100,
+            Self::Mute{..} => true,
         }
     }
     fn observed(self,state:State)->Option<u8>{
-        match self {Self::Backlight{..}=>state.backlight,Self::Volume{..}=>state.volume}
+        match self {Self::Backlight{..}=>state.backlight,Self::Volume{..}=>state.volume,
+            Self::Mute{..}=>state.muted.map(u8::from)}
     }
-    fn parts(self)->(u8,u8,Setting){
+    fn parts(self)->(u8,u8,Operation){
         match self {
-            Self::Backlight{expected,value}=>(expected,value,Setting::Backlight(value)),
-            Self::Volume{expected,value}=>(expected,value,Setting::Volume(value)),
+            Self::Backlight{expected,value}=>(expected,value,Operation::Set(Setting::Backlight(value))),
+            Self::Volume{expected,value}=>(expected,value,Operation::Set(Setting::Volume(value))),
+            Self::Mute{expected,value}=>(expected.into(),value.into(),Operation::ToggleMute),
         }
     }
 }
@@ -95,15 +105,17 @@ pub fn apply_numeric<T:Exchange>(mut session:Session<T>,change:NumericChange)->R
     let actual=change.observed(before).ok_or(NumericError::Unsupported)?;
     if actual!=expected{return Err(NumericError::Stale{actual})}
     if actual==value{return Ok(before)}
-    session.write(setting).map_err(NumericError::Session)?;
+    setting.send(&mut session).map_err(NumericError::Session)?;
     let after=session.read_state().map_err(NumericError::Session)?;
     if change.observed(after)!=Some(value){return Err(NumericError::NotConfirmed)}
     Ok(after)
 }
 
-/// At most one absolute change per numeric parameter. Validate before connecting.
+/// At most one per parameter. A mute toggle always runs alone: the
+/// companion can clear mute when it sets volume.
 pub fn valid_batch(changes:&[NumericChange])->bool {
     !changes.is_empty() && changes.len()<=2 && changes.iter().all(|c|c.valid())
+        && (changes.len()==1 || !changes.iter().any(|c|matches!(c,NumericChange::Mute{..})))
         && !(changes.len()==2 && std::mem::discriminant(&changes[0])==std::mem::discriminant(&changes[1]))
 }
 #[derive(Debug,PartialEq,Eq)]
@@ -133,7 +145,7 @@ pub fn apply_numeric_batch<T:Exchange>(mut session:Session<T>,changes:&[NumericC
         let (_,value,setting)=change.parts();
         let actual=check(change,state).map_err(|e|fail(i,Some(i),e))?;
         if actual!=value{
-            session.write(setting).map_err(|e|fail(i,Some(i),NumericError::Session(e)))?;
+            setting.send(&mut session).map_err(|e|fail(i,Some(i),NumericError::Session(e)))?;
             state=session.read_state().map_err(|e|fail(i,Some(i),NumericError::Session(e)))?;
         }
         // Validate the current and all earlier targets at each readback, including
@@ -203,6 +215,36 @@ mod tests {
         let mut session=Session::new(Fake{replies:replies.into(),sent:sent.clone()});
         session.authenticate("token").unwrap();
         (session,sent)
+    }
+    #[test]
+    fn mute_round_trip_requires_fresh_state_and_never_retries(){
+        const OFF:&[u8]=b"{\"ok\":true,\"cmd\":\"STATE\",\"muted\":false}\n";
+        const ON:&[u8]=b"{\"ok\":true,\"cmd\":\"STATE\",\"muted\":true}\n";
+        const MUTE:&[u8]=b"{\"ok\":true,\"cmd\":\"MUTE\"}\n";
+        for (before,after,expected,value) in [(OFF,ON,false,true),(ON,OFF,true,false)] {
+            let change=NumericChange::Mute{expected,value};
+            let (s,sent)=authenticated(vec![AUTH,before,MUTE,after]);
+            assert_eq!(apply_numeric_batch(s,&[change]).unwrap().muted,Some(value));
+            assert_eq!(*sent.borrow(),vec![b"AUTH token\n".to_vec(),b"STATE\n".to_vec(),b"MUTE\n".to_vec(),b"STATE\n".to_vec()]);
+        }
+        let change=NumericChange::Mute{expected:false,value:true};
+        for (state,reason) in [(ON,NumericError::Stale{actual:1}),(OLD,NumericError::Unsupported)] {
+            let (s,sent)=authenticated(vec![AUTH,state]);
+            assert_eq!(apply_numeric_batch(s,&[change]).unwrap_err().reason,reason);
+            assert_eq!(sent.borrow().len(),2);
+        }
+        let (s,sent)=authenticated(vec![AUTH,OFF,MUTE,OFF]);
+        assert_eq!(apply_numeric_batch(s,&[change]).unwrap_err().reason,NumericError::NotConfirmed);
+        assert_eq!(sent.borrow().iter().filter(|v|v.as_slice()==b"MUTE\n").count(),1);
+        let (s,sent)=authenticated(vec![AUTH,OFF]);
+        assert!(apply_numeric_batch(s,&[change]).is_err());
+        assert_eq!(sent.borrow().iter().filter(|v|v.as_slice()==b"MUTE\n").count(),1);
+        let (s,sent)=authenticated(vec![AUTH,OFF]);
+        assert_eq!(apply_numeric_batch(s,&[NumericChange::Mute{expected:false,value:false}]).unwrap().muted,Some(false));
+        assert_eq!(sent.borrow().len(),2);
+        let (s,sent)=authenticated(vec![AUTH]);
+        assert_eq!(apply_numeric_batch(s,&[NumericChange::Volume{expected:40,value:20},change]).unwrap_err().reason,NumericError::Invalid);
+        assert_eq!(sent.borrow().len(),1);
     }
     #[test]
     fn explicit_numeric_readback(){
