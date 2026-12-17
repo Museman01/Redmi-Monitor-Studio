@@ -3,6 +3,8 @@ param(
     [ValidateRange(5,120)][int]$SampleSeconds=60,
     [ValidateRange(1,30)][int]$SettleSeconds=5,
     [ValidateSet('normal','adaptive')][string]$MemoryTarget='adaptive',
+    [ValidateRange(0,86400)][int]$SoakSeconds=0,
+    [ValidateRange(5,300)][int]$SoakInterval=60,
     [string]$Output="native-performance.json"
 )
 $ErrorActionPreference='Stop'
@@ -25,6 +27,7 @@ $oldProfile=[Environment]::GetEnvironmentVariable('WEBVIEW2_USER_DATA_FOLDER','P
 $oldTarget=[Environment]::GetEnvironmentVariable('RMS_MEASURE_MEMORY_TARGET','Process')
 New-Item -ItemType Directory -Path $profile | Out-Null
 $targetTrace=Join-Path $profile 'rms-memory-target.txt'
+$readyTrace=Join-Path $profile 'rms-ui-ready.txt'
 $root=$null
 $hwnd=[IntPtr]::Zero
 $logical=[Environment]::ProcessorCount
@@ -33,8 +36,9 @@ $report=[ordered]@{
  sha256=(Get-FileHash $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
  os=[Environment]::OSVersion.VersionString; logicalProcessors=$logical
  sampleSeconds=$SampleSeconds; settleSeconds=$SettleSeconds
- startupVisibleMs=$null; restoreVisibleMs=$null
- phases=@(); error=$null
+ startupVisibleMs=$null; startupRenderReadyObservedMs=$null; navigationRenderReadyMs=$null; restoreVisibleMs=$null
+ executableBytes=(Get-Item -LiteralPath $exePath).Length
+ phases=@(); soak=@(); soakSeconds=$SoakSeconds; error=$null
 }
 function Get-TreeSample([int]$RootId) {
     $table=@(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CreationDate)
@@ -55,6 +59,7 @@ function Get-TreeSample([int]$RootId) {
                 key=("$($p.Id):"+$p.StartTime.ToUniversalTime().Ticks)
                 name=$p.ProcessName; cpu=[double]$p.TotalProcessorTime.TotalSeconds
                 privateBytes=[long]$p.PrivateMemorySize64; workingBytes=[long]$p.WorkingSet64
+                handles=[int]$p.HandleCount; threads=[int]$p.Threads.Count
             }
         }catch{$unreadable++}
     }
@@ -112,6 +117,12 @@ try {
     }
     if($hwnd -eq [IntPtr]::Zero -or -not [RmsMeasureWindow]::IsWindowVisible($hwnd)){throw 'Visible main window not found.'}
     $report.startupVisibleMs=$watch.ElapsedMilliseconds
+    while($watch.Elapsed.TotalSeconds -lt 30 -and -not (Test-Path -LiteralPath $readyTrace)){
+        Start-Sleep -Milliseconds 25
+    }
+    if(-not (Test-Path -LiteralPath $readyTrace)){throw 'UI ready marker not received.'}
+    $report.startupRenderReadyObservedMs=$watch.ElapsedMilliseconds
+    $report.navigationRenderReadyMs=[double]::Parse((Get-Content -LiteralPath $readyTrace -Raw).Trim(),[Globalization.CultureInfo]::InvariantCulture)
     $report.phases+= (Measure-Phase 'visible' $root.Id)
     [void][RmsMeasureWindow]::ShowWindowAsync($hwnd,0)
     [void](Wait-Visibility $hwnd $false)
@@ -119,6 +130,27 @@ try {
     [void][RmsMeasureWindow]::ShowWindowAsync($hwnd,9)
     $report.restoreVisibleMs=Wait-Visibility $hwnd $true
     $report.phases+= (Measure-Phase 'restored' $root.Id)
+    if($SoakSeconds -gt 0){
+        $soakWatch=[Diagnostics.Stopwatch]::StartNew()
+        $hidden=$false
+        do{
+            $sample=Get-TreeSample $root.Id
+            $report.soak+= [ordered]@{
+                elapsedSeconds=[Math]::Round($soakWatch.Elapsed.TotalSeconds,2)
+                hidden=$hidden; processes=$sample.entries.Count; unreadable=$sample.unreadable
+                privateMiB=[Math]::Round((($sample.entries|Measure-Object privateBytes -Sum).Sum/1MB),2)
+                workingSetMiB=[Math]::Round((($sample.entries|Measure-Object workingBytes -Sum).Sum/1MB),2)
+                handles=($sample.entries|Measure-Object handles -Sum).Sum
+                threads=($sample.entries|Measure-Object threads -Sum).Sum
+            }
+            $remaining=$SoakSeconds-$soakWatch.Elapsed.TotalSeconds
+            if($remaining -le 0){break}
+            $hidden=-not $hidden
+            [void][RmsMeasureWindow]::ShowWindowAsync($hwnd, $(if($hidden){0}else{9}))
+            [void](Wait-Visibility $hwnd (-not $hidden))
+            Start-Sleep -Seconds ([Math]::Min($SoakInterval,[Math]::Max(1,[Math]::Ceiling($remaining))))
+        }while($true)
+    }
     if(@($report.phases|Where-Object{-not $_.memoryTargetVerified}).Count -gt 0){
         $report.status='incomplete'
         $report.error='Memory target readback missing or inconsistent.'
