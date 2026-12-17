@@ -135,7 +135,10 @@ mod platform {
 
     unsafe extern "system" fn callback(_: HWINEVENTHOOK, _: u32, hwnd: HWND, _: i32, _: i32, _: u32, _: u32) {
         // Never unwind through a Windows callback.
-        let _ = std::panic::catch_unwind(|| observe(hwnd));
+        let _ = std::panic::catch_unwind(|| {
+            // A queued notification may describe a window that is no longer foreground.
+            if hwnd==unsafe{GetForegroundWindow()}{observe(hwnd);}
+        });
     }
 
     pub(super) fn quit(id: u32) -> bool {

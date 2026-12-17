@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { native, diagnose, switchSource, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession, authorizeSource, vendorProbe, syncWindowMemory } from './device'
+  import { native, diagnose, switchSource, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession, authorizeSource, vendorProbe, syncWindowMemory, connectionEpoch } from './device'
   import type { LiveConnection, Input, Model, Discovery, VendorProbe } from './device'
   import { builtins, picture, presetName, loadPreferences, savePreferences, parsePreferences } from './preferences'
   import type { Theme, Effects, Preset, Preferences } from './preferences'
@@ -70,14 +70,22 @@
     const hidden = () => {
       visible=document.visibilityState!=='hidden'
       if(!visible)flushPreferences()
-      if(native)void syncWindowMemory().catch(()=>{})
+      if(native){
+        void syncWindowMemory().catch(()=>{})
+        if(visible)void reconcileConnection()
+      }
     }
     if(native)void syncWindowMemory().catch(()=>{})
     window.addEventListener('pagehide', flushPreferences)
     document.addEventListener('visibilitychange', hidden)
+    const networkChanged=()=>{if(native)void reconcileConnection(true)}
+    window.addEventListener('online',networkChanged)
+    window.addEventListener('offline',networkChanged)
     return () => {
       window.removeEventListener('pagehide', flushPreferences)
       document.removeEventListener('visibilitychange', hidden)
+      window.removeEventListener('online',networkChanged)
+      window.removeEventListener('offline',networkChanged)
     }
   })
   let address = $state('')
@@ -149,6 +157,17 @@
     }
   }
 
+  async function reconcileConnection(networkChanged=false){
+    const current=connection
+    if(!current||busy)return
+    try{
+      const epoch=await connectionEpoch()
+      if(!busy&&connection?.session===current.session&&(networkChanged||epoch!==current.epoch)){
+        invalidate()
+        error='连接状态已变化，请重新连接。'
+      }
+    }catch{/* Native operations independently validate the epoch. */}
+  }
   function invalidate() {
     const previous=connection
     connection = null
@@ -186,7 +205,7 @@
     if(!connection||busy)return
     busy=true;error=''
     try{controlAuthorized=await authorizeSource(connection.session,!controlAuthorized)}
-    catch(e){controlAuthorized=false;error=String(e)}
+    catch(e){invalidate();error=String(e)}
     finally{busy=false}
   }
   async function probeVendor(){
@@ -278,7 +297,7 @@
           {/if}
           <form class="connect" onsubmit={(event) => { event.preventDefault(); void readDevice() }}>
             <label for="address">显示器 IP 地址</label>
-            <div class="connect-row"><input id="address" placeholder="192.168.2.100:5555" bind:value={address} oninput={invalidate} disabled={busy}/><button class="primary" type="submit" disabled={!native || busy || !address.trim()}>{busy ? '正在读取…' : '连接并诊断'}</button></div>
+            <div class="connect-row"><input id="address" placeholder="192.168.2.100:5555" bind:value={address} oninput={invalidate} disabled={busy}/><button class="primary" type="submit" disabled={!native || busy || !address.trim()}>{busy ? '正在读取…' : connection?'重新连接':'连接并诊断'}</button></div>
           </form>
           <label class="mode-switch" style="margin-top:12px"><input type="checkbox" class="toggle" bind:checked={retryConnection} disabled={busy||!native}/> 连接失败时重试（最多 3 次）</label>
           {#if connection}<button style="margin-top:12px" disabled={busy} onclick={disconnectDevice}>断开控制会话</button>{/if}
