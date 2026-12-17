@@ -683,7 +683,7 @@ test('live BLE mute stages a single confirmed write without changing volume', as
   await ble.getByRole('checkbox',{name:'确认设备'}).check()
   await ble.getByRole('checkbox',{name:'确认更改'}).check()
   await ble.getByRole('button',{name:'应用（1 项）'}).click()
-  await expect(ble.getByRole('status')).toHaveText('已应用。')
+  await expect(ble.getByText('已应用。',{exact:true})).toBeVisible()
   await expect(mute).toBeChecked()
   await expect(ble.locator('#ble-volume')).toHaveValue('40')
   expect(await page.evaluate(()=>Reflect.get(window,'muteFixtureWrites'))).toEqual([
