@@ -2,7 +2,9 @@
 use serde_json::{json, Value};
 
 #[cfg(windows)]
-pub fn query() -> Result<Value, String> { platform::query() }
+pub fn query() -> Result<Value, String> { platform::query(false) }
+#[cfg(windows)]
+pub(crate) fn query_bound() -> Result<Value,String>{platform::query(true)}
 #[cfg(not(windows))]
 pub fn query() -> Result<Value, String> { Err("Windows display query unavailable".into()) }
 
@@ -61,7 +63,7 @@ mod platform {
             "error":format!("AdvancedColor2: {code}; legacy: {old_code}")})
     }
 
-    pub(super) fn query() -> Result<Value, String> {
+    pub(super) fn query(include_binding:bool) -> Result<Value, String> {
         for _ in 0..3 {
             let (mut paths_len, mut modes_len) = (0, 0);
             let code = unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths_len, &mut modes_len) };
@@ -90,9 +92,14 @@ mod platform {
                 info.header = header(DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, size_of_val(&info), adapter, id);
                 let name_code = unsafe { DisplayConfigGetDeviceInfo(&mut info.header) };
                 let label = if name_code == 0 { name(&info.monitorFriendlyDeviceName) } else { String::new() };
-                outputs.push(json!({"id":format!("{:08x}:{:08x}:{id}",adapter.HighPart as u32,adapter.LowPart),
+                let mut output=json!({"id":format!("{:08x}:{:08x}:{id}",adapter.HighPart as u32,adapter.LowPart),
                     "name":if label.is_empty() { "Unknown display".into() } else { label },
-                    "color":color(adapter,id),"nameError":if name_code == 0 {None} else {Some(name_code)}}));
+                    "color":color(adapter,id),"nameError":if name_code == 0 {None} else {Some(name_code)}});
+                if include_binding && name_code==0{
+                    let binding=name(&info.monitorDevicePath);
+                    if !binding.is_empty(){output["binding"]=json!(binding);}
+                }
+                outputs.push(output);
             }
             return Ok(json!(outputs));
         }
@@ -113,7 +120,7 @@ mod platform {
         #[test]
         fn readonly_query_smoke() {
             // Hosted CI may have no interactive display topology.
-            match query() {
+            match query(false) {
                 Ok(v) => { assert!(v.is_array()); assert!(v.as_array().unwrap().len() <= MAX_PATHS as usize); },
                 Err(e) => { assert!(!e.is_empty()); eprintln!("Display query not available: {e}"); }
             }
