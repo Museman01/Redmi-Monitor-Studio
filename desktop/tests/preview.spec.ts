@@ -10,14 +10,14 @@ test('shared state across pages', async ({ page }) => {
   await expect(page.getByRole('button', {name:'HDR 开启 画质'})).toBeVisible()
 })
 
-test('model-specific inputs and reset', async ({ page }) => {
+test('generic preview without a year picker and reset', async ({ page }) => {
   await page.goto('/')
-  await expect(page.locator('#source option')).toHaveCount(3)
-  await page.getByLabel('选择型号').selectOption('2026')
+  await expect(page.getByRole('heading',{name:'模拟显示器'})).toBeVisible()
+  await expect(page.getByLabel('选择型号')).toHaveCount(0)
+  await expect(page.locator('#source option')).toHaveText(['DP','HDMI 1','HDMI 2','USB-C'])
   await page.locator('#source').selectOption('USB-C')
-  await page.getByLabel('选择型号').selectOption('2025')
-  await expect(page.locator('#source')).toHaveValue('DP')
-  await expect(page.locator('#source option')).toHaveCount(3)
+  await page.reload()
+  await expect(page.locator('#source')).toHaveValue('USB-C')
   await page.getByRole('button', {name:'办公', exact:true}).click()
   await expect(page.locator('#brightness')).toHaveValue('38')
   await page.getByRole('button', {name:'设置', exact:true}).click()
@@ -30,7 +30,7 @@ test('browser never exposes real hardware writes', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('checkbox', {name:'模拟模式'}).uncheck()
   await page.getByLabel('显示器 IP 地址').fill('192.0.2.1')
-  await expect(page.getByRole('button', {name:'连接并诊断'})).toBeDisabled()
+  await expect(page.getByRole('button', {name:'连接',exact:true})).toBeDisabled()
   await expect(page.getByRole('button', {name:'切换信号源'})).toHaveCount(0)
   await page.getByRole('checkbox', {name:'模拟模式'}).check()
   await expect(page.locator('#brightness')).toBeVisible()
@@ -87,6 +87,8 @@ test('backup export and transactional import', async ({page}) => {
   for await (const chunk of stream!) chunks.push(Buffer.from(chunk))
   const raw = JSON.parse(Buffer.concat(chunks).toString('utf8'))
   expect(Object.keys(raw).sort()).toEqual(['device','effects','presets','theme','version'])
+  expect(raw.version).toBe(2)
+  expect(raw.device).not.toHaveProperty('model')
   raw.device.brightness = 91
   raw.theme = 'dark'
   const input = page.getByLabel('导入配置')
@@ -144,7 +146,7 @@ test('reduced motion, keyboard slider and visual captures', async ({page}, info)
 
 test('legacy backup defaults to glass and slider writes are coalesced', async ({page}) => {
   await page.addInitScript(() => {
-    const raw = {version:1, theme:'light', device:{model:'2025',input:'DP',brightness:65,volume:40,muted:false,hdr:false,dimming:'高',vrr:true,mode:'4K · 160 Hz',gamut:'sRGB',temperature:'标准',crosshair:false,nightVision:false},presets:[]}
+    const raw = {version:1, theme:'light', device:{model:'2026',input:'USB-C',brightness:65,volume:40,muted:false,hdr:false,dimming:'高',vrr:true,mode:'4K · 160 Hz',gamut:'sRGB',temperature:'标准',crosshair:false,nightVision:false},presets:[]}
     localStorage.setItem('redmi-monitor-studio.preferences.v1', JSON.stringify(raw))
     const original = Storage.prototype.setItem
     let count = 0
@@ -156,6 +158,7 @@ test('legacy backup defaults to glass and slider writes are coalesced', async ({
   })
   await page.goto('/')
   await expect(page.locator('.shell')).toHaveAttribute('data-effects','glass')
+  await expect(page.locator('#source')).toHaveValue('USB-C')
   await page.waitForTimeout(300)
   const before = await page.evaluate(() => Reflect.get(window,'preferenceWrites') as number)
   await page.locator('#brightness').evaluate(el => {
@@ -174,6 +177,7 @@ test('legacy backup defaults to glass and slider writes are coalesced', async ({
 test('browser lab clearly requires native engine', async ({page}) => {
   await page.goto('/')
   await page.getByRole('button',{name:'自动化',exact:true}).click()
+  await page.getByText('试用自动化规则',{exact:true}).click()
   const lab = page.getByRole('region',{name:'自动化测试'})
   await expect(lab.getByText('自动化测试需要桌面程序。')).toBeVisible()
   await expect(lab.getByRole('button',{name:'触发事件'})).toHaveCount(0)
@@ -190,11 +194,11 @@ test('functional copy and explicit capability status', async ({page}) => {
   await expect(page.getByLabel('视觉效果').locator('option[value="glass"]')).toHaveText('透明与动画（默认）')
   await expect(page.getByLabel('视觉效果').locator('option[value="lite"]')).toHaveText('关闭模糊与动画')
   await page.getByRole('checkbox',{name:'模拟模式'}).uncheck()
-  await expect(page.getByRole('region',{name:'BLE 设备控制'})).toBeVisible()
-  await expect(page.getByText('需要兼容的 BLE 伴侣服务。')).toBeVisible()
+  await expect(page.getByRole('region',{name:'蓝牙控制'})).toBeVisible()
+  await expect(page.getByText('显示器需开启兼容的蓝牙控制服务。')).toBeVisible()
   await expect(page.locator('footer')).toHaveCount(0)
   await expect(page.getByText(/未经实机验证|未实现|尚未实机验证/)).toHaveCount(0)
-  await expect(page.getByRole('button',{name:'连接并诊断'})).toBeDisabled()
+  await expect(page.getByRole('button',{name:'连接',exact:true})).toBeDisabled()
 })
 
 
@@ -204,7 +208,7 @@ test('unavailable functions are omitted from settings',async({page})=>{
   await expect(page.getByRole('heading',{name:'内置麦克风'})).toHaveCount(0)
   await page.getByRole('button',{name:'系统',exact:true}).click()
   await expect(page.getByRole('heading',{name:'原生 4K UI'})).toHaveCount(0)
-  await expect(page.getByRole('heading',{name:'Windows 显示输出'})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'电脑连接的显示器'})).toBeVisible()
 })
 
 
@@ -235,10 +239,12 @@ test('optional pages are loaded on demand',async({page})=>{
   expect(requests.some(u=>u.includes('/OfflineLab.svelte'))).toBe(false)
   expect(requests.some(u=>u.includes('/BleDiagnostic.svelte'))).toBe(false)
   await page.getByRole('button',{name:'自动化',exact:true}).click()
+  await expect(page.getByRole('region',{name:'自动化测试'})).toHaveCount(0)
+  await page.getByText('试用自动化规则',{exact:true}).click()
   await expect(page.getByRole('region',{name:'自动化测试'})).toBeVisible()
   expect(requests.some(u=>u.includes('/OfflineLab.svelte'))).toBe(true)
   await page.getByRole('checkbox',{name:'模拟模式'}).uncheck()
-  await expect(page.getByRole('region',{name:'BLE 设备控制'})).toBeVisible()
+  await expect(page.getByRole('region',{name:'蓝牙控制'})).toBeVisible()
   expect(requests.some(u=>u.includes('/BleDiagnostic.svelte'))).toBe(true)
 })
 
@@ -307,8 +313,8 @@ test('all seven pages at common logical DPI widths',async({page},info)=>{
       for(const [i,name] of ['概览','显示','游戏','音频','系统','自动化','设置'].entries()){
         await page.getByRole('button',{name,exact:true}).click()
         await expect(page.getByRole('heading',{level:1,name,exact:true})).toBeVisible()
-        if(name==='系统')await expect(page.getByRole('region',{name:'Windows 显示输出'})).toBeVisible()
-        if(name==='自动化')await expect(page.getByRole('region',{name:'自动化测试'})).toBeVisible()
+        if(name==='系统')await expect(page.getByRole('region',{name:'电脑连接的显示器'})).toBeVisible()
+        if(name==='自动化')await expect(page.getByText('试用自动化规则',{exact:true})).toBeVisible()
         {
       const layout=await page.evaluate(()=>({
         scrollWidth:document.documentElement.scrollWidth, viewport:innerWidth,
@@ -362,7 +368,12 @@ test('native-shaped BLE controls and journal pagination at narrow width',async({
   })
   await page.setViewportSize({width:390,height:844})
   await page.goto('/')
+  await expect(page.getByRole('checkbox',{name:'模拟模式'})).not.toBeChecked()
+  await expect(page.getByText('Fixture Display',{exact:true})).toBeVisible()
+  await page.getByRole('checkbox',{name:'模拟模式'}).check()
   await page.getByRole('button',{name:'自动化',exact:true}).click()
+  await page.getByText('试用自动化规则',{exact:true}).click()
+  await expect(page.getByText('模拟显示器 1',{exact:true}).first()).toBeVisible()
   await expect(page.locator('.lab-entry')).toHaveCount(24)
   await expect(page.getByRole('button',{name:'启用 HDR 监听'})).toBeDisabled()
   await page.getByRole('button',{name:'读取显示输出'}).click()
@@ -388,22 +399,22 @@ test('native-shaped BLE controls and journal pagination at narrow width',async({
     }
   await page.screenshot({path:info.outputPath('native-shaped-journal-narrow.png'),fullPage:true,animations:'disabled'})
   await page.getByRole('checkbox',{name:'模拟模式'}).uncheck()
-  const ble=page.getByRole('region',{name:'BLE 设备控制'})
+  const ble=page.getByRole('region',{name:'蓝牙控制'})
   await ble.getByRole('button',{name:'搜索设备'}).click()
   await ble.getByLabel('设备',{exact:true}).selectOption('AA:BB:CC:DD:EE:FF')
-  await ble.getByLabel('认证令牌').fill('fixture-token')
+  await ble.getByLabel('连接令牌').fill('fixture-token')
   await ble.getByRole('checkbox',{name:'确认设备'}).check()
   await ble.getByRole('button',{name:'连接并读取'}).click()
   await ble.getByRole('checkbox',{name:'允许控制'}).check()
   await page.locator('#ble-backlight').fill('82')
   await page.locator('#ble-volume').fill('25')
   expect(await page.evaluate(()=> (Reflect.get(window,'rmsMockCalls') as Array<{cmd:string}>).filter(c=>c.cmd==='apply_ble').length)).toBe(0)
-  await ble.getByLabel('认证令牌').fill('fixture-token')
+  await ble.getByLabel('连接令牌').fill('fixture-token')
   await ble.getByRole('checkbox',{name:'确认设备'}).check()
-  await ble.getByRole('checkbox',{name:'确认写入'}).check()
+  await ble.getByRole('checkbox',{name:'确认更改'}).check()
   await page.screenshot({path:info.outputPath('native-shaped-ble-narrow.png'),fullPage:true,animations:'disabled'})
   await ble.getByRole('button',{name:'应用（2 项）'}).click()
-  await expect(ble.getByText('已确认，已断开连接。')).toBeVisible()
+  await expect(ble.getByText('已应用。')).toBeVisible()
   const applies=await page.evaluate(()=> (Reflect.get(window,'rmsMockCalls') as Array<{cmd:string;args:unknown}>).filter(c=>c.cmd==='apply_ble'))
   expect(applies).toHaveLength(1)
   expect(applies[0].args).toMatchObject({confirmed:true,receipt:'1',changes:[{kind:'backlight',expected:65,value:82},{kind:'volume',expected:40,value:25}]})
@@ -427,6 +438,7 @@ test('120 and 160 input events per burst retain final slider value',async({page}
     Object.defineProperty(window,'preferenceWrites',{get:()=>writes})
   })
   await page.goto('/')
+  await page.getByRole('checkbox',{name:'模拟模式'}).check()
   for(const count of [120,160]){
     const before=await page.evaluate(()=>Number(Reflect.get(window,'preferenceWrites')))
     await page.locator('#brightness').evaluate(async(el,n)=>{
@@ -463,8 +475,8 @@ test('scaled desktop viewports and keyboard controls',async({browser,baseURL},in
       for(const name of ['概览','显示','游戏','音频','系统','自动化','设置']){
         await page.getByRole('button',{name,exact:true}).click()
         await expect(page.getByRole('heading',{level:1,name,exact:true})).toBeVisible()
-        if(name==='系统')await expect(page.getByRole('region',{name:'Windows 显示输出'})).toBeVisible()
-        if(name==='自动化')await expect(page.getByRole('region',{name:'自动化测试'})).toBeVisible()
+        if(name==='系统')await expect(page.getByRole('region',{name:'电脑连接的显示器'})).toBeVisible()
+        if(name==='自动化')await expect(page.getByText('试用自动化规则',{exact:true})).toBeVisible()
         const layout=await page.evaluate(()=>({
           width:innerWidth,scroll:document.documentElement.scrollWidth
         }))
@@ -496,13 +508,20 @@ test('bound read-only picture evidence and export',async({page},info)=>{
   })
   await page.setViewportSize({width:390,height:844})
   await page.goto('/')
-  await page.getByRole('checkbox',{name:'模拟模式'}).uncheck()
+  await expect(page.getByRole('checkbox',{name:'模拟模式'})).not.toBeChecked()
   await page.getByLabel('显示器 IP 地址').fill('192.0.2.1')
-  await page.getByRole('button',{name:'连接并诊断'}).click()
-  await expect(page.getByText('当前设备尚无匹配的信号源控制协议。')).toBeVisible()
+  await page.getByRole('button',{name:'连接',exact:true}).click()
+  await expect(page.getByText('这台显示器暂不支持切换信号源。')).toBeVisible()
+  await expect(page.getByRole('heading',{name:'Future-Monitor'})).toBeVisible()
+  await expect(page.getByText('fixture/fw',{exact:true})).toBeHidden()
+  await page.getByText('诊断详情',{exact:true}).click()
+  await expect(page.getByText('fixture/fw',{exact:true})).toBeVisible()
+  await page.getByText('诊断详情',{exact:true}).click()
   await expect(page.getByRole('button',{name:'允许切换'})).toHaveCount(0)
-  const panel=page.getByRole('region',{name:'画质记录'})
+  const panel=page.locator('details[aria-label="画质记录"]')
   await expect(panel).toBeVisible()
+  await expect(panel.getByRole('button',{name:'读取画质记录'})).toBeHidden()
+  await panel.getByText('画质记录',{exact:true}).click()
   await panel.getByRole('button',{name:'读取画质记录'}).click()
   await expect(panel.getByText('65',{exact:true})).toBeVisible()
   await expect(panel.getByText('66',{exact:true})).toBeVisible()
@@ -511,7 +530,7 @@ test('bound read-only picture evidence and export',async({page},info)=>{
   const download=page.waitForEvent('download')
   await panel.getByRole('button',{name:'导出画质记录'}).click()
   expect((await download).suggestedFilename()).toBe('redmi-picture-evidence.json')
-  await page.getByRole('button',{name:'断开控制会话'}).click()
+  await page.getByRole('button',{name:'断开连接'}).click()
   await expect(panel).toHaveCount(0)
   const calls=await page.evaluate(()=>Reflect.get(window,'pictureCalls') as string[])
   expect(calls.filter(c=>c==='picture_evidence')).toHaveLength(1)
@@ -575,4 +594,49 @@ test('control dispatch checks the selected adapter and never falls back after a 
     {command:'apply_ble',args:{address:'AA:BB:CC:DD:EE:FF',token:'fixture-token',
       changes:[{kind:'volume',expected:40,value:45}],receipt:'1',confirmed:true}}
   ])
+})
+
+test('desktop starts with the actual display and only offers the connected display inputs', async ({page},info) => {
+  await page.addInitScript(()=>{
+    Reflect.set(window,'isTauri',true)
+    const writes: unknown[] = []
+    Reflect.set(window,'nativeSourceWrites',writes)
+    Reflect.set(window,'__TAURI_INTERNALS__',{
+      invoke:async(cmd:string,args:unknown)=>{
+        if(cmd==='windows_displays')return [
+          {id:'private-output-id',name:'Desk Display',nameError:null,color:{mode:'hdr',hdrSupported:true,bitsPerChannel:10,api:'private-api',error:null}},
+          {id:'second-private-id',name:'Desk Display',nameError:null,color:{mode:'sdr',hdrSupported:true,bitsPerChannel:8,api:'private-api',error:null}}
+        ]
+        if(cmd==='diagnose')return {session:7,epoch:'0',bound:true,canSwitch:true,capabilities:{
+          schema:1,model:'MiTV-MFFU1',profile:'2025',platformProbe:true,pictureEvidence:false,
+          sourceControl:{status:'available',inputs:['HDMI 2']},pictureWrite:false
+        },report:{model:{value:'MiTV-MFFU1'},source:{value:'24'}}}
+        if(cmd==='authorize_source')return true
+        if(cmd==='switch_source'){writes.push(args);return 24}
+        if(cmd==='connection_epoch')return '0'
+        if(cmd==='shortcut_enabled')return false
+        return undefined
+      }
+    })
+  })
+  await page.setViewportSize({width:1040,height:760})
+  await page.goto('/')
+  await expect(page.getByRole('heading',{name:'显示器',exact:true})).toBeVisible()
+  await expect(page.getByText('Desk Display · 1',{exact:true})).toBeVisible()
+  await expect(page.getByText('Desk Display · 2',{exact:true})).toBeVisible()
+  await expect(page.getByText(/private-output-id|second-private-id|private-api/)).toHaveCount(0)
+  await expect(page.getByRole('checkbox',{name:'模拟模式'})).not.toBeChecked()
+  await page.getByRole('button',{name:'设置',exact:true}).click()
+  await expect(page.getByLabel('主题')).toBeVisible()
+  await page.getByRole('button',{name:'显示器',exact:true}).click()
+  await page.getByLabel('显示器 IP 地址').fill('192.0.2.1')
+  await page.getByRole('button',{name:'连接',exact:true}).click()
+  await expect(page.getByRole('heading',{name:'REDMI G Pro 27U'})).toBeVisible()
+  await expect(page.locator('#live-source option')).toHaveText(['HDMI 2'])
+  await expect(page.getByRole('button',{name:'切换信号源'})).toBeDisabled()
+  await page.getByRole('button',{name:'允许切换',exact:true}).click()
+  await page.getByRole('button',{name:'切换信号源'}).click()
+  await expect(page.getByText('已切换到 HDMI 2。')).toBeVisible()
+  expect(await page.evaluate(()=>Reflect.get(window,'nativeSourceWrites'))).toEqual([{sessionId:7,source:24}])
+  await page.screenshot({path:info.outputPath('connected-display.png'),fullPage:true,animations:'disabled'})
 })

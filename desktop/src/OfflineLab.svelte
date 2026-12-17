@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { native, sourceName, windowsDisplays } from './device'
+  import { native, sourceName, windowsDisplays, outputLabel } from './device'
   import type { WindowsDisplay } from './device'
   import { execute, faultNames, statusNames, foregroundStatus, setForegroundObserver, timeStatus, setTimeObserver, hdrStatus, setHdrObserver } from './lab'
   import type { Action, Fault, Request, Rule, Snapshot, Trigger, ForegroundStatus, TimeStatus, HdrStatus } from './lab'
@@ -25,6 +25,16 @@
   let confirmReset = $state(false)
   let importDocument = $state<string | null>(null)
   const devices = $derived(data?.devices ?? [])
+  function displayLabel(id: string): string {
+    const index = devices.findIndex(device => device.id === id)
+    return index < 0 ? '模拟显示器' : '模拟显示器 '+(index + 1)
+  }
+  const allowedInputs = $derived(devices.find(device=>device.id===draft.target)?.inputs ?? [29,23,24])
+  function chooseTarget(id:string){
+    draft.target=id
+    const available=devices.find(device=>device.id===id)?.inputs ?? [29,23,24]
+    if(draft.action.kind==='source' && !available.includes(draft.action.value)) draft.action={kind:'source',value:available[0]??29}
+  }
   const entries = $derived((data?.journal ?? []).filter(e => filter === 'all' || e.target === filter))
   const pageCount=$derived(Math.max(1,Math.ceil(entries.length/PAGE_SIZE)))
   const currentPage=$derived(Math.min(logPage,pageCount-1))
@@ -132,7 +142,7 @@
         <div class="lab-devices">
           {#each devices as d (d.id)}
             <article class="lab-device" aria-label={d.id}>
-              <strong>G Pro 27U · {d.model}</strong><small>{d.id} · {faultNames[d.fault]}</small>
+              <strong>{displayLabel(d.id)}</strong><small>{faultNames[d.fault]}</small>
               <dl><div><dt>输入</dt><dd>{sourceName(d.state.source)}</dd></div><div><dt>背光</dt><dd>{d.state.backlight}%</dd></div><div><dt>音量</dt><dd>{d.state.volume}%</dd></div><div><dt>写入次数</dt><dd>{d.writes}</dd></div></dl>
             </article>
           {/each}
@@ -146,7 +156,7 @@
         <p class="hint">同一参数按优先级执行。</p>
         <form class="lab-form" onsubmit={e=>{e.preventDefault();save()}}>
           <label>规则 ID<input required maxlength="64" pattern="[A-Za-z0-9_\-]+" bind:value={draft.id}/></label>
-          <label>目标设备<select bind:value={draft.target}>{#each devices as d}<option value={d.id}>{d.model}</option>{/each}</select></label>
+          <label>目标设备<select value={draft.target} onchange={e=>chooseTarget(e.currentTarget.value)}>{#each devices as d}<option value={d.id}>{displayLabel(d.id)}</option>{/each}</select></label>
           <label>优先级<input type="number" required min="-2147483648" max="2147483647" step="1" bind:value={draft.priority}/></label>
           <label class="lab-check"><input class="toggle" type="checkbox" bind:checked={draft.enabled}/> 启用规则</label>
           <label>触发类型<select value={draft.trigger.kind} onchange={e=>draft.trigger=defaultTrigger(e.currentTarget.value as Trigger['kind'])}><option value="hdr">HDR</option><option value="foreground_app">前台应用</option><option value="minute">时间</option></select></label>
@@ -159,7 +169,7 @@
           {/if}
           <label>操作<select value={draft.action.kind} onchange={e=>{const kind=e.currentTarget.value as Action['kind'];draft.action={kind,value:kind==='source'?29:65}}}><option value="backlight">亮度</option><option value="volume">音量</option><option value="source">信号源</option></select></label>
           {#if draft.action.kind === 'source'}
-            <label>输入源<select bind:value={draft.action.value}><option value={29}>DP</option><option value={23}>HDMI 1</option><option value={24}>HDMI 2</option>{#if draft.target === 'virtual-2026'}<option value={30}>USB-C</option>{/if}</select></label>
+            <label>输入源<select bind:value={draft.action.value}>{#each allowedInputs as source}<option value={source}>{sourceName(source)}</option>{/each}</select></label>
           {:else}
             <label>参数值<input required type="number" min={draft.action.kind==='volume'?0:1} max="100" step="1" bind:value={draft.action.value}/></label>
           {/if}
@@ -183,7 +193,7 @@
           {#if clock.error}<p class="error" role="alert">{clock.error}</p>{/if}
         {/if}
         <h3>HDR 状态监听</h3>
-        <p class="hint">每 5 秒读取所选 Windows 显示输出，仅触发虚拟设备规则。</p>
+        <p class="hint">只在模拟显示器上试用，不改变实际设置。</p>
         <div class="lab-reset">
           <button onclick={refreshHdrOutputs} disabled={hdr?.active}>读取显示输出</button>
           <button onclick={()=>refreshHdr()}>刷新 HDR 状态</button>
@@ -192,7 +202,7 @@
           <label class="lab-filter">监听输出<select bind:value={outputId}>
             <option value="">请选择</option>
             {#each outputs as output (output.id)}
-              <option value={output.id}>{output.name} · {output.id}</option>
+              <option value={output.id}>{outputLabel(output, outputs)}</option>
             {/each}
           </select></label>
         {/if}
@@ -203,7 +213,7 @@
         {/if}
         <h3>事件与故障</h3>
         <form class="lab-form" onsubmit={e=>{e.preventDefault();void run({op:'set_fault',target:faultTarget,fault})}}>
-          <label>故障目标<select bind:value={faultTarget}>{#each devices as d}<option value={d.id}>{d.model}</option>{/each}</select></label>
+          <label>故障目标<select bind:value={faultTarget}>{#each devices as d}<option value={d.id}>{displayLabel(d.id)}</option>{/each}</select></label>
           <label>故障类型<select bind:value={fault}>{#each faults as [value,label]}<option {value}>{label}</option>{/each}</select></label>
           <button type="submit">设置故障</button>
         </form>
@@ -220,10 +230,10 @@
         </form>
         {#if data.matched !== null}<p role="status" class="hint">匹配操作：{data.matched} 条。</p>{/if}
         <div class="panel-heading lab-log-heading"><div><h3>操作日志</h3><p>最近 128 条，仅本次运行</p></div><button onclick={()=>run({op:'clear_journal'})}>清空日志</button></div>
-        <label class="lab-filter">筛选设备<select bind:value={filter} onchange={()=>logPage=0}><option value="all">全部</option>{#each devices as d}<option value={d.id}>{d.model}</option>{/each}</select></label>
+        <label class="lab-filter">筛选设备<select bind:value={filter} onchange={()=>logPage=0}><option value="all">全部</option>{#each devices as d}<option value={d.id}>{displayLabel(d.id)}</option>{/each}</select></label>
         <div class="lab-journal">
           {#each visibleEntries as entry (entry.sequence)}
-            <div class="lab-entry"><span>#{entry.sequence} · {entry.target}<small>{entry.rule} · {actionText(entry.action)}</small></span><span class:failed={entry.status!=='confirmed'} class="lab-status">{statusNames[entry.status]}{entry.detail ? ' · '+entry.detail : ''}</span></div>
+            <div class="lab-entry"><span>#{entry.sequence} · {displayLabel(entry.target)}<small>{entry.rule} · {actionText(entry.action)}</small></span><span class:failed={entry.status!=='confirmed'} class="lab-status">{statusNames[entry.status]}{entry.detail ? ' · '+entry.detail : ''}</span></div>
           {:else}<p class="hint">暂无操作日志。</p>{/each}
         </div>
         {#if pageCount>1}

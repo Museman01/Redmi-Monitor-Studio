@@ -19,7 +19,7 @@ impl Action {
         match *self {
             Self::Source(v) => {
                 let s = Source::try_from(v).map_err(|_| "Invalid source")?;
-                if !profile.supports(s) { return Err("Source not supported by virtual model".into()); }
+                if !profile.supports(s) { return Err("Source not supported by this virtual display".into()); }
                 Ok(Setting::Source(s))
             }
             Self::Backlight(v) if (1..=100).contains(&v) => Ok(Setting::Backlight(v)),
@@ -142,7 +142,9 @@ impl Lab {
     }
     fn snapshot(&self, matched: Option<usize>) -> Value {
         let devices: Vec<_> = self.fleet.devices().map(|(id, device)| {
-            json!({"id":id, "model":match device.profile() { Profile::GPro2025 => "2025", Profile::GPro2026 => "2026" },
+            let inputs: Vec<_> = [Source::Dp, Source::Hdmi1, Source::Hdmi2, Source::UsbC].into_iter()
+                .filter(|source| device.profile().supports(*source)).map(|source| source as u8).collect();
+            json!({"id":id, "inputs":inputs,
                 "state":state_json(device.state()), "writes":device.writes(), "fault":FaultInput::from(device.fault())})
         }).collect();
         let journal: Vec<_> = self.fleet.journal().iter().rev().map(|entry| {
@@ -166,6 +168,17 @@ mod tests {
     use super::*;
     fn run(lab: &mut Lab, v: Value) -> Result<Value, String> {
         lab.execute(serde_json::from_value(v).map_err(|e| e.to_string())?)
+    }
+    #[test]
+    fn snapshot_reports_input_capabilities_without_model_year() {
+        let mut lab = Lab::default();
+        let snapshot = run(&mut lab, json!({"op":"snapshot"})).unwrap();
+        let devices = snapshot["devices"].as_array().unwrap();
+        for (id, inputs) in [("virtual-2025", json!([29,23,24])), ("virtual-2026", json!([29,23,24,30]))] {
+            let device = devices.iter().find(|device| device["id"].as_str() == Some(id)).unwrap();
+            assert_eq!(device["inputs"], inputs);
+            assert!(device.get("model").is_none());
+        }
     }
     fn rule(id: &str, target: &str, value: u8) -> Value {
         json!({"op":"put_rule","rule":{"id":id,"target":target,"enabled":true,"priority":10,

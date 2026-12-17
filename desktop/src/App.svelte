@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { native, diagnose, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession, authorizeSource, vendorProbe, syncWindowMemory, connectionEpoch, pictureEvidence } from './device'
+  import { native, diagnose, sourceName, initial, previewInputs, displayName, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession, authorizeSource, vendorProbe, syncWindowMemory, connectionEpoch, pictureEvidence } from './device'
   import { applyControl, canControlSource } from './control'
-  import type { LiveConnection, Input, Model, Discovery, VendorProbe, PictureEvidence, CacheValue } from './device'
+  import type { LiveConnection, Input, Discovery, VendorProbe, PictureEvidence, CacheValue } from './device'
   import { builtins, picture, presetName, loadPreferences, savePreferences, parsePreferences } from './preferences'
   import type { Theme, Effects, Preset, Preferences } from './preferences'
   // Optional pages are loaded only when visited; Vite caches the chunks.
@@ -17,7 +17,8 @@
   ] as const
   type Page = typeof pages[number][0]
   let page = $state<Page>('overview')
-  let demo = $state(true)
+  let demo = $state(!native)
+  let labOpened = $state(false)
   const loaded = loadPreferences()
   let theme = $state<Theme>(loaded.value.theme)
   let effects = $state<Effects>(loaded.value.effects)
@@ -31,7 +32,7 @@
   let shortcutBusy = $state(false)
   let shortcutMessage = $state('')
   $effect(() => {
-    if (native && demo && page === 'settings') void shortcutEnabled().then(value => shortcut = value).catch(() => {})
+    if (native && page === 'settings') void shortcutEnabled().then(value => shortcut = value).catch(() => {})
   })
   async function toggleShortcut() {
     if (!native || shortcutBusy) return
@@ -47,7 +48,7 @@
   )?.name ?? '自定义')
 
   function snapshot(): Preferences {
-    return { version: 1, theme, effects, device: { ...device }, presets: customPresets.map(p => ({ name: p.name, picture: { ...p.picture } })) }
+    return { version: 2, theme, effects, device: { ...device }, presets: customPresets.map(p => ({ name: p.name, picture: { ...p.picture } })) }
   }
   // Track small scalar state and the immutable preset array, but build the
   // snapshot only once input settles. Identical saves are skipped.
@@ -113,19 +114,15 @@
     setTimeout(()=>URL.revokeObjectURL(url),1000)
   }
   const report = $derived(connection?.report ?? null)
+  const attachedName = $derived(displayName(connection?.capabilities.model))
   let message = $state('')
   let requestedSource = $state<Input>('DP')
   let error = $state('')
-  const activeTitle = $derived(demo ? (pages.find(p => p[0] === page)?.[1] ?? '概览') : '设备控制')
+  const activeTitle = $derived(demo || page === 'settings' ? (pages.find(p => p[0] === page)?.[1] ?? '概览') : '显示器')
   const labels: Record<string, string> = {
     model: '设备型号', fingerprint: '固件标识', android: 'Android 版本', kernel: '内核',
     size: '逻辑分辨率', density: '显示密度', graphics_4kui: '4K UI 属性',
     source: '最后记录的信号源', audio_pcm: '音频 PCM'
-  }
-
-  function selectModel(model: Model) {
-    device.model = model
-    if (!inputs(model).includes(device.input)) device.input = 'DP'
   }
 
   function preset(name: string) {
@@ -246,10 +243,10 @@
       evidence=null
       const id = await applyControl({ transport: 'adb', connection: current, source: requestedSource, authorized: controlAuthorized })
       current.report = { ...current.report, source: { value: String(id) } }
-      message = '固件回读：' + sourceName(id) + '。'
+      message = '已切换到 '+sourceName(id)+'。'
     } catch (e) {
       invalidate()
-      error = String(e) + '。请重新诊断。'
+      error = String(e) + '。请重新连接。'
     } finally { busy = false }
   }
 </script>
@@ -287,10 +284,11 @@
           </button>
         {/each}
       {:else}
-        <div class="real-nav">{@render icon(pages[1][2])}<span>设备控制</span></div>
+        <button class:active={page!=='settings'} aria-label="显示器" aria-current={page!=='settings'?'page':undefined} onclick={()=>page='overview'}>{@render icon(pages[1][2])}<span>显示器</span></button>
+        <button class:active={page==='settings'} aria-label="设置" aria-current={page==='settings'?'page':undefined} onclick={()=>page='settings'}>{@render icon(pages[6][2])}<span>设置</span></button>
       {/if}
     </nav>
-    <div class="rail-footer"><span class="dot" class:live={!demo && report !== null}></span>{demo ? '模拟模式' : report ? '诊断完成' : '未连接'}<small>v0.1.0</small></div>
+    <div class="rail-footer"><span class="dot" class:live={!demo && report !== null}></span>{demo ? '模拟模式' : report ? '已连接' : '未连接'}<small>v0.1.0</small></div>
   </aside>
 
   <main>
@@ -300,65 +298,53 @@
         <button class="quiet" onclick={() => theme = theme === 'dark' ? 'light' : 'dark'} aria-label="切换深浅色">
           {@render icon('M12 3a9 9 0 1 0 9 9A7 7 0 0 1 12 3z')}
         </button>
-        <label class="mode-switch"><input class="toggle" type="checkbox" bind:checked={demo} onchange={invalidate} disabled={busy}/> 模拟模式</label>
+        <label class="mode-switch"><input class="toggle" type="checkbox" bind:checked={demo} onchange={()=>{invalidate();page='overview'}} disabled={busy}/> 模拟模式</label>
       </div>
     </header>
 
     <section class="content">
       <div class="page-heading"><h1>{activeTitle}</h1></div>
 
-      {#if !demo}
+      {#if !demo && page !== 'settings'}
+        {#await import('./DisplayStatus.svelte')}
+          <p class="hint">正在读取显示器…</p>
+        {:then module}
+          <module.default auto={true}/>
+        {:catch}
+          <p class="error" role="alert">无法显示电脑连接的显示器。</p>
+        {/await}
         <section class="panel">
-          <div class="panel-heading"><div><h2>设备诊断</h2></div></div>
-          <div class="control-row"><span>网络 ADB 设备</span><button disabled={!native||busy} onclick={discoverDevices}>发现设备</button></div>
+          <div class="panel-heading"><div><h2>{connection ? attachedName : '连接显示器'}</h2></div></div>
+          <div class="control-row"><span>通过网络连接</span><button disabled={!native||busy} onclick={discoverDevices}>发现设备</button></div>
           {#if discovered}
             {#if discovered.warning}<p class="hint">{discovered.warning}</p>{/if}
             {#each discovered.candidates as c (c.address)}
-              <div class="control-row"><div style="min-width:0;flex:1;overflow-wrap:anywhere"><strong>{c.address}</strong><p class="hint">{c.model??'未知型号'} · {c.state} {c.mdns?'· mDNS':''}</p></div><button disabled={busy} onclick={()=>{address=c.address;invalidate()}}>选择</button></div>
+              <div class="control-row"><div style="min-width:0;flex:1;overflow-wrap:anywhere"><strong>{displayName(c.model)}</strong><p class="hint">{c.address}</p></div><button disabled={busy} onclick={()=>{address=c.address;invalidate()}}>选择</button></div>
             {:else}<p class="hint">未发现设备，请输入 IP 地址。</p>{/each}
           {/if}
           <form class="connect" onsubmit={(event) => { event.preventDefault(); void readDevice() }}>
             <label for="address">显示器 IP 地址</label>
-            <div class="connect-row"><input id="address" placeholder="192.168.2.100:5555" bind:value={address} oninput={invalidate} disabled={busy}/><button class="primary" type="submit" disabled={!native || busy || !address.trim()}>{busy ? '正在读取…' : connection?'重新连接':'连接并诊断'}</button></div>
+            <div class="connect-row"><input id="address" placeholder="192.168.2.100:5555" bind:value={address} oninput={invalidate} disabled={busy}/><button class="primary" type="submit" disabled={!native || busy || !address.trim()}>{busy ? '正在连接…' : connection?'重新连接':'连接'}</button></div>
           </form>
-          <label class="mode-switch" style="margin-top:12px"><input type="checkbox" class="toggle" bind:checked={retryConnection} disabled={busy||!native}/> 连接失败时重试（最多 3 次）</label>
-          {#if connection}<button style="margin-top:12px" disabled={busy} onclick={disconnectDevice}>断开控制会话</button>{/if}
+          <details class="extra"><summary>连接选项</summary><label class="mode-switch"><input type="checkbox" class="toggle" bind:checked={retryConnection} disabled={busy||!native}/> 连接失败时重试</label></details>
+          {#if connection}<button style="margin-top:12px" disabled={busy} onclick={disconnectDevice}>断开连接</button>{/if}
           {#if !native}<p class="hint">连接设备需要桌面程序。</p>{/if}
           {#if error}<p class="error" role="alert">{error}</p>{/if}
           {#if report}
-            <dl class="diagnostics">{#each Object.entries(report) as [key, result]}<div><dt>{labels[key] ?? key}</dt><dd>{'value' in result ? result.value || '未返回数据' : result.error}</dd></div>{/each}</dl>
+            <details class="extra" aria-label="诊断详情">
+              <summary>诊断详情</summary>
+              <dl class="diagnostics">{#each Object.entries(report) as [key, result]}<div><dt>{labels[key] ?? key}</dt><dd>{'value' in result ? result.value || '未返回数据' : result.error}</dd></div>{/each}</dl>
+              {#if connection?.capabilities.platformProbe}
+                <button disabled={busy} onclick={probeVendor}>读取硬件信息</button>
+              {/if}
+              {#if vendor}<dl class="diagnostics"><div><dt>硬件平台</dt><dd>{vendor.hardware?.value||vendor.hardware?.error||'未知'}</dd></div><div><dt>板级平台</dt><dd>{vendor.board?.value||vendor.board?.error||'未知'}</dd></div><div><dt>mitv.service</dt><dd>{vendor.mitv_service?.error?'未知':vendor.mitv_service?.present?'已找到':'未找到'}</dd></div></dl>{/if}
+            </details>
           {/if}
         </section>
-        {#if connection}
-          <section class="panel">
-            <div class="panel-heading"><div><h2>设备识别</h2></div><span class="tag">{connection.bound?'已识别序列属性':'仅诊断'}</span></div>
-            <p class="hint">{connection.capabilities.model} · {connection.capabilities.profile?'已匹配控制协议':'通用诊断'}</p>
-            <div class="control-row"><span>平台信息</span><button disabled={busy||!connection.capabilities.platformProbe} onclick={probeVendor}>读取平台信息</button></div>
-            {#if vendor}<dl class="diagnostics"><div><dt>硬件平台</dt><dd>{vendor.hardware?.value||vendor.hardware?.error||'未知'}</dd></div><div><dt>板级平台</dt><dd>{vendor.board?.value||vendor.board?.error||'未知'}</dd></div><div><dt>mitv.service</dt><dd>{vendor.mitv_service?.error?'未知':vendor.mitv_service?.present?'发现安装路径':'未发现安装路径'}</dd></div></dl>{/if}
-          </section>
-        {/if}
-        {#if connection?.capabilities.pictureEvidence}
-          <section class="panel" aria-label="画质记录">
-            <div class="panel-heading"><div><h2>画质记录</h2><p>Android Settings · 只读</p></div><button onclick={capturePicture} disabled={busy}>读取画质记录</button></div>
-            <p class="hint">按设备实际返回读取已知设置项。记录值不代表底层实时画质或可写范围。</p>
-            {#if evidence}
-              <dl class="diagnostics">
-                <div><dt>最后记录的信号源原始值</dt><dd>{cachedValue(evidence.source)}</dd></div>
-                <div><dt>画面模式原始值</dt><dd>{cachedValue(evidence.pictureMode)}</dd></div>
-                <div><dt>采集前后记录</dt><dd>{evidence.context==='stable_cache'?'一致':'未知'}</dd></div>
-                {#each Object.entries(evidence.values) as [key,value] (key)}
-                  <div><dt>{pictureLabels[key]??key}</dt><dd>{cachedValue(value)}</dd></div>
-                {/each}
-              </dl>
-              <p class="hint">有效记录 {evidence.presentCount} 项 · 格式异常 {evidence.invalidCount} 项</p>
-              <button onclick={exportPicture}>导出画质记录</button>
-            {/if}
-          </section>
-        {/if}
         {#if connection?.capabilities.sourceControl.status==='available'}
           <section class="panel">
-            <div class="panel-heading"><div><h2>信号源</h2><p>已匹配控制协议</p></div><span class="tag">ADB</span></div>
-            <div class="control-row"><span>信号源控制权限</span><button disabled={busy} onclick={toggleControl}>{controlAuthorized?'撤销权限':'允许切换'}</button></div>
+            <div class="panel-heading"><div><h2>信号源</h2></div></div>
+            <div class="control-row"><span>允许切换信号源</span><button disabled={busy} onclick={toggleControl}>{controlAuthorized?'撤销权限':'允许切换'}</button></div>
             <form class="connect" onsubmit={(event) => { event.preventDefault(); void applySource() }}>
               <label for="live-source">目标输入源</label>
               <div class="connect-row">
@@ -370,7 +356,26 @@
             <p class="hint">切换后当前画面可能中断。</p>
           </section>
         {:else if connection}
-          <p class="hint">{connection.capabilities.sourceControl.status==='identity_required'?'缺少稳定设备身份，控制不可用。':connection.capabilities.sourceControl.status==='source_unavailable'?'信号源记录不可用，控制已禁用。':'当前设备尚无匹配的信号源控制协议。'}</p>
+          <p class="hint">{connection.capabilities.sourceControl.status==='identity_required'?'无法确认显示器身份，不能切换信号源。':connection.capabilities.sourceControl.status==='source_unavailable'?'暂时读不到信号源。':'这台显示器暂不支持切换信号源。'}</p>
+        {/if}
+        {#if connection?.capabilities.pictureEvidence}
+          <details class="panel extra" aria-label="画质记录">
+            <summary>画质记录</summary>
+            <div class="panel-heading"><div><p>只读</p></div><button onclick={capturePicture} disabled={busy}>读取画质记录</button></div>
+            <p class="hint">显示器上次保存的画质设置。</p>
+            {#if evidence}
+              <dl class="diagnostics">
+                <div><dt>最后保存的信号源</dt><dd>{cachedValue(evidence.source)}</dd></div>
+                <div><dt>画面模式</dt><dd>{cachedValue(evidence.pictureMode)}</dd></div>
+                <div><dt>采集前后记录</dt><dd>{evidence.context==='stable_cache'?'一致':'未知'}</dd></div>
+                {#each Object.entries(evidence.values) as [key,value] (key)}
+                  <div><dt>{pictureLabels[key]??key}</dt><dd>{cachedValue(value)}</dd></div>
+                {/each}
+              </dl>
+              <p class="hint">有效记录 {evidence.presentCount} 项 · 格式异常 {evidence.invalidCount} 项</p>
+              <button onclick={exportPicture}>导出画质记录</button>
+            {/if}
+          </details>
         {/if}
         {#await import('./BleDiagnostic.svelte')}
           <p class="hint">正在加载…</p>
@@ -382,11 +387,10 @@
       {:else if page === 'overview'}
         <section class="panel hero">
           <div class="hero-info">
-            <span class="eyebrow">当前设备</span>
-            <h2>REDMI G Pro 27U</h2>
-            <p>{device.model} · {device.input} · {device.mode}</p>
+            <span class="eyebrow">模拟模式</span>
+            <h2>模拟显示器</h2>
+            <p>{device.input} · {device.mode}</p>
             <div class="hero-actions">
-              <label><span class="sr">选择型号</span><select value={device.model} onchange={e => selectModel(e.currentTarget.value as Model)}><option>2025</option><option>2026</option></select></label>
               <button onclick={() => page = 'display'}>显示设置</button>
             </div>
           </div>
@@ -396,7 +400,7 @@
         <section class="panel controls">
           <div class="control-row"><span>{@render icon('M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2')}<label for="brightness">背光亮度</label></span><input id="brightness" style:--progress={(device.brightness - 1) / 99 * 100 + '%'} type="range" min="1" max="100" bind:value={device.brightness} /><output for="brightness">{device.brightness}%</output></div>
           <div class="control-row"><span>{@render icon(pages[3][2])}<label for="volume">扬声器音量</label></span><input id="volume" style:--progress={device.volume + '%'} type="range" min="0" max="100" bind:value={device.volume}/><output for="volume">{device.volume}%</output></div>
-          <div class="control-row"><span>{@render icon(pages[1][2])}<label for="source">信号源</label></span><select id="source" bind:value={device.input}>{#each inputs(device.model) as input}<option value={input}>{input}</option>{/each}</select></div>
+          <div class="control-row"><span>{@render icon(pages[1][2])}<label for="source">信号源</label></span><select id="source" bind:value={device.input}>{#each previewInputs as input}<option value={input}>{input}</option>{/each}</select></div>
         </section>
         <div class="tiles">
           <button onclick={() => page = 'display'}><span>HDR</span><strong>{device.hdr ? '开启' : '关闭'}</strong><small>画质</small></button>
@@ -414,7 +418,7 @@
           <label class="control-row"><span>HDR</span><input type="checkbox" class="toggle" bind:checked={device.hdr}/></label>
           <div class="control-row"><label for="dimming">MiniLED 分区控光</label><select id="dimming" bind:value={device.dimming}><option>关闭</option><option>低</option><option>中</option><option>高</option></select></div>
         </section>
-        <section class="panel"><div class="panel-heading"><div><h2>输入源</h2></div></div><div class="preset-list">{#each inputs(device.model) as input}<button class:selected={device.input === input} onclick={() => device.input = input}>{input}</button>{/each}</div></section>
+        <section class="panel"><div class="panel-heading"><div><h2>输入源</h2></div></div><div class="preset-list">{#each previewInputs as input}<button class:selected={device.input === input} onclick={() => device.input = input}>{input}</button>{/each}</div></section>
       {:else if page === 'game'}
         <section class="panel controls">
           <div class="panel-heading"><div><h2>刷新率与游戏设置</h2></div></div>
@@ -430,7 +434,6 @@
           <label class="control-row"><span>静音</span><input type="checkbox" class="toggle" bind:checked={device.muted}/></label>
         </section>
       {:else if page === 'system'}
-        <section class="panel"><div class="panel-heading"><div><h2>设备信息</h2><p>模拟型号 · {device.model}</p></div><button onclick={() => { invalidate(); demo = false }}>设备诊断</button></div><dl class="diagnostics"><div><dt>EDID</dt><dd>{device.model === '2025' ? 'XMI27B3' : 'XMI3009'}</dd></div><div><dt>系统 UI</dt><dd>未读取</dd></div><div><dt>固件</dt><dd>未读取</dd></div></dl></section>
         {#await import('./DisplayStatus.svelte')}
           <p class="hint">正在加载…</p>
         {:then module}
@@ -449,15 +452,20 @@
             <div class="control-row"><span>{p.name}</span><button aria-label={'删除预设 '+p.name} onclick={() => deletePreset(p.name)}>删除</button></div>
           {/each}
         </section>
-        {#await import('./OfflineLab.svelte')}
-          <p class="hint">正在加载…</p>
-        {:then module}
-          <module.default/>
-        {:catch}
-          <p class="error" role="alert">加载失败，请重新打开页面。</p>
-        {/await}
+        <details class="panel extra" ontoggle={e=>{if(e.currentTarget.open)labOpened=true}}>
+          <summary>试用自动化规则</summary>
+          {#if labOpened}
+            {#await import('./OfflineLab.svelte')}
+              <p class="hint">正在加载…</p>
+            {:then module}
+              <module.default/>
+            {:catch}
+              <p class="error" role="alert">加载失败，请重新打开页面。</p>
+            {/await}
+          {/if}
+        </details>
       {:else}
-        <section class="panel controls"><div class="panel-heading"><div><h2>外观</h2></div></div><div class="control-row"><label for="theme">主题</label><select id="theme" bind:value={theme}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div><div class="control-row"><label for="effects">视觉效果</label><select id="effects" bind:value={effects}><option value="glass">透明与动画（默认）</option><option value="lite">关闭模糊与动画</option></select></div><div class="control-row"><label for="model">模拟型号</label><select id="model" value={device.model} onchange={e => selectModel(e.currentTarget.value as Model)}><option>2025</option><option>2026</option></select></div><div class="control-row"><span>重置模拟设置</span><button onclick={() => { device = { ...initial } }}>重置</button></div></section>
+        <section class="panel controls"><div class="panel-heading"><div><h2>外观</h2></div></div><div class="control-row"><label for="theme">主题</label><select id="theme" bind:value={theme}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div><div class="control-row"><label for="effects">视觉效果</label><select id="effects" bind:value={effects}><option value="glass">透明与动画（默认）</option><option value="lite">关闭模糊与动画</option></select></div>{#if demo}<div class="control-row"><span>重置模拟设置</span><button onclick={() => { device = { ...initial } }}>重置</button></div>{/if}</section>
         <section class="panel">
           <div class="panel-heading"><div><h2>本地配置</h2></div></div>
           <button onclick={exportBackup}>导出配置</button>
@@ -475,3 +483,9 @@
     </section>
   </main>
 </div>
+
+<style>
+  .extra summary{cursor:pointer;font-weight:600}
+  .extra:not(.panel){margin-top:12px}
+  .extra[open]>summary{margin-bottom:12px}
+</style>

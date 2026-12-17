@@ -1,18 +1,20 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 
-export type Model = '2025' | '2026'
 export type Input = 'DP' | 'HDMI 1' | 'HDMI 2' | 'USB-C'
 export type Diagnostic = Record<string, { value: string } | { error: string }>
 
-export type DeviceCapabilities = {schema:1;model:string;profile:'2025'|null;platformProbe:boolean;pictureEvidence:boolean;sourceControl:{status:'available'|'identity_required'|'protocol_unverified'|'source_unavailable';inputs:Input[]};pictureWrite:false}
+export type DeviceCapabilities = {schema:1;model:string;profile:string|null;platformProbe:boolean;pictureEvidence:boolean;sourceControl:{status:'available'|'identity_required'|'protocol_unverified'|'source_unavailable';inputs:Input[]};pictureWrite:false}
 export type LiveConnection = { session: number; epoch: string; canSwitch: boolean; bound: boolean; capabilities:DeviceCapabilities; report: Diagnostic }
 export const sourceIds = { 'DP': 29, 'HDMI 1': 23, 'HDMI 2': 24, 'USB-C': 30 } as const
 export function sourceName(id: string | number | undefined): string {
   return Object.entries(sourceIds).find(([, value]) => String(value) === String(id))?.[0] ?? '未知'
 }
 export const native = isTauri()
-export const inputs = (model: Model): Input[] =>
-  model === '2025' ? ['DP', 'HDMI 1', 'HDMI 2'] : ['DP', 'HDMI 1', 'HDMI 2', 'USB-C']
+export function displayName(model: string | null | undefined): string {
+  const name = model?.trim()
+  return name?.toLowerCase() === 'mitv-mffu1' ? 'REDMI G Pro 27U' : name || '显示器'
+}
+export const previewInputs = Object.keys(sourceIds) as Input[]
 
 export async function diagnose(address: string, retry = false): Promise<LiveConnection> {
   if (!native) throw new Error('设备诊断需要桌面程序。')
@@ -20,7 +22,6 @@ export async function diagnose(address: string, retry = false): Promise<LiveConn
 }
 
 export const initial = {
-  model: '2025' as Model,
   input: 'DP' as Input,
   brightness: 65,
   volume: 40,
@@ -46,6 +47,10 @@ export async function setWindowShortcut(enabled: boolean): Promise<boolean> {
 export type WindowsDisplay = {id:string;name:string;nameError:number|null;color:{
   mode:'sdr'|'wcg'|'hdr'|'unknown';hdrSupported:boolean|null;bitsPerChannel:number|null;
   api:string;error:string|null;advancedColorEnabled?:boolean}}
+export function outputLabel(display: WindowsDisplay, outputs: WindowsDisplay[]): string {
+  const namesakes = outputs.filter(other => other.name === display.name)
+  return namesakes.length > 1 ? display.name+' · '+(namesakes.findIndex(other=>other.id===display.id) + 1) : display.name
+}
 export async function windowsDisplays():Promise<WindowsDisplay[]> {
   if(!native) throw new Error('需要 Windows 桌面客户端')
   return invoke<WindowsDisplay[]>('windows_displays')
@@ -67,5 +72,5 @@ export function reportUiReady(elapsedMs:number):Promise<void>{return invoke('rep
 export function connectionEpoch():Promise<string>{return invoke('connection_epoch')}
 
 export type CacheValue={status:'present'|'missing'|'invalid';value:number|null}
-export type PictureEvidence={schema:1;evidence:'android_global_cache';profile:'2025'|null;model:string;firmware:string;context:'stable_cache'|'unknown';source:CacheValue;pictureMode:CacheValue;values:Record<string,CacheValue>;presentCount:number;invalidCount:number;runtimeCapabilities:null;writable:false}
+export type PictureEvidence={schema:1;evidence:'android_global_cache';profile:string|null;model:string;firmware:string;context:'stable_cache'|'unknown';source:CacheValue;pictureMode:CacheValue;values:Record<string,CacheValue>;presentCount:number;invalidCount:number;runtimeCapabilities:null;writable:false}
 export function pictureEvidence(sessionId:number):Promise<PictureEvidence>{return invoke('picture_evidence',{sessionId})}
