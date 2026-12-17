@@ -69,3 +69,7 @@ export function syncWindowMemory():Promise<void>{return invoke('sync_window_memo
 export function reportUiReady(elapsedMs:number):Promise<void>{return invoke('report_ui_ready',{elapsedMs})}
 
 export function connectionEpoch():Promise<string>{return invoke('connection_epoch')}
+
+export type CacheValue={status:'present'|'missing'|'invalid';value:number|null}
+export type PictureEvidence={schema:1;evidence:'android_global_cache';profile:'2025';firmware:string;context:'stable_cache'|'unknown';source:CacheValue;pictureMode:CacheValue;values:Record<string,CacheValue>;runtimeCapabilities:null;writable:false}
+export function pictureEvidence(sessionId:number):Promise<PictureEvidence>{return invoke('picture_evidence',{sessionId})}
