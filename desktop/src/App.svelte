@@ -99,7 +99,7 @@
   const pictureLabels:Record<string,string>={picture_backlight:'背光',xiaomi_picture_backlight:'背光（小米记录）',picture_brightness:'亮度',picture_contrast:'对比度',picture_saturation:'饱和度',picture_sharpness:'锐度',picture_hue:'色调',picture_red_gain:'红色增益',picture_green_gain:'绿色增益',picture_blue_gain:'蓝色增益',picture_content_adaptive:'内容自适应'}
   function cachedValue(v:CacheValue):string{return v.status==='present'?String(v.value):v.status==='missing'?'无记录':'格式异常'}
   async function capturePicture(){
-    if(!connection?.bound||busy)return
+    if(!connection?.capabilities.pictureEvidence||busy)return
     busy=true;error='';evidence=null
     try{evidence=await pictureEvidence(connection.session)}
     catch(e){invalidate();error=String(e)}
@@ -212,7 +212,11 @@
     if (!native || busy || !address.trim()) return
     invalidate()
     busy = true
-    try { connection = await diagnose(address,retryConnection) }
+    try {
+      connection = await diagnose(address,retryConnection)
+      const allowed=connection.capabilities.sourceControl.inputs
+      if(allowed.length&&!allowed.includes(requestedSource))requestedSource=allowed[0]
+    }
     catch (e) { error = String(e) }
     finally { busy = false }
   }
@@ -225,14 +229,14 @@
     finally{busy=false}
   }
   async function probeVendor(){
-    if(!connection?.bound||busy)return
+    if(!connection?.capabilities.platformProbe||busy)return
     busy=true;error='';vendor=null
     try{vendor=await vendorProbe(connection.session)}
     catch(e){invalidate();error=String(e)}
     finally{busy=false}
   }
   async function applySource() {
-    if (demo || busy || !connection?.canSwitch || !controlAuthorized) return
+    if (demo || busy || !connection?.canSwitch || !controlAuthorized || !connection.capabilities.sourceControl.inputs.includes(requestedSource)) return
     const current = connection
     busy = true
     message = ''
@@ -327,35 +331,37 @@
         {#if connection}
           <section class="panel">
             <div class="panel-heading"><div><h2>设备识别</h2></div><span class="tag">{connection.bound?'已识别序列属性':'仅诊断'}</span></div>
-            <div class="control-row"><span>MTK 平台信息</span><button disabled={busy||!connection.bound} onclick={probeVendor}>读取平台信息</button></div>
+            <p class="hint">{connection.capabilities.model} · {connection.capabilities.profile?'已匹配控制协议':'通用诊断'}</p>
+            <div class="control-row"><span>平台信息</span><button disabled={busy||!connection.capabilities.platformProbe} onclick={probeVendor}>读取平台信息</button></div>
             {#if vendor}<dl class="diagnostics"><div><dt>硬件平台</dt><dd>{vendor.hardware?.value||vendor.hardware?.error||'未知'}</dd></div><div><dt>板级平台</dt><dd>{vendor.board?.value||vendor.board?.error||'未知'}</dd></div><div><dt>mitv.service</dt><dd>{vendor.mitv_service?.error?'未知':vendor.mitv_service?.present?'发现安装路径':'未发现安装路径'}</dd></div></dl>{/if}
           </section>
         {/if}
-        {#if connection?.bound}
+        {#if connection?.capabilities.pictureEvidence}
           <section class="panel" aria-label="画质记录">
-            <div class="panel-heading"><div><h2>画质记录</h2><p>Android Settings · 只读</p></div><button onclick={capturePicture} disabled={busy||!report?.model||!('value' in report.model)||report.model.value.trim().toLowerCase()!=='mitv-mffu1'}>读取画质记录</button></div>
-            <p class="hint">当前仅支持已识别的 2025 款。记录值不代表底层实时画质或可写范围。</p>
+            <div class="panel-heading"><div><h2>画质记录</h2><p>Android Settings · 只读</p></div><button onclick={capturePicture} disabled={busy}>读取画质记录</button></div>
+            <p class="hint">按设备实际返回读取已知设置项。记录值不代表底层实时画质或可写范围。</p>
             {#if evidence}
               <dl class="diagnostics">
-                <div><dt>最后记录的信号源</dt><dd>{evidence.source.status==='present'?sourceName(evidence.source.value??undefined):cachedValue(evidence.source)}</dd></div>
+                <div><dt>最后记录的信号源原始值</dt><dd>{cachedValue(evidence.source)}</dd></div>
                 <div><dt>画面模式原始值</dt><dd>{cachedValue(evidence.pictureMode)}</dd></div>
                 <div><dt>采集前后记录</dt><dd>{evidence.context==='stable_cache'?'一致':'未知'}</dd></div>
                 {#each Object.entries(evidence.values) as [key,value] (key)}
                   <div><dt>{pictureLabels[key]??key}</dt><dd>{cachedValue(value)}</dd></div>
                 {/each}
               </dl>
+              <p class="hint">有效记录 {evidence.presentCount} 项 · 格式异常 {evidence.invalidCount} 项</p>
               <button onclick={exportPicture}>导出画质记录</button>
             {/if}
           </section>
         {/if}
-        {#if connection?.canSwitch}
+        {#if connection?.capabilities.sourceControl.status==='available'}
           <section class="panel">
-            <div class="panel-heading"><div><h2>信号源</h2><p>2025 款</p></div><span class="tag">ADB</span></div>
+            <div class="panel-heading"><div><h2>信号源</h2><p>已匹配控制协议</p></div><span class="tag">ADB</span></div>
             <div class="control-row"><span>信号源控制权限</span><button disabled={busy} onclick={toggleControl}>{controlAuthorized?'撤销权限':'允许切换'}</button></div>
             <form class="connect" onsubmit={(event) => { event.preventDefault(); void applySource() }}>
               <label for="live-source">目标输入源</label>
               <div class="connect-row">
-                <select id="live-source" bind:value={requestedSource} disabled={busy}>{#each inputs('2025') as input}<option value={input}>{input}</option>{/each}</select>
+                <select id="live-source" bind:value={requestedSource} disabled={busy}>{#each connection.capabilities.sourceControl.inputs as input}<option value={input}>{input}</option>{/each}</select>
                 <button class="primary" type="submit" disabled={busy||!controlAuthorized}>{busy ? '正在执行…' : '切换信号源'}</button>
               </div>
             </form>
@@ -363,7 +369,7 @@
             <p class="hint">切换后当前画面可能中断。</p>
           </section>
         {:else if connection}
-          <p class="hint">当前设备仅支持诊断。</p>
+          <p class="hint">{connection.capabilities.sourceControl.status==='identity_required'?'缺少稳定设备身份，控制不可用。':connection.capabilities.sourceControl.status==='source_unavailable'?'信号源记录不可用，控制已禁用。':'当前设备尚无匹配的信号源控制协议。'}</p>
         {/if}
         {#await import('./BleDiagnostic.svelte')}
           <p class="hint">正在加载…</p>
