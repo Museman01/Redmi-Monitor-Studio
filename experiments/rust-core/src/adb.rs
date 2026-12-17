@@ -191,6 +191,39 @@ fn retry_connect(mut connect: impl FnMut() -> Result<String, AdbError>, mut paus
     unreachable!()
 }
 
+// Fixed settings-provider observations, not MTK register addresses or ranges.
+const PICTURE_KEYS:[&str;11]=[
+    "picture_backlight","xiaomi_picture_backlight","picture_brightness","picture_contrast",
+    "picture_saturation","picture_sharpness","picture_hue","picture_red_gain",
+    "picture_green_gain","picture_blue_gain","picture_content_adaptive",
+];
+const SOURCE_KEY:&str="mitv.tvplayer.hdmi.last.source";
+const MODE_KEY:&str="picture_mode";
+fn cache_value(s:&str)->Value{
+    if s=="null"||s.is_empty(){return json!({"status":"missing","value":null})}
+    if s.len()<=12&&s.parse::<i32>().is_ok(){
+        return json!({"status":"present","value":s.parse::<i32>().unwrap()})
+    }
+    json!({"status":"invalid","value":null})
+}
+fn parse_picture_cache(output:&str)->Result<Value,AdbError>{
+    let lines:Vec<_>=output.lines().collect();
+    if lines.len()!=PICTURE_KEYS.len()+6||lines.first()!=Some(&"RMS-PICTURE-1")||
+        lines.last()!=Some(&"RMS-PICTURE-END")||lines.iter().any(|s|s.len()>128||s.chars().any(char::is_control)){
+        return Err(AdbError::CommandRejected("Invalid picture cache response".into()))
+    }
+    let end=3+PICTURE_KEYS.len();
+    if lines[1]!=lines[end]||lines[2]!=lines[end+1]{
+        return Err(AdbError::CommandRejected("Recorded source or picture mode changed during capture".into()))
+    }
+    let source=cache_value(lines[1]);let mode=cache_value(lines[2]);
+    let context=if source["status"]=="present"&&mode["status"]=="present"{"stable_cache"}else{"unknown"};
+    let values:serde_json::Map<String,Value>=PICTURE_KEYS.iter().zip(&lines[3..end])
+        .map(|(key,value)|(key.to_string(),cache_value(value))).collect();
+    Ok(json!({"schema":1,"evidence":"android_global_cache","context":context,
+        "source":source,"pictureMode":mode,"values":values,"runtimeCapabilities":null,"writable":false}))
+}
+
 pub struct Adb { address: String, executable: PathBuf, timeout: Duration }
 
 impl Adb {
@@ -238,6 +271,16 @@ impl Adb {
                 Err(_)=>json!({"error":"Read unavailable"}),
             })
         }).collect())
+    }
+    /// One bounded, read-only shell invocation using only constant setting names.
+    /// Cache context is checked twice; equality does not prove real active mode.
+    pub fn picture_cache(&self)->Result<Value,AdbError>{
+        let mut query=String::from("printf 'RMS-PICTURE-1\\n'");
+        for key in [SOURCE_KEY,MODE_KEY].into_iter().chain(PICTURE_KEYS).chain([SOURCE_KEY,MODE_KEY]){
+            query.push_str(" && settings get global ");query.push_str(key);
+        }
+        query.push_str(" && printf 'RMS-PICTURE-END\\n'");
+        parse_picture_cache(&self.shell(&[&query])?)
     }
     pub fn fingerprint(&self) -> Result<String, AdbError> {
         self.shell(&["getprop", "ro.build.fingerprint"])
@@ -340,6 +383,23 @@ impl Backend for AdbSourceBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn picture_cache_is_bounded_read_only_and_context_checked(){
+        let fixture=["RMS-PICTURE-1","29","14","65","66","50","51","52","53","null","-5","0","bad","1","29","14","RMS-PICTURE-END"].join("\n");
+        let report=parse_picture_cache(&fixture).unwrap();
+        assert_eq!(report["context"],"stable_cache");
+        assert_eq!(report["values"]["picture_backlight"]["value"],65);
+        assert_eq!(report["values"]["xiaomi_picture_backlight"]["value"],66);
+        assert_eq!(report["values"]["picture_hue"]["status"],"missing");
+        assert_eq!(report["values"]["picture_red_gain"]["value"],-5);
+        assert_eq!(report["values"]["picture_blue_gain"]["status"],"invalid");
+        assert_eq!(report["writable"],false);
+        assert!(report["runtimeCapabilities"].is_null());
+        assert!(parse_picture_cache(&fixture.replace("\n29\n14\nRMS-PICTURE-END","\n23\n14\nRMS-PICTURE-END")).is_err());
+        assert!(parse_picture_cache(&format!("{fixture}\nextra")).is_err());
+        assert!(parse_picture_cache(&fixture.replace("\n65\n","\n65\n66\n")).is_err());
+        assert_eq!(parse_picture_cache(&fixture.replace("\n29\n14\n","\nnull\n14\n")).unwrap()["context"],"unknown");
+    }
     #[test]
     fn discovery_filters_and_merges() {
         let d = parse_candidates("List of devices attached\n192.0.2.1:5555 device model:MiTV-MFFU1 transport_id:1\n192.0.2.2:5555 unauthorized\nusb123 device model:phone\n192.0.2.3:5555 offline\n192.0.2.3:5555 device",
