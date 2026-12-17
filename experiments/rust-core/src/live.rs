@@ -61,6 +61,10 @@ impl LiveDevice {
     }
 
     pub fn switch_source(&self, id: u8) -> Result<u8, String> {
+        self.switch_source_guarded(id,||true)
+    }
+    pub fn switch_source_guarded(&self,id:u8,guard:impl Fn()->bool+Send+Sync+'static)->Result<u8,String>{
+        if !guard(){return Err("ADB session expired; reconnect".into())}
         let source = Source::try_from(id).map_err(|_| "Invalid source")?;
         if !self.can_switch || !Profile::GPro2025.supports(source) {
             return Err("Source control is not enabled for this target".into());
@@ -76,7 +80,7 @@ impl LiveDevice {
         if adb.serial().map_err(|_|"Device binding unavailable")? != *serial {
             return Err("Device binding changed; reconnect before control".into());
         }
-        let backend = AdbSourceBackend::bound(adb, Profile::GPro2025, serial.clone(),self.fingerprint.clone());
+        let backend = AdbSourceBackend::bound(adb, Profile::GPro2025, serial.clone(),self.fingerprint.clone()).with_guard(guard);
         let state = Controller::new(Profile::GPro2025, backend).set(Setting::Source(source))
             .map_err(|e| format!("{e:?}"))?;
         state.source.map(|s| s as u8).ok_or_else(|| "No source readback".into())

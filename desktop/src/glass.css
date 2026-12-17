@@ -123,3 +123,10 @@ input[type=checkbox].toggle {
   .brand { padding: 0 4px 25px; }
   .toolbar { padding: 10px 12px; }
 }
+
+/* A hidden document does not need an active blur or transition. Restore the
+   selected visual mode immediately on visibilitychange; no GPU flags or
+   forced WebView suspension. */
+.shell[data-visible="false"] { --duration:0ms; }
+.shell[data-visible="false"] .toolbar-right { backdrop-filter:none !important; }
+.shell[data-visible="false"] *, .shell[data-visible="false"] *::before, .shell[data-visible="false"] *::after { transition:none !important; animation:none !important; }

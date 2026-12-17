@@ -4,7 +4,7 @@ export type Model = '2025' | '2026'
 export type Input = 'DP' | 'HDMI 1' | 'HDMI 2' | 'USB-C'
 export type Diagnostic = Record<string, { value: string } | { error: string }>
 
-export type LiveConnection = { session: number; canSwitch: boolean; bound: boolean; report: Diagnostic }
+export type LiveConnection = { session: number; epoch: string; canSwitch: boolean; bound: boolean; report: Diagnostic }
 export const sourceIds = { 'DP': 29, 'HDMI 1': 23, 'HDMI 2': 24, 'USB-C': 30 } as const
 export function sourceName(id: string | number | undefined): string {
   return Object.entries(sourceIds).find(([, value]) => String(value) === String(id))?.[0] ?? '未知'
@@ -63,3 +63,9 @@ export async function closeSession(sessionId:number):Promise<void> {return invok
 export function authorizeSource(sessionId:number,enabled:boolean):Promise<boolean>{return invoke('authorize_source',{sessionId,enabled})}
 export type VendorProbe = {hardware?:{value?:string;error?:string};board?:{value?:string;error?:string};mitv_service?:{present?:boolean;error?:string}}
 export function vendorProbe(sessionId:number):Promise<VendorProbe>{return invoke('vendor_probe',{sessionId})}
+
+export function syncWindowMemory():Promise<void>{return invoke('sync_window_memory')}
+
+export function reportUiReady(elapsedMs:number):Promise<void>{return invoke('report_ui_ready',{elapsedMs})}
+
+export function connectionEpoch():Promise<string>{return invoke('connection_epoch')}

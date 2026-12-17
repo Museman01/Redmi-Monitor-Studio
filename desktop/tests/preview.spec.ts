@@ -28,11 +28,11 @@ test('model-specific inputs and reset', async ({ page }) => {
 
 test('browser never exposes real hardware writes', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('checkbox', {name:'演示模式'}).uncheck()
+  await page.getByRole('checkbox', {name:'模拟模式'}).uncheck()
   await page.getByLabel('显示器 IP 地址').fill('192.0.2.1')
   await expect(page.getByRole('button', {name:'连接并诊断'})).toBeDisabled()
   await expect(page.getByRole('button', {name:'切换信号源'})).toHaveCount(0)
-  await page.getByRole('checkbox', {name:'演示模式'}).check()
+  await page.getByRole('checkbox', {name:'模拟模式'}).check()
   await expect(page.locator('#brightness')).toBeVisible()
 })
 
@@ -54,7 +54,7 @@ test('local preferences survive reload', async ({page}) => {
   await page.reload()
   await expect(page.locator('.shell')).toHaveAttribute('data-theme','dark')
   await expect(page.locator('#brightness')).toHaveValue('88')
-  await expect(page.getByRole('checkbox',{name:'演示模式'})).toBeChecked()
+  await expect(page.getByRole('checkbox',{name:'模拟模式'})).toBeChecked()
 })
 test('custom presets save apply delete and restore after reload', async ({page}) => {
   await page.goto('/')
@@ -175,7 +175,7 @@ test('browser lab clearly requires native engine', async ({page}) => {
   await page.goto('/')
   await page.getByRole('button',{name:'自动化',exact:true}).click()
   const lab = page.getByRole('region',{name:'自动化测试'})
-  await expect(lab.getByText('自动化测试需要桌面程序。浏览器不执行规则。')).toBeVisible()
+  await expect(lab.getByText('自动化测试需要桌面程序。')).toBeVisible()
   await expect(lab.getByRole('button',{name:'触发事件'})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'办公',exact:true})).toBeVisible()
 })
@@ -185,12 +185,245 @@ test('functional copy and explicit capability status', async ({page}) => {
   await page.goto('/')
   await expect(page.getByText('v0.1.0',{exact:true})).toBeVisible()
   await expect(page.getByText('基本设置',{exact:true})).toBeVisible()
-  await expect(page.getByText('模拟设备设置',{exact:true})).toBeVisible()
+  await expect(page.getByRole('checkbox',{name:'模拟模式'})).toBeChecked()
   await page.getByRole('button',{name:'设置',exact:true}).click()
   await expect(page.getByLabel('视觉效果').locator('option[value="glass"]')).toHaveText('透明与动画（默认）')
   await expect(page.getByLabel('视觉效果').locator('option[value="lite"]')).toHaveText('关闭模糊与动画')
-  await page.getByRole('checkbox',{name:'演示模式'}).uncheck()
+  await page.getByRole('checkbox',{name:'模拟模式'}).uncheck()
   await expect(page.getByRole('region',{name:'BLE 设备控制'})).toBeVisible()
-  await expect(page.getByText('BLE 背光和音量控制尚未实机验证；高级画质控制未接入。')).toBeVisible()
+  await expect(page.getByText('需要兼容的 BLE 伴侣服务。')).toBeVisible()
+  await expect(page.locator('footer')).toHaveCount(0)
+  await expect(page.getByText(/未经实机验证|未实现|尚未实机验证/)).toHaveCount(0)
   await expect(page.getByRole('button',{name:'连接并诊断'})).toBeDisabled()
+})
+
+
+test('unavailable functions are omitted from settings',async({page})=>{
+  await page.goto('/')
+  await page.getByRole('button',{name:'音频',exact:true}).click()
+  await expect(page.getByRole('heading',{name:'内置麦克风'})).toHaveCount(0)
+  await page.getByRole('button',{name:'系统',exact:true}).click()
+  await expect(page.getByRole('heading',{name:'原生 4K UI'})).toHaveCount(0)
+  await expect(page.getByRole('heading',{name:'Windows 显示输出'})).toBeVisible()
+})
+
+
+test('unchanged preferences do not write on startup or hide',async({page})=>{
+  await page.addInitScript(()=>{
+    const original=Storage.prototype.setItem
+    let writes=0
+    Storage.prototype.setItem=function(key,value){
+      if(key==='redmi-monitor-studio.preferences.v1')writes++
+      original.call(this,key,value)
+    }
+    Object.defineProperty(window,'preferenceWrites',{get:()=>writes})
+  })
+  await page.goto('/')
+  await page.waitForTimeout(300)
+  await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')))
+  expect(await page.evaluate(()=>Reflect.get(window,'preferenceWrites'))).toBe(0)
+  await page.locator('#brightness').fill('72')
+  await page.waitForTimeout(300)
+  await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')))
+  expect(await page.evaluate(()=>Reflect.get(window,'preferenceWrites'))).toBe(1)
+})
+test('optional pages are loaded on demand',async({page})=>{
+  const requests:string[]=[]
+  page.on('request',r=>requests.push(r.url()))
+  await page.goto('/')
+  await expect(page.locator('#brightness')).toBeVisible()
+  expect(requests.some(u=>u.includes('/OfflineLab.svelte'))).toBe(false)
+  expect(requests.some(u=>u.includes('/BleDiagnostic.svelte'))).toBe(false)
+  await page.getByRole('button',{name:'自动化',exact:true}).click()
+  await expect(page.getByRole('region',{name:'自动化测试'})).toBeVisible()
+  expect(requests.some(u=>u.includes('/OfflineLab.svelte'))).toBe(true)
+  await page.getByRole('checkbox',{name:'模拟模式'}).uncheck()
+  await expect(page.getByRole('region',{name:'BLE 设备控制'})).toBeVisible()
+  expect(requests.some(u=>u.includes('/BleDiagnostic.svelte'))).toBe(true)
+})
+
+
+test('continuous slider frame timing',async({page},info)=>{
+  await page.setViewportSize({width:1040,height:760})
+  await page.goto('/')
+  await expect(page.locator('#brightness')).toBeVisible()
+  await expect.poll(()=>page.evaluate(()=>performance.getEntriesByName('rms-ui-ready').length)).toBe(1)
+  const samples=[]
+  for(const mode of ['glass','lite']){
+    await page.getByRole('button',{name:'设置',exact:true}).click()
+    await page.getByLabel('视觉效果').selectOption(mode)
+    await page.getByRole('button',{name:'概览',exact:true}).click()
+    const result=await page.evaluate(async()=>{
+      const input=document.querySelector<HTMLInputElement>('#brightness')!
+      const values:number[]=[]
+      let prev=0
+      for(let i=0;i<181;i++){
+        await new Promise<void>(resolve=>requestAnimationFrame(now=>{
+          if(i>0)values.push(now-prev)
+          prev=now
+          input.value=String(1+(i*7)%100)
+          input.dispatchEvent(new Event('input',{bubbles:true}))
+          resolve()
+        }))
+      }
+      values.sort((a,b)=>a-b)
+      return {frames:values.length,medianMs:values[Math.floor(values.length/2)],p95Ms:values[Math.ceil(values.length*.95)-1],maxMs:values[values.length-1],meanFps:1000*values.length/values.reduce((a,b)=>a+b,0)}
+    })
+    expect(result.frames).toBe(180)
+    expect(Number.isFinite(result.meanFps)).toBe(true)
+    await expect(page.locator('#brightness')).toHaveValue('61')
+    samples.push({mode,...result})
+  }
+  const json=JSON.stringify({kind:'headless-chromium-rAF',samples},null,2)
+  console.log(json)
+  await info.attach('frame-metrics',{body:json,contentType:'application/json'})
+  const fs=await import('node:fs/promises')
+  await fs.writeFile(info.outputPath('frame-metrics.json'),json)
+})
+
+
+test('last known valid preferences recover without overwriting the corrupt source',async({page})=>{
+  await page.goto('/')
+  await page.locator('#brightness').fill('72')
+  await page.waitForTimeout(250)
+  await page.locator('#brightness').fill('82')
+  await page.waitForTimeout(250)
+  await page.evaluate(()=>localStorage.setItem('redmi-monitor-studio.preferences.v1','{broken'))
+  await page.reload()
+  await expect(page.locator('#brightness')).toHaveValue('72')
+  await page.getByRole('button',{name:'设置',exact:true}).click()
+  await expect(page.getByText('已恢复上一次有效配置。')).toBeVisible()
+  expect(await page.evaluate(()=>localStorage.getItem('redmi-monitor-studio.preferences.v1'))).toBe('{broken')
+})
+
+test('all seven pages at common logical DPI widths',async({page},info)=>{
+  test.setTimeout(120000)
+  for(const [width,height] of [[1040,760],[680,520],[390,844]]){
+    await page.setViewportSize({width,height})
+    await page.goto('/')
+    for(const theme of ['light','dark']){
+      await page.getByRole('button',{name:'设置',exact:true}).click()
+      await page.getByLabel('主题').selectOption(theme)
+      for(const [i,name] of ['概览','显示','游戏','音频','系统','自动化','设置'].entries()){
+        await page.getByRole('button',{name,exact:true}).click()
+        await expect(page.getByRole('heading',{level:1,name,exact:true})).toBeVisible()
+        if(name==='系统')await expect(page.getByRole('region',{name:'Windows 显示输出'})).toBeVisible()
+        if(name==='自动化')await expect(page.getByRole('region',{name:'自动化测试'})).toBeVisible()
+        {
+      const layout=await page.evaluate(()=>({
+        scrollWidth:document.documentElement.scrollWidth, viewport:innerWidth,
+        overflow:Array.from(document.querySelectorAll<HTMLElement>('main *')).filter(el=>el.getBoundingClientRect().right>innerWidth+1).slice(0,12).map(el=>({tag:el.tagName,class:String(el.className),right:Math.round(el.getBoundingClientRect().right)}))
+      }))
+      expect(layout.scrollWidth<=layout.viewport+1,JSON.stringify(layout)).toBe(true)
+    }
+        await page.screenshot({path:info.outputPath('page-'+width+'-'+theme+'-'+i+'.png'),animations:'disabled',fullPage:true})
+      }
+    }
+  }
+})
+
+
+test('native-shaped BLE controls and journal pagination at narrow width',async({page},info)=>{
+  test.setTimeout(60000)
+  // Local browser IPC fixture: never invokes native services or physical devices.
+  await page.addInitScript(()=>{
+    const calls:Array<{cmd:string;args:Record<string,unknown>|undefined}>=[]
+    Reflect.set(window,'isTauri',true)
+    Reflect.set(window,'rmsMockCalls',calls)
+    const state={source:29,volume:40,backlight:65,muted:false}
+    const data={
+      devices:[{id:'virtual-2025',model:'2025',state,writes:128,fault:'none'}],
+      rules:[{id:'long-rule-name-for-layout',target:'virtual-2025',enabled:true,priority:10,trigger:{kind:'foreground_app',value:'a-long-application-name.exe'},action:{kind:'backlight',value:85}}],
+      journal:Array.from({length:128},(_,i)=>({sequence:128-i,target:'virtual-2025',rule:'long-rule-name-for-layout',action:{kind:'backlight',value:85},status:i===0?'failed':'confirmed',detail:i===0?'A-long-unbroken-error-value-0123456789012345678901234567890123456789':''})),
+      matched:null,storageWarning:null
+    }
+    Reflect.set(window,'__TAURI_INTERNALS__',{
+      invoke:async(cmd:string,args?:Record<string,unknown>)=>{
+        calls.push({cmd,args})
+        switch(cmd){
+          case 'report_ui_ready':case 'sync_window_memory':case 'close_session':return
+          case 'shortcut_enabled':return false
+          case 'connection_epoch':return '0'
+          case 'foreground_status':return {active:false,supported:true,latest:null,changes:0,dispatched:0,dropped:0,error:null}
+          case 'time_status':return {active:false,supported:true,minute:720,ticks:0,matched:0,dropped:0,error:null}
+          case 'offline_lab':return data
+          case 'scan_ble':return [{address:'AA:BB:CC:DD:EE:FF',name:'Fixture BLE',rssi:-50}]
+          case 'probe_ble':return state
+          case 'apply_ble':return {...state,backlight:82,volume:25}
+          default:throw Error('Unexpected fixture IPC: '+cmd)
+        }
+      }
+    })
+  })
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/')
+  await page.getByRole('button',{name:'自动化',exact:true}).click()
+  await expect(page.locator('.lab-entry')).toHaveCount(24)
+  await expect(page.locator('.lab-entry').first()).toContainText('#128')
+  for(let i=0;i<5;i++)await page.getByRole('button',{name:'下一页',exact:true}).click()
+  await expect(page.locator('.lab-entry')).toHaveCount(8)
+  await expect(page.locator('.lab-entry').last()).toContainText('#1')
+  await expect(page.getByRole('button',{name:'下一页',exact:true})).toBeDisabled()
+  {
+      const layout=await page.evaluate(()=>({
+        scrollWidth:document.documentElement.scrollWidth, viewport:innerWidth,
+        overflow:Array.from(document.querySelectorAll<HTMLElement>('main *')).filter(el=>el.getBoundingClientRect().right>innerWidth+1).slice(0,12).map(el=>({tag:el.tagName,class:String(el.className),right:Math.round(el.getBoundingClientRect().right)}))
+      }))
+      expect(layout.scrollWidth<=layout.viewport+1,JSON.stringify(layout)).toBe(true)
+    }
+  await page.screenshot({path:info.outputPath('native-shaped-journal-narrow.png'),fullPage:true,animations:'disabled'})
+  await page.getByRole('checkbox',{name:'模拟模式'}).uncheck()
+  const ble=page.getByRole('region',{name:'BLE 设备控制'})
+  await ble.getByRole('button',{name:'搜索设备'}).click()
+  await ble.getByLabel('设备',{exact:true}).selectOption('AA:BB:CC:DD:EE:FF')
+  await ble.getByLabel('认证令牌').fill('fixture-token')
+  await ble.getByRole('checkbox',{name:'确认设备'}).check()
+  await ble.getByRole('button',{name:'连接并读取'}).click()
+  await ble.getByRole('checkbox',{name:'允许控制'}).check()
+  await page.locator('#ble-backlight').fill('82')
+  await page.locator('#ble-volume').fill('25')
+  expect(await page.evaluate(()=> (Reflect.get(window,'rmsMockCalls') as Array<{cmd:string}>).filter(c=>c.cmd==='apply_ble').length)).toBe(0)
+  await ble.getByLabel('认证令牌').fill('fixture-token')
+  await ble.getByRole('checkbox',{name:'确认设备'}).check()
+  await ble.getByRole('checkbox',{name:'确认写入'}).check()
+  await page.screenshot({path:info.outputPath('native-shaped-ble-narrow.png'),fullPage:true,animations:'disabled'})
+  await ble.getByRole('button',{name:'应用（2 项）'}).click()
+  await expect(ble.getByText('已确认，已断开连接。')).toBeVisible()
+  const applies=await page.evaluate(()=> (Reflect.get(window,'rmsMockCalls') as Array<{cmd:string;args:unknown}>).filter(c=>c.cmd==='apply_ble'))
+  expect(applies).toHaveLength(1)
+  expect(applies[0].args).toMatchObject({confirmed:true,changes:[{kind:'backlight',expected:65,value:82},{kind:'volume',expected:40,value:25}]})
+  {
+      const layout=await page.evaluate(()=>({
+        scrollWidth:document.documentElement.scrollWidth, viewport:innerWidth,
+        overflow:Array.from(document.querySelectorAll<HTMLElement>('main *')).filter(el=>el.getBoundingClientRect().right>innerWidth+1).slice(0,12).map(el=>({tag:el.tagName,class:String(el.className),right:Math.round(el.getBoundingClientRect().right)}))
+      }))
+      expect(layout.scrollWidth<=layout.viewport+1,JSON.stringify(layout)).toBe(true)
+    }
+})
+
+test('120 and 160 input events per burst retain final slider value',async({page})=>{
+  await page.addInitScript(()=>{
+    const original=Storage.prototype.setItem
+    let writes=0
+    Storage.prototype.setItem=function(key,value){
+      if(key==='redmi-monitor-studio.preferences.v1')writes++
+      original.call(this,key,value)
+    }
+    Object.defineProperty(window,'preferenceWrites',{get:()=>writes})
+  })
+  await page.goto('/')
+  for(const count of [120,160]){
+    const before=await page.evaluate(()=>Number(Reflect.get(window,'preferenceWrites')))
+    await page.locator('#brightness').evaluate(async(el,n)=>{
+      const input=el as HTMLInputElement
+      for(let i=0;i<n;i++){
+        input.value=String(1+(i%100))
+        input.dispatchEvent(new Event('input',{bubbles:true}))
+        await new Promise<void>(resolve=>setTimeout(resolve,Math.floor(1000/n)))
+      }
+    },count)
+    await expect(page.locator('#brightness')).toHaveValue(String(1+(count-1)%100))
+    await page.waitForTimeout(300)
+    expect((await page.evaluate(()=>Number(Reflect.get(window,'preferenceWrites'))))-before).toBe(1)
+  }
 })

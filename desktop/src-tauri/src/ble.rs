@@ -1,5 +1,5 @@
-//! User-initiated BLE discovery, diagnostics and explicit one-shot numeric controls.
-use redmi_wire_core::gatt::NumericChange;
+//! User-initiated BLE discovery and bounded numeric transactions.
+use redmi_wire_core::gatt::{NumericChange,valid_batch};
 use serde_json::Value;
 
 #[cfg(windows)]
@@ -9,11 +9,11 @@ pub async fn scan() -> Result<Value,String> { Err("BLE diagnostic is Windows-onl
 #[cfg(windows)]
 pub async fn probe(address:String, token:String) -> Result<Value,String> { platform::transact(address,token,None).await }
 #[cfg(windows)]
-pub async fn apply(address:String,token:String,change:NumericChange)->Result<Value,String>{
-    platform::transact(address,token,Some(change)).await
+pub async fn apply(address:String,token:String,changes:Vec<NumericChange>)->Result<Value,String>{
+    platform::transact(address,token,Some(changes)).await
 }
 #[cfg(not(windows))]
-pub async fn apply(_address:String,_token:String,_change:NumericChange)->Result<Value,String>{Err("BLE control is Windows-only".into())}
+pub async fn apply(_address:String,_token:String,_changes:Vec<NumericChange>)->Result<Value,String>{Err("BLE control is Windows-only".into())}
 #[cfg(not(windows))]
 pub async fn probe(_address:String,_token:String) -> Result<Value,String> { Err("BLE diagnostic is Windows-only".into()) }
 
@@ -24,14 +24,51 @@ mod platform {
         platform::{Manager, Adapter, Peripheral}};
     use futures_util::{Stream, StreamExt, FutureExt};
     use redmi_wire_core::{encode, Command, MAX_COMMAND, SERVICE_UUID, COMMAND_UUID, RESPONSE_UUID,
-        control::{Backend, State}, gatt::{ReplyFrame,apply_numeric,NumericError}, session::{Exchange, Session}};
+        control::{Backend, State}, gatt::{ReplyFrame,apply_numeric_batch,NumericError}, session::{Exchange, Session}};
     use serde_json::json;
-    use std::{future::Future, pin::Pin, time::Duration};
+    use std::{future::Future, pin::Pin, sync::{Mutex,OnceLock}, time::{Duration,Instant}};
     use tokio::time::{sleep,timeout};
     use uuid::Uuid;
     const STEP:Duration=Duration::from_secs(5);
     const SCAN:Duration=Duration::from_secs(4);
     const MAX_CANDIDATES:usize=64;
+    const CACHE_TTL:Duration=Duration::from_secs(20);
+    type Entries=Vec<(Peripheral,Value)>;
+    struct Cached { at:Instant, epoch:u64, adapter:Adapter, entries:Entries }
+    static CACHE:OnceLock<Mutex<Option<Cached>>>=OnceLock::new();
+    fn cache()->&'static Mutex<Option<Cached>>{CACHE.get_or_init(||Mutex::new(None))}
+    fn remember(adapter:Adapter,entries:Entries,epoch:u64){
+        if !crate::lifecycle::unchanged(epoch){return}
+        let at=Instant::now();
+        if let Ok(mut slot)=cache().lock(){*slot=Some(Cached{at,epoch,adapter,entries});}
+        // Single bounded expiry timer, not a scanner or persistent connection.
+        tauri::async_runtime::spawn(async move{
+            sleep(CACHE_TTL).await;
+            if let Ok(mut slot)=cache().lock(){
+                if slot.as_ref().is_some_and(|c|c.at==at){slot.take();}
+            }
+        });
+    }
+    fn take_cached(address:&str)->Option<(Adapter,Entries)>{
+        let c=cache().lock().ok()?.take()?;
+        if !cache_eligible(c.at.elapsed(),c.epoch,crate::lifecycle::epoch(),
+            c.entries.iter().any(|(_,v)|v["address"].as_str()==Some(address))){return None}
+        Some((c.adapter,c.entries))
+    }
+    fn cache_eligible(age:Duration,recorded_epoch:u64,current_epoch:u64,address_matches:bool)->bool{
+        age<CACHE_TTL&&recorded_epoch==current_epoch&&address_matches
+    }
+    #[cfg(test)]
+    mod cache_tests{
+        use super::*;
+        #[test]
+        fn cache_is_bounded_to_address_epoch_and_age(){
+            assert!(cache_eligible(Duration::from_secs(19),4,4,true));
+            assert!(!cache_eligible(Duration::from_secs(20),4,4,true));
+            assert!(!cache_eligible(Duration::ZERO,4,5,true));
+            assert!(!cache_eligible(Duration::ZERO,4,4,false));
+        }
+    }
     type Notifications=Pin<Box<dyn Stream<Item=ValueNotification>+Send>>;
     fn service()->Uuid { SERVICE_UUID.parse().expect("constant UUID") }
     async fn step<T>(operation:&str, f:impl Future<Output=btleplug::Result<T>>) -> Result<T,String> {
@@ -65,8 +102,13 @@ mod platform {
         Ok((adapter,entries))
     }
     pub async fn scan()->Result<Value,String> {
-        let (_adapter,entries)=candidates().await?;
-        Ok(json!(entries.into_iter().map(|(_,v)|v).collect::<Vec<_>>()))
+        if let Ok(mut slot)=cache().lock(){slot.take();}
+        let epoch=crate::lifecycle::epoch();
+        let (adapter,entries)=candidates().await?;
+        if !crate::lifecycle::unchanged(epoch){return Err("系统电源状态已变化，请重新搜索".into())}
+        let value=json!(entries.iter().map(|(_,v)|v).collect::<Vec<_>>());
+        remember(adapter,entries,epoch);
+        Ok(value)
     }
 
     struct Link {
@@ -74,12 +116,14 @@ mod platform {
         command:Characteristic,
         response:Characteristic,
         notifications:Notifications,
+        epoch:u64,
     }
     impl Exchange for Link {
         type Error=String;
         fn exchange(&mut self, command:&[u8])->Result<Vec<u8>,String> {
             // Called only inside spawn_blocking; use Tauri's existing async runtime.
             tauri::async_runtime::block_on(async {
+                if !crate::lifecycle::unchanged(self.epoch){return Err("系统电源状态已变化".into())}
                 if command.is_empty() || command.len()>MAX_COMMAND || command.last()!=Some(&b'\n') {
                     return Err("Invalid BLE command frame".into());
                 }
@@ -103,7 +147,7 @@ mod platform {
         }
     }
 
-    async fn prepare(p:&Peripheral)->Result<Link,String> {
+    async fn prepare(p:&Peripheral,epoch:u64)->Result<Link,String> {
         step("Discover GATT services",p.discover_services()).await?;
         let chars=p.characteristics();
         let command_uuid:Uuid=COMMAND_UUID.parse().expect("constant UUID");
@@ -121,40 +165,53 @@ mod platform {
         }
         let notifications=step("Notification stream",p.notifications()).await?;
         step("Subscribe",p.subscribe(&response)).await?;
-        Ok(Link{peripheral:p.clone(),command,response,notifications})
+        Ok(Link{peripheral:p.clone(),command,response,notifications,epoch})
     }
 
     fn state_json(state:State)->Value {
         json!({"source":state.source.map(|s|s as u8),"volume":state.volume,
             "backlight":state.backlight,"muted":state.muted})
     }
-    pub async fn transact(address:String,token:String,change:Option<NumericChange>)->Result<Value,String> {
-        if change.is_some_and(|c|!c.valid()){return Err("Invalid numeric control range".into())}
+    pub async fn transact(address:String,token:String,changes:Option<Vec<NumericChange>>)->Result<Value,String> {
+        if changes.as_ref().is_some_and(|c|!valid_batch(c)){return Err("Invalid numeric control range".into())}
         if address.len()>64 || encode(Command::Auth(&token)).is_err() {
             return Err("Invalid address or companion authentication token".into());
         }
-        let (_adapter,entries)=candidates().await?;
+        let epoch=crate::lifecycle::epoch();
+        let (adapter,entries)=match take_cached(&address){Some(v)=>v,None=>candidates().await?};
         let mut matches=entries.into_iter().filter(|(_,v)|v["address"].as_str()==Some(address.as_str()));
-        let (p,_)=matches.next().ok_or("Selected companion is no longer advertised")?;
+        let (p,entry)=matches.next().ok_or("Selected companion is no longer advertised")?;
         if matches.next().is_some(){return Err("Ambiguous BLE address".into())}
+        let props=step("Check companion properties",p.properties()).await?.ok_or("BLE device unavailable")?;
+        if p.address().to_string()!=address||!props.services.contains(&service())||!crate::lifecycle::unchanged(epoch){
+            return Err("BLE 设备已变化，请重新搜索".into())
+        }
         if step("Check connection",p.is_connected()).await? {
             return Err("Companion is already connected; close the other client first".into());
         }
         let result=async {
             step("Connect",p.connect()).await?;
-            let link=prepare(&p).await?;
+            let link=prepare(&p,epoch).await?;
             // Only explicit absolute numeric changes; never arbitrary commands or source switching.
             tauri::async_runtime::spawn_blocking(move||{
+                if !crate::lifecycle::unchanged(epoch){return Err("系统电源状态已变化，请重新连接".into())}
                 let mut session=Session::new(link);
                 session.authenticate(&token).map_err(|_|"Companion authentication failed")?;
-                let state=match change{
+                let state=match changes{
                     None=>session.read_state().map_err(|_|"Companion state read failed".to_string())?,
-                    Some(change)=>apply_numeric(session,change).map_err(|e|match e{
-                        NumericError::Invalid=>"Invalid numeric control range".into(),
-                        NumericError::Unsupported=>"Companion did not report this parameter; no write issued".into(),
-                        NumericError::Stale{actual}=>format!("Parameter changed to {actual}; refresh before applying. No write issued."),
-                        NumericError::NotConfirmed=>"Write not confirmed; refresh state before another operation".into(),
-                        NumericError::Session(_)=>"BLE operation failed; result may be unknown. Refresh state before another operation.".into(),
+                    Some(changes)=>apply_numeric_batch(session,&changes).map_err(|e|{
+                        let parameter=e.failed.and_then(|i|changes.get(i)).map(|c|match c{
+                            NumericChange::Backlight{..}=>"背光",
+                            NumericChange::Volume{..}=>"音量",
+                        }).unwrap_or("参数");
+                        let reason=match e.reason{
+                            NumericError::Invalid=>"参数无效".into(),
+                            NumericError::Unsupported=>"参数不可用".into(),
+                            NumericError::Stale{actual}=>format!("当前值已变为 {actual}%"),
+                            NumericError::NotConfirmed=>"回读不一致".into(),
+                            NumericError::Session(_)=>"通信失败".into(),
+                        };
+                        format!("{parameter}：{reason}；此前确认 {} 项，请重新读取。",e.completed)
                     })?,
                 };
                 Ok::<Value,String>(state_json(state))
@@ -162,8 +219,12 @@ mod platform {
         }.await;
         let cleanup=step("Disconnect",p.disconnect()).await;
         match (result,cleanup) {
-            (Ok(state),Ok(()))=>Ok(state),
-            (Ok(_),Err(_))=>Err("State received, but disconnect failed; operation may have applied. Check Bluetooth connection and refresh.".into()),
+            (Ok(state),Ok(()))=>{
+                if !crate::lifecycle::unchanged(epoch){return Err("系统电源状态已变化，请重新读取".into())}
+                remember(adapter,vec![(p,entry)],epoch);
+                Ok(state)
+            },
+            (Ok(_),Err(_))=>Err("Disconnect failed; refresh state.".into()),
             (Err(e),_)=>Err(e),
         }
     }

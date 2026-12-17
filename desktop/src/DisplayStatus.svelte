@@ -14,8 +14,7 @@
   }
 </script>
 <section class="panel" aria-label="Windows 显示输出">
-  <div class="panel-heading"><div><h2>Windows 显示输出</h2><p>读取 Windows 当前色彩模式</p></div><button disabled={!native||busy} onclick={refresh}>{busy?'正在读取…':'读取显示输出'}</button></div>
-  <p class="hint">手动刷新。不代表显示器内部画质状态。</p>
+  <div class="panel-heading"><div><h2>Windows 显示输出</h2></div><button disabled={!native||busy} onclick={refresh}>{busy?'正在读取…':'读取显示输出'}</button></div>
   {#if !native}<p class="hint">需要 Windows 桌面客户端。</p>{/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if outputs}
@@ -23,7 +22,6 @@
       <div class="output"><div class="output-title"><strong>{d.name}</strong><span class="tag">{modes[d.color.mode]}</span></div>
         <small>{d.id} · {d.color.api}</small>
         <p class="hint">HDR 支持：{d.color.hdrSupported===null?'未知':d.color.hdrSupported?'是':'否'} · 色深：{d.color.bitsPerChannel??'未知'}{d.color.bitsPerChannel===null?'':' bit'}</p>
-        {#if d.color.api==='legacy_advanced_color' && d.color.mode==='unknown'}<p class="hint">旧接口无法区分 HDR 与广色域。</p>{/if}
         {#if d.color.error}<p class="error">{d.color.error}</p>{/if}
         {#if d.nameError!==null}<p class="hint">设备名称读取失败：{d.nameError}</p>{/if}
       </div>
