@@ -1,7 +1,7 @@
 name: Desktop preview
 on:
   push:
-    branches: ['main', 'experiment/desktop-ui', 'feature/offline-engine', 'feature/device-connection', 'feature/ble-transport', 'feature/picture-controls', 'feature/device-binding', 'feature/ble-controls', 'feature/time-trigger', 'feature/performance']
+    branches: ['main', 'experiment/desktop-ui', 'feature/offline-engine', 'feature/device-connection', 'feature/ble-transport', 'feature/picture-controls', 'feature/device-binding', 'feature/ble-controls', 'feature/time-trigger', 'feature/performance', 'feature/native-performance', 'feature/ble-batch', 'feature/webview-memory', 'feature/runtime-benchmarks', 'feature/engineering-hardening']
   pull_request:
     branches: ['main']
   workflow_dispatch:
@@ -18,7 +18,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install --no-audit --no-fund
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/package.json', 'desktop/package-lock.json') }}
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-lock-${{ runner.os }}-${{ runner.arch }}
+          path: desktop/package-lock.json
+          if-no-files-found: error
       - run: npm run check
       - run: npm run build
       - run: npx playwright install --with-deps chromium
@@ -27,7 +36,9 @@ jobs:
         if: always()
         with:
           name: desktop-ui-captures
-          path: desktop/test-results/**/*.png
+          path: |
+            desktop/test-results/**/*.png
+            desktop/test-results/**/frame-metrics.json
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
@@ -37,9 +48,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --manifest-path experiments/rust-core/Cargo.toml
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Cargo.toml', '**/Cargo.lock') }}
+      - run: cargo test --locked --manifest-path experiments/rust-core/Cargo.toml
       - name: Measure event dispatch
-        run: cargo test --release --manifest-path experiments/rust-core/Cargo.toml benchmark_event_dispatch -- --ignored --nocapture
+        run: cargo test --release --locked --manifest-path experiments/rust-core/Cargo.toml benchmark_event_dispatch -- --ignored --nocapture
   windows:
     strategy:
       fail-fast: false
@@ -71,13 +88,37 @@ jobs:
           rustup target add ${{ matrix.target }}
           $hostLine = rustc -vV | Select-String '^host: '
           if ("$hostLine" -ne 'host: ${{ matrix.target }}') { throw "Expected native compiler, got $hostLine" }
-      - run: npm install --no-audit --no-fund
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/package.json', 'desktop/package-lock.json') }}
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-lock-${{ runner.os }}-${{ runner.arch }}
+          path: desktop/package-lock.json
+          if-no-files-found: error
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Cargo.toml', '**/Cargo.lock') }}
       - name: Native core tests
-        run: cargo test --manifest-path ../experiments/rust-core/Cargo.toml --target ${{ matrix.target }}
+        run: cargo test --locked --manifest-path ../experiments/rust-core/Cargo.toml --target ${{ matrix.target }}
       - name: Native desktop unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
       - name: Build desktop and NSIS installer
         run: npm run tauri build -- --target ${{ matrix.target }} --bundles nsis
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cargo-lock-${{ matrix.arch }}
+          path: |
+            desktop/src-tauri/Cargo.lock
+            experiments/rust-core/Cargo.lock
+          if-no-files-found: error
+      - name: Verify dependency locks were unchanged
+        run: git diff --exit-code -- package-lock.json src-tauri/Cargo.lock ../experiments/rust-core/Cargo.lock
       - name: Verify PE architecture and prepare distributables
         shell: pwsh
         run: |
@@ -96,8 +137,29 @@ jobs:
           Copy-Item $exe "artifacts/Redmi-Monitor-Studio-windows-${{ matrix.arch }}.exe"
           Copy-Item $installers[0].FullName "artifacts/Redmi-Monitor-Studio-windows-${{ matrix.arch }}-setup.exe"
           Get-ChildItem artifacts -Filter "*.exe" | Sort-Object Name | ForEach-Object {
+            Write-Host ("EXE size: {0} = {1} bytes" -f $_.Name,$_.Length)
+          }
+          Get-ChildItem artifacts -Filter "*.exe" | Sort-Object Name | ForEach-Object {
             "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
           } | Set-Content artifacts/SHA256SUMS.txt -Encoding ascii
+      - name: Native runtime sample (normal target)
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          ./scripts/measure-native.ps1 -Exe "artifacts/Redmi-Monitor-Studio-windows-${{ matrix.arch }}.exe" -SampleSeconds 15 -SettleSeconds 3 -MemoryTarget normal -Output "measurements/normal.json"
+      - name: Native runtime sample (adaptive target)
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          ./scripts/measure-native.ps1 -Exe "artifacts/Redmi-Monitor-Studio-windows-${{ matrix.arch }}.exe" -SampleSeconds 15 -SettleSeconds 3 -MemoryTarget adaptive -SoakSeconds 60 -SoakInterval 10 -Output "measurements/adaptive.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-performance-${{ matrix.arch }}
+          path: desktop/measurements/*.json
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: redmi-monitor-studio-windows-${{ matrix.arch }}

@@ -81,3 +81,7 @@ Use short task names, action labels, and current state. Omit inactive developmen
 ## Performance
 
 Optional automation, Windows display and BLE views are imported on demand. Configuration changes are coalesced over 180 ms; snapshot construction and serialization happen only on flush, and unchanged state does not write to storage. Visibility/page exit flushes pending changes. Prepared automation rules are compiled on edit/import, not on every event; internal dispatch records the journal without cloning a discarded result. Public Fleet dispatch still validates external rules. The CI release-mode event benchmark compares 20,000 unmatched and matched foreground events with 64 rules against the previous per-event compile/validate path. Timings are informational, not absolute pass thresholds. Native process-tree CPU/memory, startup latency and GPU frame times require separate runtime measurement.
+
+Native runtime measurements: see [performance notes](../docs/PERFORMANCE.md) for the Windows process-tree sampler and metric definitions. Hidden documents disable transient visual effects and restore them on visibility change. Windows ADB uses process-handle waits instead of fixed 10 ms polling, retaining bounded output checks and timeout cleanup.
+
+BLE backlight and volume sliders stage values locally and apply changes in one bounded authenticated transaction. Both parameters are preflighted and read back; partial failure stops the batch and requires a new state read. No slider-driven radio traffic or persistent connection.
