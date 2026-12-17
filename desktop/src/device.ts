@@ -4,7 +4,8 @@ export type Model = '2025' | '2026'
 export type Input = 'DP' | 'HDMI 1' | 'HDMI 2' | 'USB-C'
 export type Diagnostic = Record<string, { value: string } | { error: string }>
 
-export type LiveConnection = { session: number; epoch: string; canSwitch: boolean; bound: boolean; report: Diagnostic }
+export type DeviceCapabilities = {schema:1;model:string;profile:'2025'|null;platformProbe:boolean;pictureEvidence:boolean;sourceControl:{status:'available'|'identity_required'|'protocol_unverified'|'source_unavailable';inputs:Input[]};pictureWrite:false}
+export type LiveConnection = { session: number; epoch: string; canSwitch: boolean; bound: boolean; capabilities:DeviceCapabilities; report: Diagnostic }
 export const sourceIds = { 'DP': 29, 'HDMI 1': 23, 'HDMI 2': 24, 'USB-C': 30 } as const
 export function sourceName(id: string | number | undefined): string {
   return Object.entries(sourceIds).find(([, value]) => String(value) === String(id))?.[0] ?? '未知'
@@ -71,5 +72,5 @@ export function reportUiReady(elapsedMs:number):Promise<void>{return invoke('rep
 export function connectionEpoch():Promise<string>{return invoke('connection_epoch')}
 
 export type CacheValue={status:'present'|'missing'|'invalid';value:number|null}
-export type PictureEvidence={schema:1;evidence:'android_global_cache';profile:'2025';firmware:string;context:'stable_cache'|'unknown';source:CacheValue;pictureMode:CacheValue;values:Record<string,CacheValue>;runtimeCapabilities:null;writable:false}
+export type PictureEvidence={schema:1;evidence:'android_global_cache';profile:'2025'|null;model:string;firmware:string;context:'stable_cache'|'unknown';source:CacheValue;pictureMode:CacheValue;values:Record<string,CacheValue>;presentCount:number;invalidCount:number;runtimeCapabilities:null;writable:false}
 export function pictureEvidence(sessionId:number):Promise<PictureEvidence>{return invoke('picture_evidence',{sessionId})}
