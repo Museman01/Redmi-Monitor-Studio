@@ -13,7 +13,7 @@ const MAX_OUTPUT: u64 = 2 * 1024 * 1024;
 pub enum AdbError {
     Address, Io(std::io::Error), Timeout, OutputLimit, InvalidUtf8,
     Exit { code: Option<i32>, detail: String }, Unavailable(String),
-    Identity, Unsupported, InvalidSource, CommandRejected(String),
+    Identity, SessionExpired, Unsupported, InvalidSource, CommandRejected(String),
 }
 impl From<std::io::Error> for AdbError {
     fn from(e: std::io::Error) -> Self { Self::Io(e) }
@@ -29,6 +29,7 @@ impl fmt::Display for AdbError {
             Self::Exit { code, detail } => write!(f, "ADB exited {code:?}: {detail}"),
             Self::Unavailable(s) => write!(f, "ADB device unavailable: {s}"),
             Self::Identity => f.write_str("ADB device identity not independently verified"),
+            Self::SessionExpired => f.write_str("ADB session expired; reconnect"),
             Self::Unsupported => f.write_str("unsupported ADB operation"),
             Self::InvalidSource => f.write_str("unknown or unsupported source"),
             Self::CommandRejected(s) => write!(f, "ADB command rejected: {s}"),
@@ -54,12 +55,37 @@ fn read_bounded(mut file: std::fs::File) -> Result<Vec<u8>, AdbError> {
     if data.len() as u64 > MAX_OUTPUT { Err(AdbError::OutputLimit) } else { Ok(data) }
 }
 
+// A Windows process handle signals immediately on exit. Keep a bounded
+// timeout slice for output-size checks while avoiding periodic 10 ms wakeups.
+#[cfg(windows)]
+fn wait_slice(child: &std::process::Child, remaining: Duration) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Threading::WaitForSingleObject};
+    let millis=remaining.as_millis().min(50) as u32;
+    match unsafe { WaitForSingleObject(child.as_raw_handle(), millis.max(1)) } {
+        WAIT_OBJECT_0 | WAIT_TIMEOUT => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+#[cfg(not(windows))]
+fn wait_slice(_child: &std::process::Child, remaining: Duration) -> std::io::Result<()> {
+    thread::sleep(remaining.min(Duration::from_millis(10)));
+    Ok(())
+}
 fn run(executable: &Path, args: &[&str], timeout: Duration) -> Result<String, AdbError> {
     // Temporary files avoid pipe deadlock when adb starts a persistent server.
     let out = tempfile::tempfile()?;
     let err = tempfile::tempfile()?;
-    let mut child = Command::new(executable).args(args).stdin(Stdio::null())
-        .stdout(Stdio::from(out.try_clone()?)).stderr(Stdio::from(err.try_clone()?)).spawn()?;
+    let mut command = Command::new(executable);
+    command.args(args).stdin(Stdio::null())
+        .stdout(Stdio::from(out.try_clone()?)).stderr(Stdio::from(err.try_clone()?));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command.spawn()?;
     let start = Instant::now();
     let status = loop {
         let status = child.try_wait();
@@ -68,7 +94,9 @@ fn run(executable: &Path, args: &[&str], timeout: Duration) -> Result<String, Ad
             Ok(None) if start.elapsed() < timeout => {
                 match (out.metadata(), err.metadata()) {
                     (Ok(a), Ok(b)) if a.len() <= MAX_OUTPUT && b.len() <= MAX_OUTPUT => {
-                        thread::sleep(Duration::from_millis(10));
+                        if let Err(e)=wait_slice(&child,timeout.saturating_sub(start.elapsed())) {
+                            let _=child.kill();let _=child.wait();return Err(e.into());
+                        }
                     }
                     (Ok(_), Ok(_)) => {
                         let _ = child.kill(); let _ = child.wait();
@@ -214,7 +242,18 @@ impl Adb {
     pub fn fingerprint(&self) -> Result<String, AdbError> {
         self.shell(&["getprop", "ro.build.fingerprint"])
     }
+    fn diagnostic_properties(&self) -> Option<[String;4]> {
+        const QUERY:&str="printf 'RMS-PROPS-1\\n'; getprop ro.product.model && getprop ro.build.fingerprint && getprop ro.build.version.release && getprop ro.feature.graphics_4kui && printf 'RMS-END\\n'";
+        let output=self.shell(&[QUERY]).ok()?;
+        let lines:Vec<_>=output.lines().collect();
+        if lines.len()!=6||lines[0]!="RMS-PROPS-1"||lines[5]!="RMS-END"||
+            lines[1..5].iter().any(|v|v.len()>1024||v.chars().any(char::is_control)){
+            return None
+        }
+        Some(std::array::from_fn(|i|lines[i+1].to_owned()))
+    }
     pub fn diagnose(&self) -> Value {
+        let properties=self.diagnostic_properties();
         let commands: [(&str, &[&str]); 9] = [
             ("model", &["getprop", "ro.product.model"]),
             ("fingerprint", &["getprop", "ro.build.fingerprint"]),
@@ -227,6 +266,12 @@ impl Adb {
             ("audio_pcm", &["cat", "/proc/asound/pcm"]),
         ];
         Value::Object(commands.into_iter().map(|(key, cmd)| {
+            let batch_index=match key{
+                "model"=>Some(0),"fingerprint"=>Some(1),"android"=>Some(2),"graphics_4kui"=>Some(3),_=>None,
+            };
+            if let Some(value)=batch_index.and_then(|i|properties.as_ref().map(|p|&p[i])){
+                return (key.to_owned(),json!({"value":value}));
+            }
             (key.to_owned(), match self.shell(cmd) {
                 Ok(value) => json!({"value":value}),
                 Err(error) => json!({"error":error.to_string()}),
@@ -237,19 +282,31 @@ impl Adb {
 
 /// Source-only backend. Last-source settings do not establish visual success.
 /// No 2026 device writes until its independent Android model is confirmed.
-pub struct AdbSourceBackend { adb: Adb, profile: Profile, binding: Option<(String,String)> }
+pub struct AdbSourceBackend {
+    adb: Adb, profile: Profile, binding: Option<(String,String)>,
+    guard: Option<Box<dyn Fn()->bool + Send + Sync>>,
+}
 
 impl AdbSourceBackend {
-    pub fn new(adb: Adb, profile: Profile) -> Self { Self { adb, profile, binding:None } }
+    pub fn new(adb: Adb, profile: Profile) -> Self { Self { adb, profile, binding:None, guard:None } }
     pub fn bound(adb:Adb,profile:Profile,serial:String,fingerprint:String)->Self{
-        Self{adb,profile,binding:Some((serial,fingerprint))}
+        Self{adb,profile,binding:Some((serial,fingerprint)),guard:None}
+    }
+    /// A host lifecycle guard is checked before and after identity reads and
+    /// each control subprocess. It does not undo an already transmitted write.
+    pub fn with_guard(mut self, guard:impl Fn()->bool+Send+Sync+'static)->Self{
+        self.guard=Some(Box::new(guard));self
+    }
+    fn check_guard(&self)->Result<(),AdbError>{
+        if self.guard.as_ref().is_some_and(|g|!g()){Err(AdbError::SessionExpired)}else{Ok(())}
     }
     fn check_identity(&self) -> Result<(), AdbError> {
+        self.check_guard()?;
         if self.adb.profile("")? != Some(self.profile) { return Err(AdbError::Identity); }
         if let Some((serial,fingerprint))=&self.binding {
             if self.adb.serial()? != *serial || self.adb.fingerprint()? != *fingerprint {return Err(AdbError::Identity);}
         }
-        Ok(())
+        self.check_guard()
     }
 }
 
@@ -258,6 +315,7 @@ impl Backend for AdbSourceBackend {
     fn read_state(&mut self) -> Result<State, AdbError> {
         self.check_identity()?;
         let raw = self.adb.shell(&["settings", "get", "global", "mitv.tvplayer.hdmi.last.source"])?;
+        self.check_guard()?;
         let source = raw.parse::<u8>().ok().and_then(|v| Source::try_from(v).ok())
             .ok_or(AdbError::InvalidSource)?;
         Ok(State { source: Some(source), ..State::default() })
@@ -270,6 +328,7 @@ impl Backend for AdbSourceBackend {
         let output = self.adb.shell(&["am", "start", "-a", "com.xiaomi.mitv.tvplayer.EXTSRC_PLAY",
             "-n", "com.xiaomi.mitv.tvplayer/.ExternalSourceActivity", "--ei", "input", &id,
             "-f", "0x10000000"])?;
+        self.check_guard()?;
         let lower = output.to_ascii_lowercase();
         if ["error:", "exception", "permission denial"].iter().any(|s| lower.contains(*s)) {
             return Err(AdbError::CommandRejected(output));

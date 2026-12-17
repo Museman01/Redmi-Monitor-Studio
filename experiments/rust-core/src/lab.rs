@@ -67,9 +67,9 @@ pub const MAX_RULE_DOCUMENT_BYTES: usize = 65536;
 #[serde(deny_unknown_fields)]
 struct RuleDocument { version: u8, rules: Vec<RuleInput> }
 
-pub struct Lab { fleet: Fleet, rules: Vec<RuleInput> }
+pub struct Lab { fleet: Fleet, rules: Vec<RuleInput>, prepared: Vec<Rule> }
 impl Default for Lab {
-    fn default() -> Self { Self { fleet: Fleet::standard(), rules: Vec::new() } }
+    fn default() -> Self { Self { fleet: Fleet::standard(), rules: Vec::new(), prepared: Vec::new() } }
 }
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -95,42 +95,40 @@ impl Lab {
         if next.version != 1 { return Err("Unsupported rule document version".into()); }
         if next.rules.len() > MAX_RULES { return Err("Rule limit reached".into()); }
         let mut ids = std::collections::BTreeSet::new();
+        let mut prepared = Vec::with_capacity(next.rules.len());
         for rule in &next.rules {
-            self.compile(rule)?;
+            prepared.push(self.compile(rule)?);
             if !ids.insert(rule.id.as_str()) { return Err("Duplicate rule ID".into()); }
         }
         self.rules = next.rules;
+        self.prepared = prepared;
         Ok(())
     }
     /// Event adapters do not need to serialize the full UI snapshot.
     pub fn dispatch_event(&mut self, event: Trigger) -> Result<usize, String> {
         let event = event.event();
         if !event.valid() { return Err("Invalid event".into()); }
-        if let Event::Minute(minute) = &event {
-            if !self.rules.iter().any(|r| r.enabled && matches!(&r.trigger, Trigger::Minute(v) if v == minute)) {
-                return Ok(0);
-            }
-        }
-        let rules = self.rules.iter().map(|r| self.compile(r)).collect::<Result<Vec<_>, _>>()?;
-        let entries = self.fleet.dispatch(&event, &rules).map_err(|e| format!("{e:?}"))?;
-        Ok(entries.len())
+        Ok(self.fleet.dispatch_prepared(&event, &self.prepared))
     }
     pub fn execute(&mut self, request: Request) -> Result<Value, String> {
         let mut matched = None;
         match request {
             Request::Snapshot {} => {},
             Request::PutRule { rule } => {
-                self.compile(&rule)?;
+                let compiled = self.compile(&rule)?;
                 if let Some(index) = self.rules.iter().position(|r| r.id == rule.id) {
                     self.rules[index] = rule;
+                    self.prepared[index] = compiled;
                 } else {
                     if self.rules.len() >= MAX_RULES { return Err("Rule limit reached".into()); }
                     self.rules.push(rule);
+                    self.prepared.push(compiled);
                 }
             }
             Request::DeleteRule { id } => {
                 let index = self.rules.iter().position(|r| r.id == id).ok_or("Unknown rule")?;
                 self.rules.remove(index);
+                self.prepared.remove(index);
             }
             Request::SetFault { target, fault } => self.fleet.set_fault(&target, fault.into()).map_err(|e| format!("{e:?}"))?,
             Request::Dispatch { event } => {
@@ -172,6 +170,58 @@ mod tests {
     fn rule(id: &str, target: &str, value: u8) -> Value {
         json!({"op":"put_rule","rule":{"id":id,"target":target,"enabled":true,"priority":10,
             "trigger":{"kind":"hdr","value":true},"action":{"kind":"backlight","value":value}}})
+    }
+    #[test]
+    fn prepared_rules_stay_in_sync() {
+        let mut lab = Lab::default();
+        let mut r=rule("a","virtual-2025",70);
+        run(&mut lab,r.clone()).unwrap();
+        assert_eq!(lab.dispatch_event(Trigger::Hdr(true)).unwrap(),1);
+        r["rule"]["action"]["value"]=json!(85);
+        r["rule"]["trigger"]=json!({"kind":"foreground_app","value":" GAME.EXE "});
+        run(&mut lab,r.clone()).unwrap();
+        assert_eq!(lab.dispatch_event(Trigger::Hdr(true)).unwrap(),0);
+        assert_eq!(lab.dispatch_event(Trigger::ForegroundApp("game.exe".into())).unwrap(),1);
+        assert_eq!(lab.snapshot(None)["devices"][0]["state"]["backlight"],85);
+        let doc=lab.rules_document().unwrap();
+        run(&mut lab,json!({"op":"delete_rule","id":"a"})).unwrap();
+        assert_eq!(lab.dispatch_event(Trigger::ForegroundApp("game.exe".into())).unwrap(),0);
+        lab.import_rules(&doc).unwrap();
+        assert_eq!(lab.dispatch_event(Trigger::ForegroundApp("game.exe".into())).unwrap(),1);
+        assert!(lab.import_rules("{bad").is_err());
+        assert_eq!(lab.dispatch_event(Trigger::ForegroundApp("game.exe".into())).unwrap(),1);
+        run(&mut lab,json!({"op":"reset"})).unwrap();
+        assert_eq!(lab.dispatch_event(Trigger::ForegroundApp("game.exe".into())).unwrap(),0);
+    }
+    #[test]
+    #[ignore = "timing comparison; no machine-dependent threshold"]
+    fn benchmark_event_dispatch() {
+        use std::{hint::black_box,time::Instant};
+        let mut lab=Lab::default();
+        for i in 0..MAX_RULES {
+            let mut r=rule(&format!("r{i}"),"virtual-2025",70);
+            r["rule"]["trigger"]=json!({"kind":"foreground_app","value":format!("app{i}.exe")});
+            run(&mut lab,r).unwrap();
+        }
+        let mut baseline=Fleet::standard();
+        let iterations=20_000;
+        for name in ["missing.exe","app63.exe"] {
+            let start=Instant::now();
+            for _ in 0..iterations {
+                let event=Event::ForegroundApp(name.into());
+                let rules=lab.rules.iter().map(|r|lab.compile(r)).collect::<Result<Vec<_>,_>>().unwrap();
+                black_box(baseline.dispatch(&event,&rules).unwrap());
+            }
+            let old=start.elapsed();
+            let start=Instant::now();
+            for _ in 0..iterations {
+                black_box(lab.dispatch_event(Trigger::ForegroundApp(name.into())).unwrap());
+            }
+            let new=start.elapsed();
+            println!("dispatch {name}: {iterations} events; baseline={:.3} ms; prepared={:.3} ms; ratio={:.2}x",old.as_secs_f64()*1000.0,new.as_secs_f64()*1000.0,old.as_secs_f64()/new.as_secs_f64());
+        }
+        assert_eq!(baseline.device("virtual-2025").unwrap().state(),lab.fleet.device("virtual-2025").unwrap().state());
+        assert_eq!(baseline.journal(),lab.fleet.journal());
     }
     #[test]
     fn wire_roundtrip_update_delete_and_reset() {
