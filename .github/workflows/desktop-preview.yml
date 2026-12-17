@@ -1,7 +1,7 @@
 name: Desktop preview
 on:
   push:
-    branches: ['main', 'experiment/desktop-ui', 'feature/offline-engine', 'feature/device-connection', 'feature/ble-transport', 'feature/picture-controls', 'feature/device-binding', 'feature/ble-controls', 'feature/time-trigger', 'feature/performance', 'feature/native-performance', 'feature/ble-batch', 'feature/webview-memory', 'feature/runtime-benchmarks', 'feature/engineering-hardening']
+    branches: ['main', 'experiment/desktop-ui', 'feature/offline-engine', 'feature/device-connection', 'feature/ble-transport', 'feature/picture-controls', 'feature/device-binding', 'feature/ble-controls', 'feature/time-trigger', 'feature/performance', 'feature/native-performance', 'feature/ble-batch', 'feature/webview-memory', 'feature/runtime-benchmarks', 'feature/engineering-hardening', 'feature/runtime-acceptance']
   pull_request:
     branches: ['main']
   workflow_dispatch:
@@ -150,15 +150,17 @@ jobs:
           ./scripts/measure-native.ps1 -Exe "artifacts/Redmi-Monitor-Studio-windows-${{ matrix.arch }}.exe" -SampleSeconds 15 -SettleSeconds 3 -MemoryTarget normal -Output "measurements/normal.json"
       - name: Native runtime sample (adaptive target)
         continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: 8
         shell: pwsh
         run: |
-          ./scripts/measure-native.ps1 -Exe "artifacts/Redmi-Monitor-Studio-windows-${{ matrix.arch }}.exe" -SampleSeconds 15 -SettleSeconds 3 -MemoryTarget adaptive -SoakSeconds 60 -SoakInterval 10 -Output "measurements/adaptive.json"
+          ./scripts/measure-native.ps1 -Exe "artifacts/Redmi-Monitor-Studio-windows-${{ matrix.arch }}.exe" -SampleSeconds 15 -SettleSeconds 3 -MemoryTarget adaptive -SoakSeconds 180 -SoakInterval 15 -Output "measurements/adaptive.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: native-performance-${{ matrix.arch }}
-          path: desktop/measurements/*.json
+          path: |
+            desktop/measurements/*.json
+            desktop/measurements/*.jsonl
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
