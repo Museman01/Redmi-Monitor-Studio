@@ -10,3 +10,5 @@ Use the matching architecture's **portable** executable from a passing Desktop p
 4. **Signal source:** Test last. Connect a known-good source to the destination and keep the monitor remote nearby. Choose one supported DP/HDMI input, confirm once and check the visible picture. A companion reply proves its recorded selection, not that the picture is visible. Use the remote to restore the original source if needed.
 
 Record OS build, monitor firmware, display connector, feature availability, starting state, result and restoration. Native CI and browser fixtures are not substitutes for these checks.
+
+For remote triage, use **Export display diagnostics** after refreshing the Windows display list. The JSON is a point-in-time, read-only snapshot: output indices are only meaningful within that report, timings are rational values (missing values are null), and HDR control availability is not a successful physical write. The report omits device names, paths, adapter identifiers, raw error text and control bindings. Export stays local and does not inspect Bluetooth or contact the monitor.
