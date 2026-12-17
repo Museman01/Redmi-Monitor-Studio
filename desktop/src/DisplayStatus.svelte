@@ -7,6 +7,14 @@
   let busy=$state(false)
   let error=$state('')
   const modes={sdr:'SDR',wcg:'广色域 WCG',hdr:'HDR',unknown:'未知'}
+  function resolution(v:{width:number;height:number}|null):string{
+    return v? v.width+' × '+v.height:'未知'
+  }
+  function frequency(v:{numerator:number;denominator:number}|null):string{
+    if(!v||!Number.isFinite(v.numerator)||!Number.isFinite(v.denominator)||v.numerator<=0||v.denominator<=0)return '未知'
+    return (v.numerator/v.denominator).toFixed(2).replace(/\.?0+$/,'')+' Hz'
+  }
+  const connectorNames:Record<string,string>={internal:'内置',virtual:'虚拟',indirect:'间接连接'}
   async function refresh(){
     if(!native||busy)return
     busy=true; error=''; outputs=null
@@ -25,6 +33,12 @@
       <div class="output"><div class="output-title"><strong>{outputLabel(d, outputs)}</strong><span class="tag">{modes[d.color.mode]}</span></div>
 
         <p class="hint">HDR 支持：{d.color.hdrSupported===null?'未知':d.color.hdrSupported?'是':'否'} · 色深：{d.color.bitsPerChannel??'未知'}{d.color.bitsPerChannel===null?'':' bit'}</p>
+        {#if d.signal}
+          <p class="hint">输出信号：{resolution(d.signal.signalResolution)} · {frequency(d.signal.signalRefresh)} · {d.signal.connector ? connectorNames[d.signal.connector] ?? d.signal.connector : '接口未知'}</p>
+          {#if d.signal.desktopResolution && (!d.signal.signalResolution || d.signal.desktopResolution.width!==d.signal.signalResolution.width || d.signal.desktopResolution.height!==d.signal.signalResolution.height)}
+            <p class="hint">桌面分辨率：{resolution(d.signal.desktopResolution)}</p>
+          {/if}
+        {/if}
         {#if d.color.error||d.nameError!==null}<details><summary>查看读取详情</summary>
           {#if d.color.error}<p class="error">{d.color.error}</p>{/if}
           {#if d.nameError!==null}<p class="hint">名称读取失败：{d.nameError}</p>{/if}

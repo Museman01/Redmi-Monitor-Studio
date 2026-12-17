@@ -25,3 +25,17 @@ Read-only, explicit refresh of active CCD paths using QueryDisplayConfig and Dis
 ## Local clock observer
 
 Windows GetLocalTime supplies the local calendar date and minute. A cancellable native worker waits until the next minute boundary without sub-minute polling. It observes only the currently sampled minute; it does not enumerate skipped minutes. A monotonic local day/minute gate suppresses duplicate and backward times within the current observer session, including repeated DST hours. Enable/disable creates a new baseline. The worker uses try_lock and does not queue delayed rules. It dispatches only into the virtual LabStore, with no configuration save or full snapshot serialization. Native behavior across suspend, clock/timezone changes, and resource consumption remains to be measured.
+
+## Current physical signal
+
+The desktop display list distinguishes the source desktop resolution from the
+target active signal resolution. Timing comes from the target mode's rational
+vSync frequency and the connector from the current path. Mode entries must match
+the adapter, target/source ID and union type. Missing modes or zero timing show
+as unknown, never as the EDID preferred mode or the path's potentially virtual
+refresh. The HDR observer's binding-only query is unchanged. This is a manual
+read-only inspection; it does not enumerate supported modes, measure variable
+refresh instantaneously, or change current display settings.
+
+References: [Microsoft target path](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_path_target_info),
+[signal timing](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_video_signal_info).
