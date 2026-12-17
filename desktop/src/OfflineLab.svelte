@@ -15,10 +15,15 @@
   let faultTarget = $state('virtual-2025')
   let fault = $state<Fault>('none')
   let filter = $state('all')
+  let logPage=$state(0)
+  const PAGE_SIZE=24
   let confirmReset = $state(false)
   let importDocument = $state<string | null>(null)
   const devices = $derived(data?.devices ?? [])
   const entries = $derived((data?.journal ?? []).filter(e => filter === 'all' || e.target === filter))
+  const pageCount=$derived(Math.max(1,Math.ceil(entries.length/PAGE_SIZE)))
+  const currentPage=$derived(Math.min(logPage,pageCount-1))
+  const visibleEntries=$derived(entries.slice(currentPage*PAGE_SIZE,(currentPage+1)*PAGE_SIZE))
   const faults = Object.entries(faultNames) as [Fault,string][]
   function defaultTrigger(kind: Trigger['kind']): Trigger {
     if(kind === 'hdr') return {kind,value:true}
@@ -44,7 +49,7 @@
   async function run(request: Request) {
     if(!native || busy) return
     busy = true; error = ''
-    try { data = await execute(request) }
+    try { data = await execute(request); if(request.op!=='snapshot')logPage=0 }
     catch(e) { error = String(e) }
     finally { busy = false }
   }
@@ -69,8 +74,8 @@
     if(!native || busy) return
     busy=true; error=''
     try {
-      observer = enabled === undefined ? await foregroundStatus() : await setForegroundObserver(enabled)
-      clock = await timeStatus()
+      const [nextObserver,nextClock]=await Promise.all([enabled===undefined?foregroundStatus():setForegroundObserver(enabled),timeStatus()])
+      observer=nextObserver;clock=nextClock
       data = await execute({op:'snapshot'})
     } catch(e) { error=String(e) }
     finally { busy=false }
@@ -170,12 +175,15 @@
         </form>
         {#if data.matched !== null}<p role="status" class="hint">匹配操作：{data.matched} 条。</p>{/if}
         <div class="panel-heading lab-log-heading"><div><h3>操作日志</h3><p>最近 128 条，仅本次运行</p></div><button onclick={()=>run({op:'clear_journal'})}>清空日志</button></div>
-        <label class="lab-filter">筛选设备<select bind:value={filter}><option value="all">全部</option>{#each devices as d}<option value={d.id}>{d.model}</option>{/each}</select></label>
+        <label class="lab-filter">筛选设备<select bind:value={filter} onchange={()=>logPage=0}><option value="all">全部</option>{#each devices as d}<option value={d.id}>{d.model}</option>{/each}</select></label>
         <div class="lab-journal">
-          {#each entries as entry (entry.sequence)}
+          {#each visibleEntries as entry (entry.sequence)}
             <div class="lab-entry"><span>#{entry.sequence} · {entry.target}<small>{entry.rule} · {actionText(entry.action)}</small></span><span class:failed={entry.status!=='confirmed'} class="lab-status">{statusNames[entry.status]}{entry.detail ? ' · '+entry.detail : ''}</span></div>
           {:else}<p class="hint">暂无操作日志。</p>{/each}
         </div>
+        {#if pageCount>1}
+          <div class="lab-reset" aria-label="日志分页"><button disabled={currentPage===0} onclick={()=>logPage=currentPage-1}>上一页</button><span>{currentPage+1} / {pageCount} · {entries.length} 条</span><button disabled={currentPage+1>=pageCount} onclick={()=>logPage=currentPage+1}>下一页</button></div>
+        {/if}
         <div class="lab-reset">
           {#if confirmReset}
             <span>清除全部模拟规则、状态和日志？</span><button onclick={()=>{confirmReset=false;void run({op:'reset'})}}>确认重置</button><button onclick={()=>confirmReset=false}>取消</button>
@@ -206,8 +214,18 @@
   .lab-log-heading h3 { margin:0; }
   .lab-filter { display:flex; align-items:center; gap:10px; font-size:12px; }
   .lab-journal { max-height:320px; overflow-y:auto; margin-top:10px; }
-  .lab-status { font-size:12px; color:var(--good); text-align:right; max-width:45%; overflow-wrap:anywhere; }
+  .lab-status { font-size:12px; color:var(--good); text-align:right; max-width:45%; min-width:0; overflow-wrap:anywhere; }
+  .lab-entry>span:first-child { min-width:0; }
+  .lab-rule>button { flex-shrink:0; }
+  @media(max-width:480px){.lab-entry{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}.lab-status{max-width:100%;text-align:left}.lab-rule{flex-wrap:wrap}.lab-rule>div{flex-basis:100%}}
   .lab-status.failed { color:var(--danger); }
-  .lab-reset { margin-top:16px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .lab-reset { margin-top:16px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; min-width:0; }
+  .lab-reset>label { display:grid; gap:6px; min-width:0; max-width:100%; }
+  .lab-reset input[type=file] { width:100%; min-width:0; max-width:100%; }
+  .lab-reset>span { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+  .lab-filter { min-width:0; flex-wrap:wrap; }
+  .lab-filter select { min-width:0; }
+  .lab-device dl { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .lab-device dl>div { min-width:0; overflow-wrap:anywhere; }
   @media(max-width:560px) { .lab-devices,.lab-form { grid-template-columns:1fr; } }
 </style>
