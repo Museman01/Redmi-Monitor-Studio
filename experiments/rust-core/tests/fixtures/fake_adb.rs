@@ -20,6 +20,14 @@ fn main() {
             else if *address=="192.0.2.10:5555" { println!("RMS-PROPS-1\nMiTV-MFFU1\nfixture/fingerprint\n14\n\nRMS-END"); }
             else {println!("RMS-PROPS-1\nMiTV-MFFU1\nfixture/fingerprint\n14\nfalse\nRMS-END");}
         }
+        ["-s", address, "shell", query] if query.starts_with("printf 'RMS-PICTURE-1") => {
+            // Only accept the exact fixed read-only sequence; unexpected writes fail.
+            let keys=["mitv.tvplayer.hdmi.last.source","picture_mode","picture_backlight","xiaomi_picture_backlight","picture_brightness","picture_contrast","picture_saturation","picture_sharpness","picture_hue","picture_red_gain","picture_green_gain","picture_blue_gain","picture_content_adaptive","mitv.tvplayer.hdmi.last.source","picture_mode"];
+            let expected=format!("printf 'RMS-PICTURE-1\\n' && {} && printf 'RMS-PICTURE-END\\n'",keys.iter().map(|k|format!("settings get global {k}")).collect::<Vec<_>>().join(" && "));
+            if *query!=expected {process::exit(3)}
+            let source_after=if *address=="192.0.2.11:5555"{"23"}else{"29"};
+            println!("RMS-PICTURE-1\n29\n14\n65\n66\n50\n51\n52\n53\nnull\n-5\n0\nbad\n1\n{source_after}\n14\nRMS-PICTURE-END");
+        }
         ["-s", _, "shell", "getprop", "ro.product.model"] => println!("MiTV-MFFU1"),
         ["-s", _, "shell", "getprop", "ro.build.fingerprint"] => println!("fixture/fingerprint"),
         ["-s", _, "shell", "getprop", "ro.build.version.release"] => println!("14"),

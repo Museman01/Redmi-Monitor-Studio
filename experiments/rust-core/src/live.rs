@@ -60,6 +60,31 @@ impl LiveDevice {
         check()?;let result=adb.vendor_probe();check()?;Ok(result)
     }
 
+    /// Read-only evidence, bound to the existing session and power epoch.
+    pub fn picture_evidence(&self,guard:impl Fn()->bool)->Result<Value,String>{
+        let serial=self.serial.as_ref().ok_or("Device serial unavailable; cannot bind capture")?;
+        let adb=Adb::new(&self.address,self.executable.clone(),self.timeout).map_err(|e|e.to_string())?;
+        let check=||->Result<(),String>{
+            if !guard(){return Err("ADB session expired; reconnect".into())}
+            if adb.serial().map_err(|_|"Device binding unavailable")? != *serial ||
+                adb.fingerprint().map_err(|_|"Firmware identity unavailable")? != self.fingerprint {
+                return Err("Device identity changed; reconnect".into())
+            }
+            if !guard(){return Err("ADB session expired; reconnect".into())}
+            Ok(())
+        };
+        check()?;
+        let model=adb.profile("").map_err(|e|e.to_string())?;
+        if model!=Some(Profile::GPro2025){return Err("Picture cache capture is not enabled for this Android model".into())}
+        if !guard(){return Err("ADB session expired; reconnect".into())}
+        let mut result=adb.picture_cache().map_err(|e|e.to_string())?;
+        check()?;
+        if adb.profile("").map_err(|e|e.to_string())?!=model||!guard(){return Err("Device identity or lifecycle changed; reconnect".into())}
+        result["profile"]=serde_json::json!("2025");
+        result["firmware"]=serde_json::json!(&self.fingerprint);
+        Ok(result)
+    }
+
     pub fn switch_source(&self, id: u8) -> Result<u8, String> {
         self.switch_source_guarded(id,||true)
     }

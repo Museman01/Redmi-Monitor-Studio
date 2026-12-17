@@ -106,6 +106,22 @@ async fn vendor_probe(session_id:u32,state:tauri::State<'_,Shared>, busy:tauri::
     }).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
+async fn picture_evidence(session_id:u32,state:tauri::State<'_,Shared>,busy:tauri::State<'_,DeviceBusy>)->Result<Value,String>{
+    let _guard=device_guard(busy.inner())?;
+    let shared=Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move||{
+        let mut session=shared.lock().map_err(|_|"Session lock failed")?;
+        if session.generation!=session_id{return Err("Stale connection".into())}
+        session.check_epoch()?;
+        let epoch=session.epoch;
+        let device=session.device.as_ref().ok_or("Reconnect before capture")?;
+        let result=device.picture_evidence(||lifecycle::unchanged(epoch));
+        session.check_epoch()?;
+        if result.is_err(){session.device=None;session.authorized=false;}
+        result
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
 async fn switch_source(session_id: u32, source: u8, state: tauri::State<'_, Shared>, busy:tauri::State<'_,DeviceBusy>) -> Result<u8, String> {
     let _guard=device_guard(busy.inner())?;
     let shared = Arc::clone(state.inner());
@@ -310,7 +326,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
+        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }

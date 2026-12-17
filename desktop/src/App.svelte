@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { native, diagnose, switchSource, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession, authorizeSource, vendorProbe, syncWindowMemory, connectionEpoch } from './device'
-  import type { LiveConnection, Input, Model, Discovery, VendorProbe } from './device'
+  import { native, diagnose, switchSource, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession, authorizeSource, vendorProbe, syncWindowMemory, connectionEpoch, pictureEvidence } from './device'
+  import type { LiveConnection, Input, Model, Discovery, VendorProbe, PictureEvidence, CacheValue } from './device'
   import { builtins, picture, presetName, loadPreferences, savePreferences, parsePreferences } from './preferences'
   import type { Theme, Effects, Preset, Preferences } from './preferences'
   // Optional pages are loaded only when visited; Vite caches the chunks.
@@ -95,6 +95,22 @@
   let connection = $state<LiveConnection | null>(null)
   let controlAuthorized=$state(false)
   let vendor=$state<VendorProbe|null>(null)
+  let evidence=$state<PictureEvidence|null>(null)
+  const pictureLabels:Record<string,string>={picture_backlight:'背光',xiaomi_picture_backlight:'背光（小米记录）',picture_brightness:'亮度',picture_contrast:'对比度',picture_saturation:'饱和度',picture_sharpness:'锐度',picture_hue:'色调',picture_red_gain:'红色增益',picture_green_gain:'绿色增益',picture_blue_gain:'蓝色增益',picture_content_adaptive:'内容自适应'}
+  function cachedValue(v:CacheValue):string{return v.status==='present'?String(v.value):v.status==='missing'?'无记录':'格式异常'}
+  async function capturePicture(){
+    if(!connection?.bound||busy)return
+    busy=true;error='';evidence=null
+    try{evidence=await pictureEvidence(connection.session)}
+    catch(e){invalidate();error=String(e)}
+    finally{busy=false}
+  }
+  function exportPicture(){
+    if(!evidence)return
+    const url=URL.createObjectURL(new Blob([JSON.stringify(evidence,null,2)],{type:'application/json'}))
+    const a=document.createElement('a');a.href=url;a.download='redmi-picture-evidence.json';a.click()
+    setTimeout(()=>URL.revokeObjectURL(url),1000)
+  }
   const report = $derived(connection?.report ?? null)
   let message = $state('')
   let requestedSource = $state<Input>('DP')
@@ -171,7 +187,7 @@
   function invalidate() {
     const previous=connection
     connection = null
-    controlAuthorized=false;vendor=null
+    controlAuthorized=false;vendor=null;evidence=null
     if(native&&previous)void closeSession(previous.session).catch(()=>{})
     message = ''
     error = ''
@@ -188,7 +204,7 @@
     if(!connection || busy)return
     const session=connection.session
     busy=true
-    try {await closeSession(session);connection=null;controlAuthorized=false;vendor=null;message='';error=''}
+    try {await closeSession(session);connection=null;controlAuthorized=false;vendor=null;evidence=null;message='';error=''}
     catch(e){invalidate();error=String(e)}
     finally{busy=false}
   }
@@ -222,6 +238,7 @@
     message = ''
     error = ''
     try {
+      evidence=null
       const id = await switchSource(current.session, requestedSource)
       current.report = { ...current.report, source: { value: String(id) } }
       message = '固件回读：' + sourceName(id) + '。'
@@ -312,6 +329,23 @@
             <div class="panel-heading"><div><h2>设备识别</h2></div><span class="tag">{connection.bound?'已识别序列属性':'仅诊断'}</span></div>
             <div class="control-row"><span>MTK 平台信息</span><button disabled={busy||!connection.bound} onclick={probeVendor}>读取平台信息</button></div>
             {#if vendor}<dl class="diagnostics"><div><dt>硬件平台</dt><dd>{vendor.hardware?.value||vendor.hardware?.error||'未知'}</dd></div><div><dt>板级平台</dt><dd>{vendor.board?.value||vendor.board?.error||'未知'}</dd></div><div><dt>mitv.service</dt><dd>{vendor.mitv_service?.error?'未知':vendor.mitv_service?.present?'发现安装路径':'未发现安装路径'}</dd></div></dl>{/if}
+          </section>
+        {/if}
+        {#if connection?.bound}
+          <section class="panel" aria-label="画质记录">
+            <div class="panel-heading"><div><h2>画质记录</h2><p>Android Settings · 只读</p></div><button onclick={capturePicture} disabled={busy||!report?.model||!('value' in report.model)||report.model.value.trim().toLowerCase()!=='mitv-mffu1'}>读取画质记录</button></div>
+            <p class="hint">当前仅支持已识别的 2025 款。记录值不代表底层实时画质或可写范围。</p>
+            {#if evidence}
+              <dl class="diagnostics">
+                <div><dt>最后记录的信号源</dt><dd>{evidence.source.status==='present'?sourceName(evidence.source.value??undefined):cachedValue(evidence.source)}</dd></div>
+                <div><dt>画面模式原始值</dt><dd>{cachedValue(evidence.pictureMode)}</dd></div>
+                <div><dt>采集前后记录</dt><dd>{evidence.context==='stable_cache'?'一致':'未知'}</dd></div>
+                {#each Object.entries(evidence.values) as [key,value] (key)}
+                  <div><dt>{pictureLabels[key]??key}</dt><dd>{cachedValue(value)}</dd></div>
+                {/each}
+              </dl>
+              <button onclick={exportPicture}>导出画质记录</button>
+            {/if}
           </section>
         {/if}
         {#if connection?.canSwitch}
