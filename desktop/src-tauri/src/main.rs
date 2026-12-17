@@ -50,7 +50,7 @@ async fn diagnose(address: String, retry: Option<bool>, state: tauri::State<'_, 
         } else { LiveDevice::connect(&address, "adb", Duration::from_secs(10))? };
         if !lifecycle::unchanged(epoch){return Err("系统电源状态已变化，请重新连接".into())}
         session.epoch=epoch;
-        let result = json!({"session": session.generation, "epoch":epoch.to_string(), "canSwitch": device.can_switch(), "bound":device.has_binding(), "report": report});
+        let result = json!({"session": session.generation, "epoch":epoch.to_string(), "canSwitch": device.can_switch(), "bound":device.has_binding(), "capabilities":device.capabilities(), "report": report});
         session.device = Some(device);
         Ok(result)
     }).await.map_err(|e| e.to_string())?
