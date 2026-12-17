@@ -17,6 +17,7 @@ fn main() {
         ["-s", _, "shell", "pm", "path", "mitv.service"] => println!("package:/system/fixture.apk"),
         ["-s", address, "shell", query] if query.starts_with("printf 'RMS-PROPS-1") => {
             if *address=="192.0.2.9:5555" { println!("RMS-PROPS-1\nwrong\nRMS-END"); }
+            else if ["192.0.2.12:5555","192.0.2.13:5555","192.0.2.14:5555"].contains(address) { println!("RMS-PROPS-1\nFuture-Monitor\nfixture/fingerprint\n15\nfalse\nRMS-END"); }
             else if *address=="192.0.2.10:5555" { println!("RMS-PROPS-1\nMiTV-MFFU1\nfixture/fingerprint\n14\n\nRMS-END"); }
             else {println!("RMS-PROPS-1\nMiTV-MFFU1\nfixture/fingerprint\n14\nfalse\nRMS-END");}
         }
@@ -25,9 +26,12 @@ fn main() {
             let keys=["mitv.tvplayer.hdmi.last.source","picture_mode","picture_backlight","xiaomi_picture_backlight","picture_brightness","picture_contrast","picture_saturation","picture_sharpness","picture_hue","picture_red_gain","picture_green_gain","picture_blue_gain","picture_content_adaptive","mitv.tvplayer.hdmi.last.source","picture_mode"];
             let expected=format!("printf 'RMS-PICTURE-1\\n' && {} && printf 'RMS-PICTURE-END\\n'",keys.iter().map(|k|format!("settings get global {k}")).collect::<Vec<_>>().join(" && "));
             if *query!=expected {process::exit(3)}
+            if *address=="192.0.2.13:5555" {println!("RMS-PICTURE-1\nnull\nnull\n{}\nnull\nnull\nRMS-PICTURE-END",vec!["null";11].join("\n"));return}
             let source_after=if *address=="192.0.2.11:5555"{"23"}else{"29"};
             println!("RMS-PICTURE-1\n29\n14\n65\n66\n50\n51\n52\n53\nnull\n-5\n0\nbad\n1\n{source_after}\n14\nRMS-PICTURE-END");
         }
+        ["-s", "192.0.2.12:5555"|"192.0.2.13:5555", "shell", "getprop", "ro.product.model"] => println!("Future-Monitor"),
+        ["-s", "192.0.2.14:5555", "shell", "getprop", "ro.product.model"] => println!("Different-Monitor"),
         ["-s", _, "shell", "getprop", "ro.product.model"] => println!("MiTV-MFFU1"),
         ["-s", _, "shell", "getprop", "ro.build.fingerprint"] => println!("fixture/fingerprint"),
         ["-s", _, "shell", "getprop", "ro.build.version.release"] => println!("14"),
