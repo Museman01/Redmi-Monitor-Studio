@@ -44,9 +44,16 @@ export async function setWindowShortcut(enabled: boolean): Promise<boolean> {
   return invoke<boolean>('set_window_shortcut', { enabled })
 }
 
-export type WindowsDisplay = {id:string;name:string;nameError:number|null;color:{
+type OutputResolution={width:number;height:number}
+export type OutputSignal={
+  desktopResolution:OutputResolution|null;
+  signalResolution:OutputResolution|null;
+  signalRefresh:{numerator:number;denominator:number}|null;
+  connector:string|null;
+}
+export type WindowsDisplay = {id:string;name:string;nameError:number|null;signal?:OutputSignal;color:{
   mode:'sdr'|'wcg'|'hdr'|'unknown';hdrSupported:boolean|null;bitsPerChannel:number|null;
-  api:string;error:string|null;advancedColorEnabled?:boolean}}
+  api:string;error:string|null;advancedColorEnabled?:boolean;hdrControl?:{binding:string;enabled:boolean}}}
 export function outputLabel(display: WindowsDisplay, outputs: WindowsDisplay[]): string {
   const namesakes = outputs.filter(other => other.name === display.name)
   return namesakes.length > 1 ? display.name+' · '+(namesakes.findIndex(other=>other.id===display.id) + 1) : display.name
@@ -54,6 +61,11 @@ export function outputLabel(display: WindowsDisplay, outputs: WindowsDisplay[]):
 export async function windowsDisplays():Promise<WindowsDisplay[]> {
   if(!native) throw new Error('需要 Windows 桌面客户端')
   return invoke<WindowsDisplay[]>('windows_displays')
+}
+
+export async function changeWindowsHdr(id:string,binding:string,expected:boolean,enabled:boolean):Promise<void>{
+  if(!native) throw new Error('需要 Windows 桌面客户端')
+  return invoke('change_windows_hdr',{id,binding,expected,enabled})
 }
 
 export type Candidate = {address:string;state:string;model:string|null;mdns:boolean}

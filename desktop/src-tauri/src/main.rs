@@ -170,6 +170,12 @@ async fn windows_displays() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(display_query::query).await.map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn change_windows_hdr(id: String, binding: String, expected: bool, enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || display_query::change_hdr(&id, &binding, expected, enabled))
+        .await.map_err(|e| e.to_string())?
+}
+
 // Serialize physical ADB/BLE operations across channels; no implicit failover.
 #[derive(Default)]
 struct DeviceBusy(std::sync::atomic::AtomicBool);
@@ -326,7 +332,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
+        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }
