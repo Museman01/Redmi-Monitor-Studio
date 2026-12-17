@@ -47,11 +47,21 @@ fn real_subprocess_roundtrip() {
     assert!(live.can_switch());
     assert!(live.has_binding());
     assert_eq!(live.vendor_probe().unwrap()["mitv_service"]["present"],true);
+    let evidence=live.picture_evidence(||true).unwrap();
+    assert_eq!(evidence["profile"],"2025");
+    assert_eq!(evidence["firmware"],"fixture/fingerprint");
+    assert_eq!(evidence["values"]["picture_backlight"]["value"],65);
+    assert_eq!(evidence["writable"],false);
+    assert!(evidence.get("serial").is_none());
+    assert!(live.picture_evidence(||false).is_err());
+    let (changed,_)=LiveDevice::connect("192.0.2.11",exe.clone(),long).unwrap();
+    assert!(changed.picture_evidence(||true).unwrap_err().contains("changed during capture"));
     let (unbound,_) = LiveDevice::connect("192.0.2.8",exe.clone(),long).unwrap();
     assert!(!unbound.has_binding());
     assert!(!unbound.can_switch());
     assert!(unbound.switch_source(29).is_err());
     assert!(unbound.vendor_probe().is_err());
+    assert!(unbound.picture_evidence(||true).is_err());
     assert_eq!(live.switch_source(29).unwrap(), 29);
     assert!(live.switch_source_guarded(29,||false).unwrap_err().contains("expired"));
     // The first guard permits identity reads, the second revokes the session
