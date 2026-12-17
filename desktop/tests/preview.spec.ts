@@ -517,3 +517,62 @@ test('bound read-only picture evidence and export',async({page},info)=>{
   expect(calls.filter(c=>c==='picture_evidence')).toHaveLength(1)
   expect(calls.some(c=>c==='switch_source'||c==='apply_ble')).toBe(false)
 })
+
+test('control dispatch checks the selected adapter and never falls back after a write error', async ({page}) => {
+  await page.addInitScript(() => {
+    Reflect.set(window, 'isTauri', true)
+    Reflect.set(window, 'rmsControlCalls', [])
+    Reflect.set(window, '__TAURI_INTERNALS__', {
+      invoke: async (command: string, args: unknown) => {
+        if (command !== 'switch_source' && command !== 'apply_ble') return
+        Reflect.get(window, 'rmsControlCalls').push({command, args})
+        if (command === 'switch_source') throw new Error('Fixture: source readback did not confirm')
+        return {volume: 45}
+      }
+    })
+  })
+  await page.goto('/')
+  const outcome = await page.evaluate(async () => {
+    const path = '/src/control.ts'
+    const {applyControl} = await import(path) as typeof import('../src/control')
+    const adb = {
+      transport:'adb' as const, source:'HDMI 1' as const, authorized:true,
+      connection:{session:7, epoch:'1', bound:true, canSwitch:true, report:{}, capabilities:{
+        schema:1 as const,model:'Fixture',profile:'2025' as const,platformProbe:true,pictureEvidence:false,
+        sourceControl:{status:'available' as const,inputs:['DP', 'HDMI 1'] as Array<'DP'|'HDMI 1'>},
+        pictureWrite:false as const
+      }}
+    }
+    const ble = {
+      transport:'ble' as const,address:'AA:BB:CC:DD:EE:FF',token:'fixture-token',confirmed:true,
+      observation:{source:null,volume:40,backlight:null,muted:null,receipt:'1',receiptTtlSeconds:120,
+        capabilities:{volume:{min:0,max:100,step:1,unit:'percent' as const},backlight:null}},
+      changes:[{kind:'volume' as const,expected:40,value:45}]
+    }
+    const rejects = async (operation: Promise<unknown>) => {
+      try { await operation; return false } catch { return true }
+    }
+    const denied = [
+      await rejects(applyControl({...adb,authorized:false})),
+      await rejects(applyControl({...adb,source:'USB-C'})),
+      await rejects(applyControl({...adb,connection:{...adb.connection,bound:false}})),
+      await rejects(applyControl({...ble,observation:{...ble.observation,receipt:''}})),
+      await rejects(applyControl({...ble,changes:[{kind:'volume',expected:39,value:45}]})),
+      await rejects(applyControl({...ble,changes:[...ble.changes,...ble.changes]})),
+      await rejects(applyControl({...ble,changes:[{kind:'backlight',expected:40,value:45}]}))
+    ]
+    const failedWrite = await rejects(applyControl(adb))
+    const callsAfterFailure = Reflect.get(window, 'rmsControlCalls').map(({command}: {command:string}) => command)
+    const result = await applyControl(ble)
+    return {denied,failedWrite,callsAfterFailure,volume:result.volume,calls:Reflect.get(window, 'rmsControlCalls')}
+  })
+  expect(outcome.denied).toEqual([true,true,true,true,true,true,true])
+  expect(outcome.failedWrite).toBe(true)
+  expect(outcome.callsAfterFailure).toEqual(['switch_source'])
+  expect(outcome.volume).toBe(45)
+  expect(outcome.calls).toEqual([
+    {command:'switch_source',args:{sessionId:7,source:23}},
+    {command:'apply_ble',args:{address:'AA:BB:CC:DD:EE:FF',token:'fixture-token',
+      changes:[{kind:'volume',expected:40,value:45}],receipt:'1',confirmed:true}}
+  ])
+})
