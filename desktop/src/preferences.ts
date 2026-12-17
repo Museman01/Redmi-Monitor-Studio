@@ -1,12 +1,12 @@
-import { initial, inputs } from './device'
-import type { Model, Input } from './device'
+import { initial, previewInputs } from './device'
+import type { Input } from './device'
 
 export type Theme = 'system' | 'light' | 'dark'
 export type Effects = 'glass' | 'lite'
 export type DemoState = typeof initial
 type Picture = Pick<DemoState, 'brightness' | 'hdr' | 'gamut' | 'dimming' | 'temperature' | 'vrr' | 'mode' | 'crosshair' | 'nightVision'>
 export type Preset = { name: string; picture: Picture }
-export type Preferences = { version: 1; theme: Theme; effects: Effects; device: DemoState; presets: Preset[] }
+export type Preferences = { version: 2; theme: Theme; effects: Effects; device: DemoState; presets: Preset[] }
 export const storageKey = 'redmi-monitor-studio.preferences.v1'
 export const backupKey=storageKey+'.previous'
 
@@ -20,7 +20,7 @@ export const builtins: Preset[] = [
   { name: '影音', picture: { ...picture(initial), brightness: 60, hdr: true, gamut: 'DCI-P3', vrr: false } }
 ]
 export function defaults(): Preferences {
-  return { version: 1, theme: 'system', effects: 'glass', device: { ...initial }, presets: [] }
+  return { version: 2, theme: 'system', effects: 'glass', device: { ...initial }, presets: [] }
 }
 function obj(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('配置格式无效')
@@ -59,9 +59,8 @@ export function presetName(value: unknown): string {
 export function parsePreferences(text: string): Preferences {
   if (text.length > 65536) throw new Error('配置文件过大')
   const c = obj(JSON.parse(text))
-  if (c.version !== 1) throw new Error('不支持的配置版本')
+  if (c.version !== 1 && c.version !== 2) throw new Error('不支持的配置版本')
   const d = obj(c.device)
-  const model = choice<Model>(d.model, ['2025','2026'])
   if (!Array.isArray(c.presets) || c.presets.length > 20) throw new Error('预设数量无效')
   const seen = new Set<string>()
   const presets = c.presets.map(value => {
@@ -72,9 +71,9 @@ export function parsePreferences(text: string): Preferences {
     return { name, picture: readPicture(p.picture) }
   })
   return {
-    version: 1, theme: choice<Theme>(c.theme, ['system','light','dark']),
+    version: 2, theme: choice<Theme>(c.theme, ['system','light','dark']),
     effects: c.effects === undefined ? 'glass' : choice<Effects>(c.effects, ['glass','lite']),
-    device: { ...readPicture(d), model, input: choice<Input>(d.input, inputs(model)),
+    device: { ...readPicture(d), input: choice<Input>(d.input, previewInputs),
       volume: integer(d.volume, 0, 100), muted: bool(d.muted) },
     presets
   }

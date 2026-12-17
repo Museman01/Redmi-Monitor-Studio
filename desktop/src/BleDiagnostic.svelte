@@ -53,23 +53,23 @@
     try{
       result=await applyControl({transport:'ble',address:selected,token:secret,observation,changes:batch,confirmed})
       syncValues()
-      notice='已确认，已断开连接。'
+      notice='已应用。'
     }
     catch(e){error=String(e);resetControl()}
     finally{busy=false}
   }
 </script>
-<section class="panel" aria-label="BLE 设备控制">
-  <div class="panel-heading"><div><h2>BLE 设备控制</h2><p>GATT</p></div><button onclick={scan} disabled={!native||busy||disabled}>{busy?'正在处理…':'搜索设备'}</button></div>
-  <p class="hint">需要兼容的 BLE 伴侣服务。</p>
+<section class="panel" aria-label="蓝牙控制">
+  <div class="panel-heading"><div><h2>蓝牙控制</h2></div><button onclick={scan} disabled={!native||busy||disabled}>{busy?'正在处理…':'搜索设备'}</button></div>
+  <p class="hint">显示器需开启兼容的蓝牙控制服务。</p>
   {#if !native}<p class="hint">需要 Windows 桌面客户端。</p>{/if}
   {#if candidates}
-    {#if candidates.length===0}<p class="hint">未发现兼容服务，请检查蓝牙和显示器端服务。</p>
+    {#if candidates.length===0}<p class="hint">没找到可通过蓝牙控制的显示器。</p>
     {:else}
       <form class="connect" onsubmit={e=>{e.preventDefault();void probe()}}>
         <label for="ble-target">设备</label>
         <select id="ble-target" bind:value={selected} disabled={busy||disabled} onchange={()=>{token='';authorized=false;result=null;resetControl()}}><option value="">请选择</option>{#each candidates as c (c.address)}<option value={c.address}>{c.name} · {c.address}</option>{/each}</select>
-        <label for="ble-token">认证令牌</label>
+        <label for="ble-token">连接令牌</label>
         <input id="ble-token" type="password" autocomplete="off" maxlength="113" required bind:value={token} disabled={busy||disabled}/>
         <label class="mode-switch"><input type="checkbox" class="toggle" bind:checked={authorized} disabled={busy||disabled}/> 确认设备</label>
         <button class="primary" type="submit" disabled={!native||busy||disabled||!selected||!token||!authorized}>连接并读取</button>
@@ -90,8 +90,8 @@
           {#if result.capabilities.volume!==null}
             <div class="control-row"><label for="ble-volume">音量</label><input id="ble-volume" type="range" min={result.capabilities.volume.min} max={result.capabilities.volume.max} step={result.capabilities.volume.step} bind:value={volume} style:--progress={progress(volume,result.capabilities.volume)} disabled={busy||disabled} oninput={()=>controlConfirmed=false}/><output for="ble-volume">{volume}%</output></div>
           {/if}
-          <label class="mode-switch"><input type="checkbox" class="toggle" bind:checked={controlConfirmed} disabled={busy||disabled}/> 确认写入</label>
-          <p class="hint">重新输入令牌。读取凭证有效期 {result.receiptTtlSeconds} 秒，过期后重新读取。</p>
+          <label class="mode-switch"><input type="checkbox" class="toggle" bind:checked={controlConfirmed} disabled={busy||disabled}/> 确认更改</label>
+          <p class="hint">应用前请确认设备并重新输入令牌。超过 {result.receiptTtlSeconds} 秒需重新读取。</p>
           <button class="primary" type="submit" disabled={!native||busy||disabled||!experimental||!validChange||!controlConfirmed||!token||!authorized}>应用{changes.length>0?'（'+changes.length+' 项）':''}</button>
         </form>
       {/if}

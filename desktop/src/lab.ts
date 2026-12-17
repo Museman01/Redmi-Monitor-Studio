@@ -1,11 +1,10 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { Model } from './device'
 
 export type Trigger = {kind:'hdr';value:boolean} | {kind:'foreground_app';value:string} | {kind:'minute';value:number}
 export type Action = {kind:'source'|'backlight'|'volume';value:number}
 export type Fault = 'none'|'offline'|'reject_write'|'ignore_write'|'lost_readback'
 export type Rule = {id:string;target:string;enabled:boolean;priority:number;trigger:Trigger;action:Action}
-export type VirtualDevice = {id:string;model:Model;state:{source:number;volume:number;backlight:number;muted:boolean};writes:number;fault:Fault}
+export type VirtualDevice = {id:string;inputs?:number[];state:{source:number;volume:number;backlight:number;muted:boolean};writes:number;fault:Fault}
 export type JournalEntry = {sequence:number;target:string;rule:string;action:Action;status:'confirmed'|'invalid_setting'|'not_confirmed'|'failed'|'skipped';detail:string}
 export type Snapshot = {devices:VirtualDevice[];rules:Rule[];journal:JournalEntry[];matched:number|null;storageWarning:string|null}
 export type Request = {op:'snapshot'|'clear_journal'|'reset'} | {op:'put_rule';rule:Rule} |

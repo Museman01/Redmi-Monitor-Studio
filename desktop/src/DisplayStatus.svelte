@@ -1,6 +1,8 @@
 <script lang="ts">
-  import {native,windowsDisplays} from './device'
+  import {onMount} from 'svelte'
+  import {native,windowsDisplays,outputLabel} from './device'
   import type {WindowsDisplay} from './device'
+  let {auto=false}: {auto?:boolean} = $props()
   let outputs=$state<WindowsDisplay[]|null>(null)
   let busy=$state(false)
   let error=$state('')
@@ -12,18 +14,21 @@
     catch(e){error=String(e)}
     finally{busy=false}
   }
+  onMount(()=>{if(auto&&native)void refresh()})
 </script>
-<section class="panel" aria-label="Windows 显示输出">
-  <div class="panel-heading"><div><h2>Windows 显示输出</h2></div><button disabled={!native||busy} onclick={refresh}>{busy?'正在读取…':'读取显示输出'}</button></div>
+<section class="panel" aria-label="电脑连接的显示器">
+  <div class="panel-heading"><div><h2>电脑连接的显示器</h2></div><button disabled={!native||busy} onclick={refresh}>{busy?'正在读取…':'刷新列表'}</button></div>
   {#if !native}<p class="hint">需要 Windows 桌面客户端。</p>{/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if outputs}
     {#each outputs as d (d.id)}
-      <div class="output"><div class="output-title"><strong>{d.name}</strong><span class="tag">{modes[d.color.mode]}</span></div>
-        <small>{d.id} · {d.color.api}</small>
+      <div class="output"><div class="output-title"><strong>{outputLabel(d, outputs)}</strong><span class="tag">{modes[d.color.mode]}</span></div>
+
         <p class="hint">HDR 支持：{d.color.hdrSupported===null?'未知':d.color.hdrSupported?'是':'否'} · 色深：{d.color.bitsPerChannel??'未知'}{d.color.bitsPerChannel===null?'':' bit'}</p>
-        {#if d.color.error}<p class="error">{d.color.error}</p>{/if}
-        {#if d.nameError!==null}<p class="hint">设备名称读取失败：{d.nameError}</p>{/if}
+        {#if d.color.error||d.nameError!==null}<details><summary>查看读取详情</summary>
+          {#if d.color.error}<p class="error">{d.color.error}</p>{/if}
+          {#if d.nameError!==null}<p class="hint">名称读取失败：{d.nameError}</p>{/if}
+        </details>{/if}
       </div>
     {:else}<p class="hint">未检测到活动显示输出。</p>{/each}
   {/if}
@@ -31,5 +36,4 @@
 <style>
   .output{border-top:1px solid var(--rim);padding:12px 0;overflow-wrap:anywhere}
   .output-title{display:flex;align-items:center;justify-content:space-between;gap:8px}
-  small{display:block;font-size:11px;color:var(--muted);margin-top:5px}
 </style>
