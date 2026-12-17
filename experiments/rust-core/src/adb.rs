@@ -13,7 +13,7 @@ const MAX_OUTPUT: u64 = 2 * 1024 * 1024;
 pub enum AdbError {
     Address, Io(std::io::Error), Timeout, OutputLimit, InvalidUtf8,
     Exit { code: Option<i32>, detail: String }, Unavailable(String),
-    Identity, Unsupported, InvalidSource, CommandRejected(String),
+    Identity, SessionExpired, Unsupported, InvalidSource, CommandRejected(String),
 }
 impl From<std::io::Error> for AdbError {
     fn from(e: std::io::Error) -> Self { Self::Io(e) }
@@ -29,6 +29,7 @@ impl fmt::Display for AdbError {
             Self::Exit { code, detail } => write!(f, "ADB exited {code:?}: {detail}"),
             Self::Unavailable(s) => write!(f, "ADB device unavailable: {s}"),
             Self::Identity => f.write_str("ADB device identity not independently verified"),
+            Self::SessionExpired => f.write_str("ADB session expired; reconnect"),
             Self::Unsupported => f.write_str("unsupported ADB operation"),
             Self::InvalidSource => f.write_str("unknown or unsupported source"),
             Self::CommandRejected(s) => write!(f, "ADB command rejected: {s}"),
@@ -281,19 +282,31 @@ impl Adb {
 
 /// Source-only backend. Last-source settings do not establish visual success.
 /// No 2026 device writes until its independent Android model is confirmed.
-pub struct AdbSourceBackend { adb: Adb, profile: Profile, binding: Option<(String,String)> }
+pub struct AdbSourceBackend {
+    adb: Adb, profile: Profile, binding: Option<(String,String)>,
+    guard: Option<Box<dyn Fn()->bool + Send + Sync>>,
+}
 
 impl AdbSourceBackend {
-    pub fn new(adb: Adb, profile: Profile) -> Self { Self { adb, profile, binding:None } }
+    pub fn new(adb: Adb, profile: Profile) -> Self { Self { adb, profile, binding:None, guard:None } }
     pub fn bound(adb:Adb,profile:Profile,serial:String,fingerprint:String)->Self{
-        Self{adb,profile,binding:Some((serial,fingerprint))}
+        Self{adb,profile,binding:Some((serial,fingerprint)),guard:None}
+    }
+    /// A host lifecycle guard is checked before and after identity reads and
+    /// each control subprocess. It does not undo an already transmitted write.
+    pub fn with_guard(mut self, guard:impl Fn()->bool+Send+Sync+'static)->Self{
+        self.guard=Some(Box::new(guard));self
+    }
+    fn check_guard(&self)->Result<(),AdbError>{
+        if self.guard.as_ref().is_some_and(|g|!g()){Err(AdbError::SessionExpired)}else{Ok(())}
     }
     fn check_identity(&self) -> Result<(), AdbError> {
+        self.check_guard()?;
         if self.adb.profile("")? != Some(self.profile) { return Err(AdbError::Identity); }
         if let Some((serial,fingerprint))=&self.binding {
             if self.adb.serial()? != *serial || self.adb.fingerprint()? != *fingerprint {return Err(AdbError::Identity);}
         }
-        Ok(())
+        self.check_guard()
     }
 }
 
@@ -302,6 +315,7 @@ impl Backend for AdbSourceBackend {
     fn read_state(&mut self) -> Result<State, AdbError> {
         self.check_identity()?;
         let raw = self.adb.shell(&["settings", "get", "global", "mitv.tvplayer.hdmi.last.source"])?;
+        self.check_guard()?;
         let source = raw.parse::<u8>().ok().and_then(|v| Source::try_from(v).ok())
             .ok_or(AdbError::InvalidSource)?;
         Ok(State { source: Some(source), ..State::default() })
@@ -314,6 +328,7 @@ impl Backend for AdbSourceBackend {
         let output = self.adb.shell(&["am", "start", "-a", "com.xiaomi.mitv.tvplayer.EXTSRC_PLAY",
             "-n", "com.xiaomi.mitv.tvplayer/.ExternalSourceActivity", "--ei", "input", &id,
             "-f", "0x10000000"])?;
+        self.check_guard()?;
         let lower = output.to_ascii_lowercase();
         if ["error:", "exception", "permission denial"].iter().any(|s| lower.contains(*s)) {
             return Err(AdbError::CommandRejected(output));

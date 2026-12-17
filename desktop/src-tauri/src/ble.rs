@@ -37,9 +37,9 @@ mod platform {
     struct Cached { at:Instant, epoch:u64, adapter:Adapter, entries:Entries }
     static CACHE:OnceLock<Mutex<Option<Cached>>>=OnceLock::new();
     fn cache()->&'static Mutex<Option<Cached>>{CACHE.get_or_init(||Mutex::new(None))}
-    fn remember(adapter:Adapter,entries:Entries){
+    fn remember(adapter:Adapter,entries:Entries,epoch:u64){
+        if !crate::lifecycle::unchanged(epoch){return}
         let at=Instant::now();
-        let epoch=crate::lifecycle::epoch();
         if let Ok(mut slot)=cache().lock(){*slot=Some(Cached{at,epoch,adapter,entries});}
         // Single bounded expiry timer, not a scanner or persistent connection.
         tauri::async_runtime::spawn(async move{
@@ -51,9 +51,23 @@ mod platform {
     }
     fn take_cached(address:&str)->Option<(Adapter,Entries)>{
         let c=cache().lock().ok()?.take()?;
-        if c.at.elapsed()>=CACHE_TTL||!crate::lifecycle::unchanged(c.epoch)
-            ||!c.entries.iter().any(|(_,v)|v["address"].as_str()==Some(address)){return None}
+        if !cache_eligible(c.at.elapsed(),c.epoch,crate::lifecycle::epoch(),
+            c.entries.iter().any(|(_,v)|v["address"].as_str()==Some(address))){return None}
         Some((c.adapter,c.entries))
+    }
+    fn cache_eligible(age:Duration,recorded_epoch:u64,current_epoch:u64,address_matches:bool)->bool{
+        age<CACHE_TTL&&recorded_epoch==current_epoch&&address_matches
+    }
+    #[cfg(test)]
+    mod cache_tests{
+        use super::*;
+        #[test]
+        fn cache_is_bounded_to_address_epoch_and_age(){
+            assert!(cache_eligible(Duration::from_secs(19),4,4,true));
+            assert!(!cache_eligible(Duration::from_secs(20),4,4,true));
+            assert!(!cache_eligible(Duration::ZERO,4,5,true));
+            assert!(!cache_eligible(Duration::ZERO,4,4,false));
+        }
     }
     type Notifications=Pin<Box<dyn Stream<Item=ValueNotification>+Send>>;
     fn service()->Uuid { SERVICE_UUID.parse().expect("constant UUID") }
@@ -89,9 +103,11 @@ mod platform {
     }
     pub async fn scan()->Result<Value,String> {
         if let Ok(mut slot)=cache().lock(){slot.take();}
+        let epoch=crate::lifecycle::epoch();
         let (adapter,entries)=candidates().await?;
+        if !crate::lifecycle::unchanged(epoch){return Err("系统电源状态已变化，请重新搜索".into())}
         let value=json!(entries.iter().map(|(_,v)|v).collect::<Vec<_>>());
-        remember(adapter,entries);
+        remember(adapter,entries,epoch);
         Ok(value)
     }
 
@@ -205,7 +221,7 @@ mod platform {
         match (result,cleanup) {
             (Ok(state),Ok(()))=>{
                 if !crate::lifecycle::unchanged(epoch){return Err("系统电源状态已变化，请重新读取".into())}
-                remember(adapter,vec![(p,entry)]);
+                remember(adapter,vec![(p,entry)],epoch);
                 Ok(state)
             },
             (Ok(_),Err(_))=>Err("Disconnect failed; refresh state.".into()),

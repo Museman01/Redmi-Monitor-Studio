@@ -53,6 +53,14 @@ fn real_subprocess_roundtrip() {
     assert!(unbound.switch_source(29).is_err());
     assert!(unbound.vendor_probe().is_err());
     assert_eq!(live.switch_source(29).unwrap(), 29);
+    assert!(live.switch_source_guarded(29,||false).unwrap_err().contains("expired"));
+    // The first guard permits identity reads, the second revokes the session
+    // before any source write. The fixture rejects HDMI 1 writes, so receiving
+    // SessionExpired rather than Exit establishes that the write was not sent.
+    let calls=std::sync::atomic::AtomicUsize::new(0);
+    let mut guarded=AdbSourceBackend::bound(adb("192.0.2.1",long),Profile::GPro2025,"fixture-device-42".into(),"fixture/fingerprint".into())
+        .with_guard(move||calls.fetch_add(1,std::sync::atomic::Ordering::Relaxed)==0);
+    assert!(matches!(guarded.write(Setting::Source(Source::Hdmi1)),Err(AdbError::SessionExpired)));
     assert!(live.switch_source(30).is_err());
     assert!(live.switch_source(25).is_err());
     assert!(LiveDevice::connect("192.0.2.3", exe.clone(), long).is_err());

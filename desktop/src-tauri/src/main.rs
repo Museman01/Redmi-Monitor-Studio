@@ -22,7 +22,10 @@ struct Session {
 type Shared = Arc<Mutex<Session>>;
 impl Session{
     fn check_epoch(&mut self)->Result<(),String>{
-        if lifecycle::unchanged(self.epoch){Ok(())}else{
+        self.check_epoch_against(lifecycle::epoch())
+    }
+    fn check_epoch_against(&mut self, current:u64)->Result<(),String>{
+        if self.epoch==current{Ok(())}else{
             self.device=None;self.authorized=false;
             Err("系统电源状态已变化，请重新连接".into())
         }
@@ -111,7 +114,8 @@ async fn switch_source(session_id: u32, source: u8, state: tauri::State<'_, Shar
         session.check_epoch()?;
         if !session.authorized {return Err("Explicit control authorization required".into())}
         let device = session.device.take().ok_or("Reconnect before control")?;
-        let result = device.switch_source(source);
+        let epoch=session.epoch;
+        let result = device.switch_source_guarded(source,move||lifecycle::unchanged(epoch));
         session.check_epoch()?;
         if result.is_ok() { session.device = Some(device); } else {session.authorized=false;}
         result
@@ -293,4 +297,19 @@ fn main() {
         .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, sync_window_memory, report_ui_ready, connection_epoch])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
+}
+
+#[cfg(test)]
+mod lifecycle_tests{
+    use super::*;
+    #[test]
+    fn expired_session_loses_authorization(){
+        let mut session=Session{epoch:12,authorized:true,..Session::default()};
+        assert!(session.check_epoch_against(12).is_ok());
+        assert!(session.authorized);
+        assert!(session.check_epoch_against(13).is_err());
+        assert!(!session.authorized);
+        assert!(session.device.is_none());
+        assert!(session.check_epoch_against(13).is_err());
+    }
 }
