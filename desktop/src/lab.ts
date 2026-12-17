@@ -28,3 +28,7 @@ export function setForegroundObserver(enabled:boolean):Promise<ForegroundStatus>
 export type TimeStatus={active:boolean;supported:boolean;minute:number|null;ticks:number;matched:number;dropped:number;error:string|null}
 export function timeStatus():Promise<TimeStatus>{return invoke('time_status')}
 export function setTimeObserver(enabled:boolean):Promise<TimeStatus>{return invoke('set_time_observer',{enabled})}
+
+export type HdrStatus={active:boolean;supported:boolean;id:string|null;name:string|null;mode:'sdr'|'wcg'|'hdr'|'unknown'|null;samples:number;edges:number;matched:number;dropped:number;error:string|null}
+export function hdrStatus():Promise<HdrStatus>{return invoke('hdr_status')}
+export function setHdrObserver(enabled:boolean,id:string|null):Promise<HdrStatus>{return invoke('set_hdr_observer',{enabled,id})}
