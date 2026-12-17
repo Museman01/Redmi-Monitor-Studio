@@ -427,3 +427,35 @@ test('120 and 160 input events per burst retain final slider value',async({page}
     expect((await page.evaluate(()=>Number(Reflect.get(window,'preferenceWrites'))))-before).toBe(1)
   }
 })
+
+
+test('scaled desktop viewports and keyboard controls',async({browser,baseURL},info)=>{
+  test.setTimeout(120000)
+  // Emulated device pixel ratio; not a physical Windows monitor or refresh-rate test.
+  for(const scale of [1.25,1.5,2]){
+    const context=await browser.newContext({
+      baseURL, viewport:{width:Math.floor(1920/scale),height:Math.floor(1080/scale)},
+      deviceScaleFactor:scale, reducedMotion:'reduce'
+    })
+    try{
+      const page=await context.newPage()
+      await page.goto('/')
+      expect(await page.evaluate(()=>devicePixelRatio)).toBe(scale)
+      await page.locator('#brightness').focus()
+      const old=Number(await page.locator('#brightness').inputValue())
+      await page.keyboard.press('ArrowRight')
+      await expect(page.locator('#brightness')).toHaveValue(String(Math.min(100,old+1)))
+      for(const name of ['概览','显示','游戏','音频','系统','自动化','设置']){
+        await page.getByRole('button',{name,exact:true}).click()
+        await expect(page.getByRole('heading',{level:1,name,exact:true})).toBeVisible()
+        if(name==='系统')await expect(page.getByRole('region',{name:'Windows 显示输出'})).toBeVisible()
+        if(name==='自动化')await expect(page.getByRole('region',{name:'自动化测试'})).toBeVisible()
+        const layout=await page.evaluate(()=>({
+          width:innerWidth,scroll:document.documentElement.scrollWidth
+        }))
+        expect(layout.scroll).toBeLessThanOrEqual(layout.width+1)
+        await page.screenshot({path:info.outputPath('dpi-'+scale+'-'+name+'.png'),animations:'disabled',fullPage:true})
+      }
+    }finally{await context.close()}
+  }
+})
