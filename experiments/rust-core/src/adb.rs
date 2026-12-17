@@ -220,8 +220,11 @@ fn parse_picture_cache(output:&str)->Result<Value,AdbError>{
     let context=if source["status"]=="present"&&mode["status"]=="present"{"stable_cache"}else{"unknown"};
     let values:serde_json::Map<String,Value>=PICTURE_KEYS.iter().zip(&lines[3..end])
         .map(|(key,value)|(key.to_string(),cache_value(value))).collect();
+    let present=values.values().filter(|v|v["status"]=="present").count();
+    let invalid=values.values().filter(|v|v["status"]=="invalid").count();
     Ok(json!({"schema":1,"evidence":"android_global_cache","context":context,
-        "source":source,"pictureMode":mode,"values":values,"runtimeCapabilities":null,"writable":false}))
+        "source":source,"pictureMode":mode,"values":values,"presentCount":present,"invalidCount":invalid,
+        "runtimeCapabilities":null,"writable":false}))
 }
 
 pub struct Adb { address: String, executable: PathBuf, timeout: Duration }
@@ -243,8 +246,11 @@ impl Adb {
         command.extend_from_slice(args);
         self.run(&command)
     }
+    pub fn model(&self)->Result<String,AdbError>{
+        self.shell(&["getprop","ro.product.model"])
+    }
     pub fn profile(&self, edid: &str) -> Result<Option<Profile>, AdbError> {
-        Ok(Profile::identify(edid, &self.shell(&["getprop", "ro.product.model"])?))
+        Ok(Profile::identify(edid, &self.model()?))
     }
     /// Local-only binding evidence. A vendor property is not cryptographic identity.
     pub fn serial(&self) -> Result<String, AdbError> {
