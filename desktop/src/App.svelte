@@ -2,6 +2,8 @@
   import { tick } from 'svelte'
   import { native, diagnose, sourceName, initial, previewInputs, displayName, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession, authorizeSource, vendorProbe, syncWindowMemory, connectionEpoch, pictureEvidence } from './device'
   import { applyControl, canControlSource } from './control'
+  import { loadRememberedMonitor, rememberedMonitor, saveRememberedMonitor } from './rememberedMonitor'
+  import type { RememberedMonitor } from './rememberedMonitor'
   import type { LiveConnection, Input, Discovery, VendorProbe, PictureEvidence, CacheValue } from './device'
   import { builtins, picture, presetName, loadPreferences, savePreferences, parsePreferences } from './preferences'
   import type { Theme, Effects, Preset, Preferences } from './preferences'
@@ -109,6 +111,8 @@
     }
   })
   let address = $state('')
+  let savedMonitor = $state<RememberedMonitor | null>(native ? loadRememberedMonitor() : null)
+  let rememberedNotice = $state('')
   let discovered = $state<Discovery|null>(null)
   let retryConnection = $state(false)
   let busy = $state(false)
@@ -133,6 +137,10 @@
   }
   const report = $derived(connection?.report ?? null)
   const attachedName = $derived(displayName(connection?.capabilities.model))
+  const saveCandidate = $derived(connection ? rememberedMonitor(address, connection.capabilities.model) : null)
+  const alreadyRemembered = $derived(saveCandidate !== null &&
+    saveCandidate.address === savedMonitor?.address &&
+    saveCandidate.model.toLowerCase() === savedMonitor.model.toLowerCase())
   const lastSource = $derived(report?.source && 'value' in report.source ? sourceName(report.source.value) : null)
   let message = $state('')
   let requestedSource = $state<Input>('DP')
@@ -201,11 +209,11 @@
       }
     }catch{/* Native operations independently validate the epoch. */}
   }
-  function invalidate() {
+  function invalidate(close=true) {
     const previous=connection
     connection = null
     controlAuthorized=false;vendor=null;evidence=null
-    if(native&&previous)void closeSession(previous.session).catch(()=>{})
+    if(native&&previous&&close)void closeSession(previous.session).catch(()=>{})
     message = ''
     error = ''
   }
@@ -225,17 +233,49 @@
     catch(e){invalidate();error=String(e)}
     finally{busy=false}
   }
-  async function readDevice() {
+  function rememberConnectedMonitor() {
+    if (!native || busy || !saveCandidate) return
+    try {
+      saveRememberedMonitor(saveCandidate)
+      savedMonitor = saveCandidate
+      rememberedNotice = '已记住此显示器。'
+    } catch { rememberedNotice = '无法保存，请重试。' }
+  }
+  function forgetMonitor() {
+    if (busy || !savedMonitor) return
+    try {
+      saveRememberedMonitor(null)
+      savedMonitor = null
+      rememberedNotice = '已忘记显示器。'
+    } catch { rememberedNotice = '无法删除记录，请重试。' }
+  }
+  async function readDevice(saved?: RememberedMonitor) {
     if (!native || busy || !address.trim()) return
-    invalidate()
+    const previous = connection
+    invalidate(false)
+    rememberedNotice = ''
     busy = true
     try {
-      connection = await diagnose(address,retryConnection)
+      if (previous) await closeSession(previous.session)
+      const next = await diagnose(address,retryConnection)
+      if (saved && rememberedMonitor(address, next.capabilities.model)?.model.toLowerCase() !== saved.model.toLowerCase()) {
+        await closeSession(next.session)
+        error = '此地址的设备型号已变化。请确认显示器地址后手动连接。'
+        return
+      }
+      connection = next
       const allowed=connection.capabilities.sourceControl.inputs
       if(allowed.length&&!allowed.includes(requestedSource))requestedSource=allowed[0]
     }
     catch (e) { error = String(e) }
     finally { busy = false }
+  }
+
+  async function reconnectRememberedMonitor() {
+    if (!savedMonitor || busy) return
+    const saved = savedMonitor
+    address = saved.address
+    await readDevice(saved)
   }
 
   async function toggleControl(){
@@ -338,6 +378,15 @@
         {/await}
         <section class="panel">
           <div class="panel-heading"><div><h2>{connection ? attachedName : '连接显示器'}</h2></div></div>
+          {#if savedMonitor}
+            <div class="control-row">
+              <div style="min-width:0;flex:1;overflow-wrap:anywhere"><strong>{displayName(savedMonitor.model)}</strong><p class="hint">{savedMonitor.address}</p></div>
+              <div class="connect-row">
+                <button disabled={busy} onclick={reconnectRememberedMonitor}>一键重连</button>
+                <button disabled={busy} onclick={forgetMonitor}>忘记此显示器</button>
+              </div>
+            </div>
+          {/if}
           <div class="control-row"><span>通过网络连接</span><button disabled={!native||busy} onclick={discoverDevices}>发现设备</button></div>
           {#if discovered}
             {#if discovered.warning}<p class="hint">{discovered.warning}</p>{/if}
@@ -347,10 +396,16 @@
           {/if}
           <form class="connect" onsubmit={(event) => { event.preventDefault(); void readDevice() }}>
             <label for="address">显示器 IP 地址</label>
-            <div class="connect-row"><input id="address" placeholder="192.168.2.100:5555" bind:value={address} oninput={invalidate} disabled={busy}/><button class="primary" type="submit" disabled={!native || busy || !address.trim()}>{busy ? '正在连接…' : connection?'重新连接':'连接'}</button></div>
+            <div class="connect-row"><input id="address" placeholder="192.168.2.100:5555" bind:value={address} oninput={()=>invalidate()} disabled={busy}/><button class="primary" type="submit" disabled={!native || busy || !address.trim()}>{busy ? '正在连接…' : connection?'重新连接':'连接'}</button></div>
           </form>
           <details class="extra"><summary>连接选项</summary><label class="mode-switch"><input type="checkbox" class="toggle" bind:checked={retryConnection} disabled={busy||!native}/> 连接失败时重试</label></details>
-          {#if connection}<button style="margin-top:12px" disabled={busy} onclick={disconnectDevice}>断开连接</button>{/if}
+          {#if connection}
+            <div class="connect-row" style="margin-top:12px">
+              <button disabled={busy} onclick={disconnectDevice}>断开连接</button>
+              {#if saveCandidate && !alreadyRemembered}<button disabled={busy} onclick={rememberConnectedMonitor}>记住此显示器</button>{/if}
+            </div>
+          {/if}
+          {#if rememberedNotice}<p class="hint" role="status">{rememberedNotice}</p>{/if}
           {#if !native}<p class="hint">连接设备需要桌面程序。</p>{/if}
           {#if error}<p class="error" role="alert">{error}</p>{/if}
           {#if report}

@@ -12,7 +12,7 @@ pub fn query() -> Result<Value, String> { Err("Windows display query unavailable
 mod platform {
     use super::*;
     use std::{collections::BTreeSet, mem::{size_of, zeroed}, ptr::null_mut};
-    use windows_sys::Win32::{Devices::Display::*, Foundation::{ERROR_INSUFFICIENT_BUFFER, LUID}};
+    use windows_sys::Win32::{Devices::Display::*, Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_PARAMETER, LUID}};
 
     // The 24H2-era SDK structure is absent from windows-sys 0.61.
     // ABI per wingdi.h: header + flags + encoding + bpc + mode (36 bytes).
@@ -47,7 +47,7 @@ mod platform {
         let code = unsafe { DisplayConfigGetDeviceInfo(&mut current.header) };
         if code == 0 {
             return json!({"mode":active_mode(current.active_mode),"hdrSupported":current.flags & 16 != 0,
-                "bitsPerChannel":current.bits_per_channel,"api":"advanced_color_2","error":null});
+                "bitsPerChannel":positive(current.bits_per_channel),"api":"advanced_color_2","error":null});
         }
         let mut legacy: DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO = unsafe { zeroed() };
         legacy.header = header(DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, size_of_val(&legacy), adapter, id);
@@ -56,30 +56,73 @@ mod platform {
             let flags = unsafe { legacy.Anonymous.value };
             // Advanced color active does not uniquely identify HDR vs WCG.
             let mode = if flags & 2 == 0 { "sdr" } else { "unknown" };
-            return json!({"mode":mode,"hdrSupported":null,"bitsPerChannel":legacy.bitsPerColorChannel,
+            return json!({"mode":mode,"hdrSupported":null,"bitsPerChannel":positive(legacy.bitsPerColorChannel),
                 "api":"legacy_advanced_color","error":null,"advancedColorEnabled": flags & 2 != 0});
         }
         json!({"mode":"unknown","hdrSupported":null,"bitsPerChannel":null,"api":"unavailable",
             "error":format!("AdvancedColor2: {code}; legacy: {old_code}")})
     }
 
+    // wingdi.h: DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE.
+    const VIRTUAL_MODE_PATH: u32 = 0x08;
+    fn mode_index(raw: u32, split: bool) -> Option<usize> {
+        if split {
+            let index = raw >> 16; // low word describes the desktop-image mode.
+            (index != 0xffff).then_some(index as usize)
+        } else {
+            (raw != u32::MAX).then_some(raw as usize)
+        }
+    }
+    fn positive(value: u32) -> Option<u32> { (value > 0).then_some(value) }
+    fn signal(path: &DISPLAYCONFIG_PATH_INFO, modes: &[DISPLAYCONFIG_MODE_INFO], virtual_aware: bool) -> Option<Value> {
+        let target = &path.targetInfo;
+        if target.targetAvailable == 0 { return None; }
+        let raw = unsafe { target.Anonymous.modeInfoIdx };
+        let mode = modes.get(mode_index(raw, virtual_aware && path.flags & VIRTUAL_MODE_PATH != 0)?)?;
+        if mode.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_TARGET || mode.id != target.id
+            || mode.adapterId.HighPart != target.adapterId.HighPart || mode.adapterId.LowPart != target.adapterId.LowPart {
+            return None;
+        }
+        // The target signal belongs to this output, not to its potentially
+        // shared clone-group source. vSyncFreq is mode timing, not live VRR telemetry.
+        let timing = unsafe { mode.Anonymous.targetMode.targetVideoSignalInfo };
+        let resolution = positive(timing.activeSize.cx).zip(positive(timing.activeSize.cy))
+            .map(|(width,height)|json!({"width":width,"height":height}));
+        let refresh = positive(timing.vSyncFreq.Numerator).zip(positive(timing.vSyncFreq.Denominator))
+            .map(|(numerator,denominator)|json!({"numerator":numerator,"denominator":denominator}));
+        (resolution.is_some() || refresh.is_some()).then(||json!({"resolution":resolution,"refresh":refresh}))
+    }
+
     pub(super) fn query(include_binding:bool) -> Result<Value, String> {
+        let flags = QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE | QDC_VIRTUAL_REFRESH_RATE_AWARE;
+        match query_with_flags(include_binding, flags) {
+            Err(ERROR_INVALID_PARAMETER) => query_with_flags(include_binding, QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE),
+            r => r,
+        }.map_err(|code| match code {
+            ERROR_INSUFFICIENT_BUFFER => "Display topology changed during all three attempts".into(),
+            u32::MAX => "Invalid display topology count or query limit exceeded".into(),
+            _ => format!("Windows display query failed: {code}"),
+        })
+    }
+
+    fn query_with_flags(include_binding:bool, flags:u32) -> Result<Value,u32> {
         for _ in 0..3 {
             let (mut paths_len, mut modes_len) = (0, 0);
-            let code = unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths_len, &mut modes_len) };
-            if code != 0 { return Err(format!("GetDisplayConfigBufferSizes: {code}")); }
-            if paths_len > MAX_PATHS || modes_len > MAX_MODES { return Err("Display topology exceeds query limits".into()); }
+            let code = unsafe { GetDisplayConfigBufferSizes(flags, &mut paths_len, &mut modes_len) };
+            if code != 0 { return Err(code); }
+            if paths_len > MAX_PATHS || modes_len > MAX_MODES { return Err(u32::MAX); }
             if paths_len == 0 { return Ok(json!([])); }
             let mut paths: Vec<DISPLAYCONFIG_PATH_INFO> = vec![unsafe { zeroed() }; paths_len as usize];
             let mut modes: Vec<DISPLAYCONFIG_MODE_INFO> = vec![unsafe { zeroed() }; modes_len as usize];
-            let code = unsafe { QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut paths_len, paths.as_mut_ptr(),
+            let code = unsafe { QueryDisplayConfig(flags, &mut paths_len, paths.as_mut_ptr(),
                 &mut modes_len, modes.as_mut_ptr(), null_mut()) };
             if code == ERROR_INSUFFICIENT_BUFFER { continue; }
-            if code != 0 { return Err(format!("QueryDisplayConfig: {code}")); }
+            if code != 0 { return Err(code); }
             if paths_len as usize > paths.len() || modes_len as usize > modes.len() {
-                return Err("Invalid display topology count".into());
+                return Err(u32::MAX);
             }
             paths.truncate(paths_len as usize);
+            modes.truncate(modes_len as usize);
             let mut seen = BTreeSet::new();
             let mut outputs = Vec::new();
             for path in paths {
@@ -94,7 +137,7 @@ mod platform {
                 let label = if name_code == 0 { name(&info.monitorFriendlyDeviceName) } else { String::new() };
                 let mut output=json!({"id":format!("{:08x}:{:08x}:{id}",adapter.HighPart as u32,adapter.LowPart),
                     "name":if label.is_empty() { "Unknown display".into() } else { label },
-                    "color":color(adapter,id),"nameError":if name_code == 0 {None} else {Some(name_code)}});
+                    "color":color(adapter,id),"signal":signal(&path,&modes,flags & QDC_VIRTUAL_MODE_AWARE != 0),"nameError":if name_code == 0 {None} else {Some(name_code)}});
                 if include_binding && name_code==0{
                     let binding=name(&info.monitorDevicePath);
                     if !binding.is_empty(){output["binding"]=json!(binding);}
@@ -103,7 +146,7 @@ mod platform {
             }
             return Ok(json!(outputs));
         }
-        Err("Display topology changed during all three attempts".into())
+        Err(ERROR_INSUFFICIENT_BUFFER)
     }
     #[cfg(test)]
     mod tests {
@@ -117,6 +160,31 @@ mod platform {
         }
         #[test]
         fn display_name_decoding() { assert_eq!(name(&[65,66,0,67]),"AB"); assert_eq!(name(&[]),""); }
+        #[test]
+        fn signal_uses_target_identity_and_split_virtual_index() {
+            let mut path: DISPLAYCONFIG_PATH_INFO = unsafe {zeroed()};
+            path.flags=VIRTUAL_MODE_PATH;
+            path.targetInfo.id=12;
+            path.targetInfo.targetAvailable=1;
+            path.targetInfo.Anonymous.modeInfoIdx=(1<<16)|77;
+            let mut modes: [DISPLAYCONFIG_MODE_INFO;2]=unsafe {zeroed()};
+            modes[1].id=12;
+            modes[1].infoType=DISPLAYCONFIG_MODE_INFO_TYPE_TARGET;
+            let mut timing:DISPLAYCONFIG_VIDEO_SIGNAL_INFO=unsafe{zeroed()};
+            timing.activeSize.cx=3840;
+            timing.activeSize.cy=2160;
+            timing.vSyncFreq.Numerator=60000;
+            timing.vSyncFreq.Denominator=1001;
+            modes[1].Anonymous.targetMode=DISPLAYCONFIG_TARGET_MODE{targetVideoSignalInfo:timing};
+            let info=signal(&path,&modes,true).unwrap();
+            assert_eq!(info["resolution"],json!({"width":3840,"height":2160}));
+            assert_eq!(info["refresh"],json!({"numerator":60000,"denominator":1001}));
+            assert!(signal(&path,&modes,false).is_none());
+            modes[1].adapterId.LowPart=99;
+            assert!(signal(&path,&modes,true).is_none());
+            assert_eq!(mode_index(u32::MAX,true),None);
+            assert_eq!(mode_index(u32::MAX,false),None);
+        }
         #[test]
         fn readonly_query_smoke() {
             // Hosted CI may have no interactive display topology.

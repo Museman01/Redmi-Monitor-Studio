@@ -6,10 +6,11 @@ mod display_query;
 mod ble;
 mod webview_memory;
 mod lifecycle;
+mod tray_controls;
 use foreground::Observer;
 use redmi_wire_core::{live::LiveDevice, lab::Request, lab_store::LabStore};
 use serde_json::{json, Value};
-use tauri::{Manager, menu::{Menu, MenuItem}, tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState}};
+use tauri::{Manager, tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState}};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use std::{sync::{Arc, Mutex}, time::Duration};
 
@@ -298,11 +299,9 @@ fn main() {
         .setup(|app| {
             let path = app.path().app_config_dir()?.join("offline-rules.json");
             app.manage(Arc::new(Mutex::new(LabStore::open(path))));
-            let open = MenuItem::with_id(app, "open", "打开窗口", true, None::<&str>)?;
-            let hide = MenuItem::with_id(app, "hide", "隐藏窗口", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &hide, &quit])?;
-            let mut tray = TrayIconBuilder::new()
+            app.manage(tray_controls::QuickTray::default());
+            let menu = tray_controls::menu(app.handle())?;
+            let mut tray = TrayIconBuilder::with_id(tray_controls::tray_id())
                 .tooltip("Redmi Monitor Studio")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
@@ -310,7 +309,7 @@ fn main() {
                     "open" => show_window(app),
                     "hide" => { if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); webview_memory::sync(&w); } }
                     "quit" => app.exit(0),
-                    _ => (),
+                    id => tray_controls::action(app,id),
                 })
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
@@ -326,7 +325,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
+        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch, tray_controls::enable_tray_controls, tray_controls::disable_tray_controls])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }

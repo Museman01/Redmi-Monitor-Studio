@@ -44,7 +44,10 @@ export async function setWindowShortcut(enabled: boolean): Promise<boolean> {
   return invoke<boolean>('set_window_shortcut', { enabled })
 }
 
-export type WindowsDisplay = {id:string;name:string;nameError:number|null;color:{
+export type WindowsDisplay = {id:string;name:string;nameError:number|null;signal?:{
+  resolution:{width:number;height:number}|null;
+  refresh:{numerator:number;denominator:number}|null;
+}|null;color:{
   mode:'sdr'|'wcg'|'hdr'|'unknown';hdrSupported:boolean|null;bitsPerChannel:number|null;
   api:string;error:string|null;advancedColorEnabled?:boolean}}
 export function outputLabel(display: WindowsDisplay, outputs: WindowsDisplay[]): string {

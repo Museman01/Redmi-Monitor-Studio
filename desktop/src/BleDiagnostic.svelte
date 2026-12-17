@@ -1,5 +1,6 @@
 <script lang="ts">
   import {invoke} from '@tauri-apps/api/core'
+  import {onDestroy} from 'svelte'
   import {native,sourceName} from './device'
   type Candidate={address:string;name:string;rssi:number|null}
   import {applyControl,inControlRange as valid} from './control'
@@ -17,6 +18,36 @@
   let volume=$state<number|undefined>(undefined)
   let controlConfirmed=$state(false)
   let notice=$state('')
+  let trayEnabled=$state(false)
+  let trayTimer: ReturnType<typeof setTimeout> | undefined
+  let closed=false
+  function clearTrayTimer() {
+    if(trayTimer!==undefined)clearTimeout(trayTimer)
+    trayTimer=undefined
+  }
+  function revokeTray() {
+    clearTrayTimer()
+    if(trayEnabled)void invoke('disable_tray_controls').catch(()=>{})
+    trayEnabled=false
+  }
+  onDestroy(()=>{closed=true;revokeTray()})
+  async function enableTray(){
+    if(!native||closed||busy||disabled||trayEnabled||!selected||!token||!authorized||!result||
+      (!result.capabilities.backlight&&!result.capabilities.volume))return
+    busy=true;error='';notice=''
+    const secret=token;token='';authorized=false
+    try{
+      const next=await invoke<State>('enable_tray_controls',{address:selected,token:secret,confirmed:true})
+      if(closed){void invoke('disable_tray_controls').catch(()=>{});return}
+      result=next
+      syncValues()
+      trayEnabled=true
+      clearTrayTimer()
+      trayTimer=setTimeout(()=>{trayEnabled=false;trayTimer=undefined},Math.min(120,next.receiptTtlSeconds)*1000)
+    }
+    catch(e){error=String(e);result=null;resetControl()}
+    finally{busy=false}
+  }
   function progress(value:number|undefined,range:Range):string{return ((value??range.min)-range.min)/Math.max(1,range.max-range.min)*100+'%'}
   const changes=$derived.by(()=>{
     const out:Change[]=[]
@@ -30,14 +61,14 @@
   function resetControl(){experimental=false;backlight=undefined;volume=undefined;controlConfirmed=false;notice=''}
   async function scan(){
     if(!native||busy||disabled)return
-    busy=true;error='';result=null;selected='';token='';authorized=false;candidates=null;resetControl()
+    revokeTray();busy=true;error='';result=null;selected='';token='';authorized=false;candidates=null;resetControl()
     try{candidates=await invoke<Candidate[]>('scan_ble')}
     catch(e){error=String(e)}
     finally{busy=false}
   }
   async function probe(){
     if(!native||busy||disabled||!selected||!token||!authorized)return
-    busy=true;error='';result=null;resetControl()
+    revokeTray();busy=true;error='';result=null;resetControl()
     const secret=token;token='';authorized=false
     try{result=await invoke<State>('probe_ble',{address:selected,token:secret});syncValues()}
     catch(e){error=String(e)}
@@ -45,6 +76,7 @@
   }
   async function apply(){
     if(!native||busy||disabled||!experimental||!controlConfirmed||!authorized||!selected||!token||!validChange||!result)return
+    revokeTray()
     const batch=changes.map(c=>({...c}))
     const observation=result
     const confirmed=controlConfirmed
@@ -68,7 +100,7 @@
     {:else}
       <form class="connect" onsubmit={e=>{e.preventDefault();void probe()}}>
         <label for="ble-target">设备</label>
-        <select id="ble-target" bind:value={selected} disabled={busy||disabled} onchange={()=>{token='';authorized=false;result=null;resetControl()}}><option value="">请选择</option>{#each candidates as c (c.address)}<option value={c.address}>{c.name} · {c.address}</option>{/each}</select>
+        <select id="ble-target" bind:value={selected} disabled={busy||disabled} onchange={()=>{revokeTray();token='';authorized=false;result=null;resetControl()}}><option value="">请选择</option>{#each candidates as c (c.address)}<option value={c.address}>{c.name} · {c.address}</option>{/each}</select>
         <label for="ble-token">连接令牌</label>
         <input id="ble-token" type="password" autocomplete="off" maxlength="113" required bind:value={token} disabled={busy||disabled}/>
         <label class="mode-switch"><input type="checkbox" class="toggle" bind:checked={authorized} disabled={busy||disabled}/> 确认设备</label>
@@ -79,8 +111,17 @@
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if result}
     <dl class="diagnostics"><div><dt>输入源</dt><dd>{result.source===null?'未知':sourceName(result.source)}</dd></div><div><dt>背光</dt><dd>{result.backlight??'未知'}{result.backlight===null?'':'%'}</dd></div><div><dt>音量</dt><dd>{result.volume??'未知'}{result.volume===null?'':'%'}</dd></div><div><dt>静音</dt><dd>{result.muted===null?'未知':result.muted?'是':'否'}</dd></div></dl>
-    <p class="hint">已断开</p>
+    <p class="hint">已读取设备状态</p>
     {#if result.capabilities.backlight!==null||result.capabilities.volume!==null}
+      <div class="control-row">
+        <span>托盘快捷控制</span>
+        {#if trayEnabled}
+          <button type="button" onclick={revokeTray} disabled={busy}>关闭托盘控制</button>
+        {:else}
+          <button type="button" onclick={enableTray} disabled={!native||busy||disabled||!token||!authorized}>启用托盘控制</button>
+        {/if}
+      </div>
+      <p class="hint">{trayEnabled?'已启用，右键点击托盘图标使用。':'再次输入令牌并确认设备，即可在托盘调节支持的项目，最多 2 分钟。'}</p>
       <label class="mode-switch"><input type="checkbox" class="toggle" bind:checked={experimental} disabled={busy||disabled} onchange={syncValues}/> 允许控制</label>
       {#if experimental}
         <form class="connect" onsubmit={e=>{e.preventDefault();void apply()}}>
