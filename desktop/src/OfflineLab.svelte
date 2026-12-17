@@ -1,12 +1,17 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { native, sourceName } from './device'
-  import { execute, faultNames, statusNames, foregroundStatus, setForegroundObserver, timeStatus, setTimeObserver } from './lab'
-  import type { Action, Fault, Request, Rule, Snapshot, Trigger, ForegroundStatus, TimeStatus } from './lab'
+  import { native, sourceName, windowsDisplays } from './device'
+  import type { WindowsDisplay } from './device'
+  import { execute, faultNames, statusNames, foregroundStatus, setForegroundObserver, timeStatus, setTimeObserver, hdrStatus, setHdrObserver } from './lab'
+  import type { Action, Fault, Request, Rule, Snapshot, Trigger, ForegroundStatus, TimeStatus, HdrStatus } from './lab'
 
   let data = $state<Snapshot | null>(null)
   let observer = $state<ForegroundStatus | null>(null)
   let clock = $state<TimeStatus | null>(null)
+  let hdr = $state<HdrStatus | null>(null)
+  let outputs = $state<WindowsDisplay[]>([])
+  let outputId = $state('')
+  const hdrModes:Record<string,string>={sdr:'SDR',wcg:'WCG',hdr:'HDR',unknown:'未知'}
   let busy = $state(false)
   let error = $state('')
   let draft = $state<Rule>({id:'hdr-brightness',target:'virtual-2025',enabled:true,priority:10,
@@ -74,8 +79,9 @@
     if(!native || busy) return
     busy=true; error=''
     try {
-      const [nextObserver,nextClock]=await Promise.all([enabled===undefined?foregroundStatus():setForegroundObserver(enabled),timeStatus()])
-      observer=nextObserver;clock=nextClock
+      const [nextObserver,nextClock,nextHdr]=await Promise.all([enabled===undefined?foregroundStatus():setForegroundObserver(enabled),timeStatus(),hdrStatus()])
+      observer=nextObserver;clock=nextClock;hdr=nextHdr
+      if(nextHdr.active&&nextHdr.id)outputId=nextHdr.id
       data = await execute({op:'snapshot'})
     } catch(e) { error=String(e) }
     finally { busy=false }
@@ -85,6 +91,26 @@
     busy=true;error=''
     try{
       clock=enabled===undefined?await timeStatus():await setTimeObserver(enabled)
+      data=await execute({op:'snapshot'})
+    }catch(e){error=String(e)}
+    finally{busy=false}
+  }
+  async function refreshHdrOutputs(){
+    if(!native||busy)return
+    busy=true;error=''
+    try{
+      hdr=await hdrStatus()
+      outputs=await windowsDisplays()
+      if(hdr.active&&hdr.id)outputId=hdr.id
+      else if(!outputs.some(o=>o.id===outputId))outputId=''
+    }catch(e){error=String(e)}
+    finally{busy=false}
+  }
+  async function refreshHdr(enabled?:boolean){
+    if(!native||busy)return
+    busy=true;error=''
+    try{
+      hdr=enabled===undefined?await hdrStatus():await setHdrObserver(enabled,enabled?outputId:null)
       data=await execute({op:'snapshot'})
     }catch(e){error=String(e)}
     finally{busy=false}
@@ -155,6 +181,25 @@
         {#if clock}
           <p class="hint">{clock.active?'运行中':'已停止'} · 最近读取：{clock.minute===null?'未知':formatMinute(clock.minute)} · 检查 {clock.ticks} 次 · 匹配操作 {clock.matched} 条 · 丢弃 {clock.dropped} 次</p>
           {#if clock.error}<p class="error" role="alert">{clock.error}</p>{/if}
+        {/if}
+        <h3>HDR 状态监听</h3>
+        <p class="hint">每 5 秒读取所选 Windows 显示输出，仅触发虚拟设备规则。</p>
+        <div class="lab-reset">
+          <button onclick={refreshHdrOutputs} disabled={hdr?.active}>读取显示输出</button>
+          <button onclick={()=>refreshHdr()}>刷新 HDR 状态</button>
+        </div>
+        {#if !hdr?.active}
+          <label class="lab-filter">监听输出<select bind:value={outputId}>
+            <option value="">请选择</option>
+            {#each outputs as output (output.id)}
+              <option value={output.id}>{output.name} · {output.id}</option>
+            {/each}
+          </select></label>
+        {/if}
+        <div class="lab-reset"><button disabled={!hdr?.supported||(!hdr?.active&&!outputId)} onclick={()=>refreshHdr(!hdr?.active)}>{hdr?.active?'停止 HDR 监听':'启用 HDR 监听'}</button></div>
+        {#if hdr}
+          <p class="hint">{hdr.active?'运行中':'已停止'} · {hdr.name??'未选择'} · {hdrModes[hdr.mode??'unknown']} · 采样 {hdr.samples} 次 · 变化 {hdr.edges} 次 · 匹配 {hdr.matched} 条 · 丢弃 {hdr.dropped} 次</p>
+          {#if hdr.error}<p class="error" role="alert">{hdr.error}</p>{/if}
         {/if}
         <h3>事件与故障</h3>
         <form class="lab-form" onsubmit={e=>{e.preventDefault();void run({op:'set_fault',target:faultTarget,fault})}}>

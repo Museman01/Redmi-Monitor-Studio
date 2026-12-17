@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod foreground;
 mod time_observer;
+mod hdr_observer;
 mod display_query;
 mod ble;
 mod webview_memory;
@@ -184,6 +185,20 @@ async fn apply_ble(address:String,token:String,changes:Vec<redmi_wire_core::gatt
     ble::apply(address,token,changes).await
 }
 
+type HdrObserver=Arc<Mutex<hdr_observer::HdrObserver>>;
+#[tauri::command]
+fn hdr_status(state:tauri::State<'_,HdrObserver>)->Result<Value,String>{
+    state.lock().map_err(|_|"HDR observer lock failed")?.status()
+}
+#[tauri::command]
+async fn set_hdr_observer(enabled:bool,id:Option<String>,state:tauri::State<'_,HdrObserver>,
+    lab:tauri::State<'_,Arc<Mutex<LabStore>>>)->Result<Value,String>{
+    let observer=Arc::clone(state.inner());
+    let lab=Arc::clone(lab.inner());
+    tauri::async_runtime::spawn_blocking(move||{
+        observer.lock().map_err(|_|"HDR observer lock failed")?.set_enabled(enabled,id,lab)
+    }).await.map_err(|e|e.to_string())?
+}
 type ClockObserver=Arc<Mutex<time_observer::TimeObserver>>;
 #[tauri::command]
 fn time_status(state:tauri::State<'_,ClockObserver>)->Result<Value,String>{
@@ -251,6 +266,7 @@ fn main() {
         .manage(DeviceBusy::default())
         .manage(ForegroundObserver::default())
         .manage(ClockObserver::default())
+        .manage(HdrObserver::default())
         .on_window_event(|window,event|{
             if window.label()=="main" && matches!(event,tauri::WindowEvent::Focused(_)){
                 if let Some(view)=window.app_handle().get_webview_window("main"){webview_memory::sync(&view);}
@@ -294,7 +310,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, sync_window_memory, report_ui_ready, connection_epoch])
+        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }
