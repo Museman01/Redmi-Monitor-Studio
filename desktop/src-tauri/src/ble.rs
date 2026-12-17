@@ -24,7 +24,7 @@ mod platform {
         platform::{Manager, Adapter, Peripheral}};
     use futures_util::{Stream, StreamExt, FutureExt};
     use redmi_wire_core::{encode, Command, MAX_COMMAND, SERVICE_UUID, COMMAND_UUID, RESPONSE_UUID,
-        control::{Backend, State}, gatt::{ReplyFrame,apply_numeric_batch,NumericError}, session::{Exchange, Session}};
+        control::{Backend, State}, gatt::{ReplyFrame,apply_numeric_batch,NumericError,BLE_SOURCE_TARGETS}, session::{Exchange, Session}};
     use serde_json::json;
     use std::{future::Future, pin::Pin, sync::{Mutex,OnceLock}, time::{Duration,Instant}};
     use tokio::time::{sleep,timeout};
@@ -50,6 +50,7 @@ mod platform {
                     NumericChange::Backlight{expected,..}=>r.state["backlight"].as_u64()==Some(expected.into()),
                     NumericChange::Volume{expected,..}=>r.state["volume"].as_u64()==Some(expected.into()),
                     NumericChange::Mute{expected,..}=>r.state["muted"].as_bool()==Some(expected),
+                    NumericChange::Source{expected,..}=>r.state["source"].as_u64()==Some(expected.into()),
                 }
             })
     }
@@ -131,6 +132,18 @@ mod platform {
             assert!(!eligible(&r,"fixture","7",3,Duration::ZERO,&change));
             r.state=state_json(State{muted:Some(false),..State::default()});
             assert!(eligible(&r,"fixture","7",3,Duration::ZERO,&change));
+        }
+        #[test]
+        fn source_receipt_requires_matching_source_and_supported_target(){
+            let mut r=Receipt{number:7,address:"fixture".into(),epoch:3,at:Instant::now(),state:state_json(State::default())};
+            let change=[NumericChange::Source{expected:29,value:24}];
+            assert!(!eligible(&r,"fixture","7",3,Duration::ZERO,&change));
+            assert_eq!(r.state["capabilities"]["sourceTargets"],json!([]));
+            r.state=state_json(State{source:Some(redmi_wire_core::Source::Dp),..State::default()});
+            assert!(eligible(&r,"fixture","7",3,Duration::ZERO,&change));
+            assert_eq!(r.state["capabilities"]["sourceTargets"],json!([29,23,24]));
+            assert!(!eligible(&r,"fixture","7",3,Duration::ZERO,&[NumericChange::Source{expected:29,value:30}]));
+            assert!(!eligible(&r,"fixture","7",3,Duration::ZERO,&[NumericChange::Source{expected:23,value:24}]));
         }
         #[test]
         fn cache_is_bounded_to_address_epoch_and_age(){
@@ -246,7 +259,8 @@ mod platform {
             "capabilities":{
                 "backlight":state.backlight.map(|_|json!({"min":1,"max":100,"step":1,"unit":"percent"})),
                 "volume":state.volume.map(|_|json!({"min":0,"max":100,"step":1,"unit":"percent"})),
-                "mute":state.muted.is_some()
+                "mute":state.muted.is_some(),
+                "sourceTargets":if state.source.is_some(){BLE_SOURCE_TARGETS.as_slice()}else{&[]}
             }})
     }
     async fn transact(address:String,token:String,changes:Option<Vec<NumericChange>>,epoch:u64)->Result<Value,String> {
@@ -269,7 +283,7 @@ mod platform {
         let result=async {
             step("Connect",p.connect()).await?;
             let link=prepare(&p,epoch).await?;
-            // Only explicit allowlisted changes; never arbitrary commands or source switching.
+            // Only explicit allowlisted changes, never arbitrary commands.
             tauri::async_runtime::spawn_blocking(move||{
                 if !crate::lifecycle::unchanged(epoch){return Err("系统电源状态已变化，请重新连接".into())}
                 let mut session=Session::new(link);
@@ -281,11 +295,13 @@ mod platform {
                             NumericChange::Backlight{..}=>"背光",
                             NumericChange::Volume{..}=>"音量",
                             NumericChange::Mute{..}=>"静音",
+                            NumericChange::Source{..}=>"信号源",
                         }).unwrap_or("参数");
                         let reason=match e.reason{
                             NumericError::Invalid=>"参数无效".into(),
                             NumericError::Unsupported=>"参数不可用".into(),
                             NumericError::Stale{actual} if parameter=="静音"=>if actual==0{"当前已取消静音".into()}else{"当前已静音".into()},
+                            NumericError::Stale{..} if parameter=="信号源"=>"设备记录的信号源已变化".into(),
                             NumericError::Stale{actual}=>format!("当前值已变为 {actual}%"),
                             NumericError::NotConfirmed=>"回读不一致".into(),
                             NumericError::Session(_)=>"通信失败".into(),

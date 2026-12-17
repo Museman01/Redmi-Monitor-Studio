@@ -9,12 +9,17 @@ export type BleObservation = {
   volume: number | null
   backlight: number | null
   muted: boolean | null
-  capabilities: Record<NumericControl, ControlRange | null> & {mute?: boolean}
+  capabilities: Record<NumericControl, ControlRange | null> & {mute?: boolean;sourceTargets?: number[]}
   receipt: string
   receiptTtlSeconds: number
 }
 export type NumericChange = { kind: NumericControl; expected: number; value: number }
-export type BleChange = NumericChange | {kind:'mute';expected:boolean;value:boolean}
+export type BleChange = NumericChange | {kind:'mute';expected:boolean;value:boolean} | {kind:'source';expected:number;value:number}
+const bleSourceTargets = [sourceIds.DP,sourceIds['HDMI 1'],sourceIds['HDMI 2']] as readonly number[]
+export function availableBleSources(observation:BleObservation): number[] {
+  if (observation.source===null || !Object.values(sourceIds).some(id=>id===observation.source)) return []
+  return bleSourceTargets.filter(id=>observation.capabilities.sourceTargets?.includes(id))
+}
 
 export function inControlRange(value: number | undefined, range: ControlRange | null): value is number {
   return range !== null && value !== undefined && Number.isInteger(value) &&
@@ -57,7 +62,9 @@ export async function applyControl(request: AdbWrite | BleWrite): Promise<number
         const valid = kind === 'mute'
           ? changes.length === 1 && observation.capabilities.mute === true &&
             typeof expected === 'boolean' && typeof value === 'boolean' && observation.muted === expected
-          : observation[kind] === expected && inControlRange(value, observation.capabilities[kind])
+          : kind === 'source'
+            ? changes.length === 1 && observation.source === expected && availableBleSources(observation).includes(value)
+            : observation[kind] === expected && inControlRange(value, observation.capabilities[kind])
         if (seen.has(kind) || !valid || expected === value) {
           throw new Error('设置与设备读到的状态不符，请重新读取。')
         }

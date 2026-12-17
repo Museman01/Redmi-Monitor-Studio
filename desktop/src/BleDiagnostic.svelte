@@ -2,7 +2,7 @@
   import {invoke} from '@tauri-apps/api/core'
   import {native,sourceName} from './device'
   type Candidate={address:string;name:string;rssi:number|null}
-  import {applyControl,inControlRange as valid} from './control'
+  import {applyControl,availableBleSources,inControlRange as valid} from './control'
   import type {BleObservation as State,ControlRange as Range,BleChange as Change} from './control'
   let {disabled=false}: {disabled?:boolean}=$props()
   let candidates=$state<Candidate[]|null>(null)
@@ -16,6 +16,8 @@
   let backlight=$state<number|undefined>(undefined)
   let volume=$state<number|undefined>(undefined)
   let muted=$state<boolean|undefined>(undefined)
+  let source=$state<number|undefined>(undefined)
+  const sources=$derived(result?availableBleSources(result):[])
   let controlConfirmed=$state(false)
   let notice=$state('')
   function progress(value:number|undefined,range:Range):string{return ((value??range.min)-range.min)/Math.max(1,range.max-range.min)*100+'%'}
@@ -25,12 +27,14 @@
     if(result.backlight!==null&&valid(backlight,result.capabilities.backlight)&&backlight!==result.backlight)out.push({kind:'backlight',expected:result.backlight,value:backlight})
     if(result.volume!==null&&valid(volume,result.capabilities.volume)&&volume!==result.volume)out.push({kind:'volume',expected:result.volume,value:volume})
     if(result.capabilities.mute===true&&result.muted!==null&&typeof muted==='boolean'&&muted!==result.muted)out.push({kind:'mute',expected:result.muted,value:muted})
+    if(result.source!==null&&source!==undefined&&sources.includes(source)&&source!==result.source)out.push({kind:'source',expected:result.source,value:source})
     return out
   })
+  const mixedSource=$derived(changes.length>1&&changes.some(c=>c.kind==='source'))
   const mixedMute=$derived(changes.length>1&&changes.some(c=>c.kind==='mute'))
-  const validChange=$derived(result!==null&&changes.length>0&&!mixedMute&&(result.capabilities.backlight===null||valid(backlight,result.capabilities.backlight))&&(result.capabilities.volume===null||valid(volume,result.capabilities.volume)))
-  function syncValues(){backlight=result?.backlight??undefined;volume=result?.volume??undefined;muted=result?.muted??undefined;controlConfirmed=false}
-  function resetControl(){experimental=false;backlight=undefined;volume=undefined;muted=undefined;controlConfirmed=false;notice=''}
+  const validChange=$derived(result!==null&&changes.length>0&&!mixedSource&&!mixedMute&&(result.capabilities.backlight===null||valid(backlight,result.capabilities.backlight))&&(result.capabilities.volume===null||valid(volume,result.capabilities.volume)))
+  function syncValues(){backlight=result?.backlight??undefined;volume=result?.volume??undefined;muted=result?.muted??undefined;source=result?.source??undefined;controlConfirmed=false}
+  function resetControl(){experimental=false;backlight=undefined;volume=undefined;muted=undefined;source=undefined;controlConfirmed=false;notice=''}
   async function scan(){
     if(!native||busy||disabled)return
     busy=true;error='';result=null;selected='';token='';authorized=false;candidates=null;resetControl()
@@ -56,7 +60,7 @@
     try{
       result=await applyControl({transport:'ble',address:selected,token:secret,observation,changes:batch,confirmed})
       syncValues()
-      notice='已应用。'
+      notice=batch[0]?.kind==='source'?'设备已回报所选信号源，请确认画面。':'已应用。'
     }
     catch(e){error=String(e);resetControl()}
     finally{busy=false}
@@ -81,9 +85,9 @@
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if result}
-    <dl class="diagnostics"><div><dt>输入源</dt><dd>{result.source===null?'未知':sourceName(result.source)}</dd></div><div><dt>背光</dt><dd>{result.backlight??'未知'}{result.backlight===null?'':'%'}</dd></div><div><dt>音量</dt><dd>{result.volume??'未知'}{result.volume===null?'':'%'}</dd></div><div><dt>静音</dt><dd>{result.muted===null?'未知':result.muted?'是':'否'}</dd></div></dl>
+    <dl class="diagnostics"><div><dt>设备记录的输入源</dt><dd>{result.source===null?'未知':sourceName(result.source)}</dd></div><div><dt>背光</dt><dd>{result.backlight??'未知'}{result.backlight===null?'':'%'}</dd></div><div><dt>音量</dt><dd>{result.volume??'未知'}{result.volume===null?'':'%'}</dd></div><div><dt>静音</dt><dd>{result.muted===null?'未知':result.muted?'是':'否'}</dd></div></dl>
     <p class="hint">已断开</p>
-    {#if result.capabilities.backlight!==null||result.capabilities.volume!==null||result.capabilities.mute===true}
+    {#if result.capabilities.backlight!==null||result.capabilities.volume!==null||result.capabilities.mute===true||sources.length>0}
       <label class="mode-switch"><input type="checkbox" class="toggle" bind:checked={experimental} disabled={busy||disabled} onchange={syncValues}/> 允许控制</label>
       {#if experimental}
         <form class="connect" onsubmit={e=>{e.preventDefault();void apply()}}>
@@ -96,7 +100,15 @@
           {#if result.capabilities.mute===true&&result.muted!==null}
             <label class="mode-switch"><input type="checkbox" class="toggle" checked={muted===true} disabled={busy||disabled} onchange={e=>{muted=e.currentTarget.checked;controlConfirmed=false}}/> 静音扬声器</label>
           {/if}
-          {#if mixedMute}<p class="hint">静音要单独应用。请先撤销静音或其他未应用的更改。</p>{/if}
+          {#if sources.length>0&&result.source!==null}
+            <label for="ble-source">蓝牙目标信号源</label>
+            <select id="ble-source" bind:value={source} disabled={busy||disabled} onchange={()=>controlConfirmed=false}>
+              {#if !sources.includes(result.source)}<option value={result.source} disabled>{sourceName(result.source)}（当前记录）</option>{/if}
+              {#each sources as id}<option value={id}>{sourceName(id)}</option>{/each}
+            </select>
+          {/if}
+          {#if mixedSource}<p class="hint">切换信号源要单独应用。请先撤销信号源或其他未应用的更改。</p>
+          {:else if mixedMute}<p class="hint">静音要单独应用。请先撤销静音或其他未应用的更改。</p>{/if}
           <label class="mode-switch"><input type="checkbox" class="toggle" bind:checked={controlConfirmed} disabled={busy||disabled}/> 确认更改</label>
           <p class="hint">应用前请确认设备并重新输入令牌。超过 {result.receiptTtlSeconds} 秒需重新读取。</p>
           <button class="primary" type="submit" disabled={!native||busy||disabled||!experimental||!validChange||!controlConfirmed||!token||!authorized}>应用{changes.length>0?'（'+changes.length+' 项）':''}</button>

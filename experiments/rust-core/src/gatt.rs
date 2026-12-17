@@ -1,5 +1,5 @@
 //! Bounded GATT notification framing and fail-closed controls.
-use crate::{MAX_RESPONSE, control::{Backend, Controller, ControlError, Profile, Setting, State}, session::{Exchange, Session, SessionError}};
+use crate::{MAX_RESPONSE, Source, control::{Backend, Controller, ControlError, Profile, Setting, State}, session::{Exchange, Session, SessionError}};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum FrameError { Oversize, Empty, ExtraData, Completed }
@@ -57,6 +57,10 @@ impl<T: Exchange> VerifiedGatt<T> {
     pub fn is_open(&self) -> bool { self.session.is_some() }
 }
 
+/// Common HDMI/DP inputs supported by the companion protocol. USB-C can be
+/// observed but is not writable without model-specific evidence.
+pub const BLE_SOURCE_TARGETS:[u8;3]=[Source::Dp as u8,Source::Hdmi1 as u8,Source::Hdmi2 as u8];
+
 /// Explicit change against a previously observed companion value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
@@ -64,11 +68,16 @@ pub enum NumericChange {
     Backlight { expected:u8, value:u8 },
     Volume { expected:u8, value:u8 },
     Mute { expected:bool, value:bool },
+    Source { expected:u8, value:u8 },
 }
-enum Operation { Set(Setting), ToggleMute }
+enum Operation { Set(Setting), ToggleMute, SelectSource(u8) }
 impl Operation {
     fn send<T:Exchange>(self,session:&mut Session<T>)->Result<(),SessionError<T::Error>> {
-        match self { Self::Set(setting)=>session.write(setting), Self::ToggleMute=>session.toggle_mute() }
+        match self {
+            Self::Set(setting)=>session.write(setting),
+            Self::ToggleMute=>session.toggle_mute(),
+            Self::SelectSource(value)=>session.write(Setting::Source(Source::try_from(value).map_err(SessionError::Encode)?)),
+        }
     }
 }
 impl NumericChange {
@@ -77,17 +86,19 @@ impl NumericChange {
             Self::Backlight{expected,value} => (1..=100).contains(&expected)&&(1..=100).contains(&value),
             Self::Volume{expected,value} => expected<=100&&value<=100,
             Self::Mute{..} => true,
+            Self::Source{expected,value} => Source::try_from(expected).is_ok()&&BLE_SOURCE_TARGETS.contains(&value),
         }
     }
     fn observed(self,state:State)->Option<u8>{
         match self {Self::Backlight{..}=>state.backlight,Self::Volume{..}=>state.volume,
-            Self::Mute{..}=>state.muted.map(u8::from)}
+            Self::Mute{..}=>state.muted.map(u8::from),Self::Source{..}=>state.source.map(|s|s as u8)}
     }
     fn parts(self)->(u8,u8,Operation){
         match self {
             Self::Backlight{expected,value}=>(expected,value,Operation::Set(Setting::Backlight(value))),
             Self::Volume{expected,value}=>(expected,value,Operation::Set(Setting::Volume(value))),
             Self::Mute{expected,value}=>(expected.into(),value.into(),Operation::ToggleMute),
+            Self::Source{expected,value}=>(expected,value,Operation::SelectSource(value)),
         }
     }
 }
@@ -111,11 +122,11 @@ pub fn apply_numeric<T:Exchange>(mut session:Session<T>,change:NumericChange)->R
     Ok(after)
 }
 
-/// At most one per parameter. A mute toggle always runs alone: the
-/// companion can clear mute when it sets volume.
+/// At most one per parameter. Mute alone avoids coupling to volume; a source
+/// switch runs alone because an input transition may change other settings.
 pub fn valid_batch(changes:&[NumericChange])->bool {
     !changes.is_empty() && changes.len()<=2 && changes.iter().all(|c|c.valid())
-        && (changes.len()==1 || !changes.iter().any(|c|matches!(c,NumericChange::Mute{..})))
+        && (changes.len()==1 || !changes.iter().any(|c|matches!(c,NumericChange::Mute{..}|NumericChange::Source{..})))
         && !(changes.len()==2 && std::mem::discriminant(&changes[0])==std::mem::discriminant(&changes[1]))
 }
 #[derive(Debug,PartialEq,Eq)]
@@ -247,6 +258,44 @@ mod tests {
         assert_eq!(sent.borrow().len(),1);
     }
     #[test]
+    fn source_selects_only_allowlisted_input_with_fresh_readback(){
+        const DP:&[u8]=b"{\"ok\":true,\"cmd\":\"STATE\",\"source\":29}\n";
+        const HDMI:&[u8]=b"{\"ok\":true,\"cmd\":\"STATE\",\"source\":24}\n";
+        const USB:&[u8]=b"{\"ok\":true,\"cmd\":\"STATE\",\"source\":30}\n";
+        const ACK:&[u8]=b"{\"ok\":true,\"cmd\":\"SOURCE\"}\n";
+        let change=NumericChange::Source{expected:29,value:24};
+        let (s,sent)=authenticated(vec![AUTH,DP,ACK,HDMI]);
+        assert_eq!(apply_numeric_batch(s,&[change]).unwrap().source,Some(Source::Hdmi2));
+        assert_eq!(*sent.borrow(),[b"AUTH token\n".to_vec(),b"STATE\n".to_vec(),b"SOURCE 24\n".to_vec(),b"STATE\n".to_vec()]);
+        let (s,sent)=authenticated(vec![AUTH,USB,ACK,DP]);
+        assert_eq!(apply_numeric_batch(s,&[NumericChange::Source{expected:30,value:29}]).unwrap().source,Some(Source::Dp));
+        assert_eq!(sent.borrow()[2],b"SOURCE 29\n");
+        for (before,reason) in [(HDMI,NumericError::Stale{actual:24}),(OLD,NumericError::Unsupported)]{
+            let (s,sent)=authenticated(vec![AUTH,before]);
+            assert_eq!(apply_numeric_batch(s,&[change]).unwrap_err().reason,reason);
+            assert_eq!(sent.borrow().len(),2);
+        }
+        let (s,sent)=authenticated(vec![AUTH,DP,ACK,DP]);
+        assert_eq!(apply_numeric_batch(s,&[change]).unwrap_err().reason,NumericError::NotConfirmed);
+        assert_eq!(sent.borrow().iter().filter(|v|v.starts_with(b"SOURCE")).count(),1);
+        let (s,sent)=authenticated(vec![AUTH,DP,ACK]);
+        assert!(apply_numeric_batch(s,&[change]).is_err());
+        assert_eq!(sent.borrow().iter().filter(|v|v.starts_with(b"SOURCE")).count(),1);
+        let (s,sent)=authenticated(vec![AUTH,DP]);
+        assert_eq!(apply_numeric_batch(s,&[NumericChange::Source{expected:29,value:29}]).unwrap().source,Some(Source::Dp));
+        assert_eq!(sent.borrow().len(),2);
+        for changes in [
+            vec![NumericChange::Source{expected:29,value:30}],
+            vec![NumericChange::Source{expected:0,value:29}],
+            vec![change,NumericChange::Volume{expected:40,value:20}],
+            vec![change,NumericChange::Mute{expected:false,value:true}],
+        ]{
+            let (s,sent)=authenticated(vec![AUTH]);
+            assert_eq!(apply_numeric_batch(s,&changes).unwrap_err().reason,NumericError::Invalid);
+            assert_eq!(sent.borrow().len(),1);
+        }
+    }
+    #[test]
     fn explicit_numeric_readback(){
         let (s,sent)=authenticated(vec![AUTH,OLD,BRIGHT,NEW]);
         assert_eq!(apply_numeric(s,NumericChange::Backlight{expected:65,value:85}).unwrap().backlight,Some(85));
@@ -326,7 +375,10 @@ mod tests {
     #[test]
     fn strict_numeric_wire(){
         assert!(serde_json::from_str::<NumericChange>(r#"{"kind":"volume","expected":40,"value":20}"#).unwrap().valid());
-        for bad in [r#"{"kind":"source","expected":29,"value":23}"#,
+        assert!(serde_json::from_str::<NumericChange>(r#"{"kind":"source","expected":29,"value":23}"#).unwrap().valid());
+        assert!(!serde_json::from_str::<NumericChange>(r#"{"kind":"source","expected":29,"value":30}"#).unwrap().valid());
+        for bad in [r#"{"kind":"source","expected":29,"value":"HDMI 1"}"#,
+            r#"{"kind":"source","expected":29,"value":23,"extra":true}"#,
             r#"{"kind":"volume","expected":40,"value":20,"extra":true}"#,
             r#"{"kind":"volume","expected":40,"value":-1}"#]{
             assert!(serde_json::from_str::<NumericChange>(bad).is_err());
