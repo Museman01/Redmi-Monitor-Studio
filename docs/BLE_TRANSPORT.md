@@ -20,3 +20,30 @@ The desktop exposes staged backlight and volume sliders. Moving a slider perform
 ## Session-scoped numeric capabilities
 
 The existing companion protocol defines normalized percentage ranges (backlight 1–100, volume 0–100; upstream Windows and macOS parsers accept volumeMax only when 100). These are protocol limits, not inferred hardware ranges. The native response exposes a range descriptor only when the corresponding field is observed. UI sliders derive limits from those descriptors. A successful authenticated read and disconnect issues one in-memory observation receipt, valid for 120 seconds, bound to address, lifecycle epoch and exact observed expected values. Scan/new probe invalidate it; apply consumes it before transport I/O, even on mismatch or failure. A successful readback issues a new receipt. The fresh authenticated preflight still checks actual state, and no token is stored. This is not cryptographic identity or atomic compare-and-set. No background polling or permanent connection. Other protocols require their own range negotiation; arbitrary volumeMax values are not assumed to be compatible.
+
+## Explicit mute
+
+Compatible companions that report a boolean muted state expose a staged mute
+switch. Mute is always a separate transaction: changing volume on some
+companions can unmute the display. The single-use receipt binds the observed
+mute state to the selected address and epoch. After authentication the client
+reads state again, sends at most one argument-less MUTE toggle, and requires a
+fresh matching readback. Missing or changed pre-state blocks the write. A lost
+or inconsistent reply requires a fresh read, never another toggle. As the
+companion only implements a toggle, an external write between the pre-read
+and command can race. No automatic rules, device installation or physical
+interoperability claim is added.
+
+## Explicit source selection
+
+When the companion reports a recognized source, the desktop can stage an
+explicit switch to DP, HDMI 1, or HDMI 2. USB-C may be displayed if reported but
+is never offered or accepted as a target. The address, lifecycle, single-use
+receipt and previous recorded source must match. After authentication a fresh
+STATE must agree before the client sends at most one SOURCE command. Source
+changes are standalone, are never retried by the desktop, and do not fall back
+to ADB. The client verifies a new STATE after the command. A repeated selection
+does not reactivate that input from an internal app. The companion reports the
+last recorded external input, not live link lock or visually confirmed output.
+Physical interoperability still requires an authorized monitor-side companion
+and a smoke test. No monitor-side software is bundled or installed.

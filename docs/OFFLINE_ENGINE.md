@@ -20,8 +20,28 @@ Reference: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuse
 
 ## Windows display output query
 
-Read-only, explicit refresh of active CCD paths using QueryDisplayConfig and DisplayConfigGetDeviceInfo. Each output has an adapter LUID and target ID (session/topology identity, not durable hardware ID). New SDK advanced color mode distinguishes SDR/WCG/HDR; legacy advanced-color enabled is reported as unknown rather than assuming HDR. The 36-byte new SDK struct is manually defined because windows-sys 0.61 does not expose it; compile-time size and unit layout tests cover both native architectures. Topology races retry at most three times with bounded buffers. No HDR event listener, physical mapping, or writes are enabled. Actual HDR/WCG output validation still requires Windows runtime testing. References: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-querydisplayconfig and https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ne-wingdi-displayconfig_device_info_type.
+Read-only, explicit refresh of active CCD paths using QueryDisplayConfig and DisplayConfigGetDeviceInfo. Each output has an adapter LUID and target ID (session/topology identity, not durable hardware ID). New SDK advanced color mode distinguishes SDR/WCG/HDR; legacy advanced-color enabled is reported as unknown rather than assuming HDR. The 36-byte new SDK struct is manually defined because windows-sys 0.61 does not expose it; compile-time size and unit layout tests cover both native architectures. Topology races retry at most three times with bounded buffers. This query does not write settings or start the separately controlled HDR observer. Actual HDR/WCG output validation still requires Windows runtime testing. References: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-querydisplayconfig and https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ne-wingdi-displayconfig_device_info_type.
 
 ## Local clock observer
 
 Windows GetLocalTime supplies the local calendar date and minute. A cancellable native worker waits until the next minute boundary without sub-minute polling. It observes only the currently sampled minute; it does not enumerate skipped minutes. A monotonic local day/minute gate suppresses duplicate and backward times within the current observer session, including repeated DST hours. Enable/disable creates a new baseline. The worker uses try_lock and does not queue delayed rules. It dispatches only into the virtual LabStore, with no configuration save or full snapshot serialization. Native behavior across suspend, clock/timezone changes, and resource consumption remains to be measured.
+
+## Current physical signal
+
+The desktop display list distinguishes the source desktop resolution from the
+target active signal resolution. Timing comes from the target mode's rational
+vSync frequency and the connector from the current path. Mode entries must match
+the adapter, target/source ID and union type. Missing modes or zero timing show
+as unknown, never as the EDID preferred mode or the path's potentially virtual
+refresh. The HDR observer's binding-only query is unchanged. This is a manual
+read-only inspection; it does not enumerate supported modes, measure variable
+refresh instantaneously, or change current display settings.
+
+References: [Microsoft target path](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_path_target_info),
+[signal timing](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_video_signal_info).
+
+## Manual Windows HDR control
+
+The live desktop display card can change Windows HDR on one connected output when the OS returns unambiguous HDR capability and current state via the modern advanced-color query. This changes the Windows output mode, not the monitor's internal HDR picture presets. Legacy systems and policy-limited, unidentifiable, or inconsistent outputs stay read-only. The browser preview and automation lab cannot invoke this control. The app shows the chosen display and a brief blackout warning before confirmation. Native code checks the current output path and expected state, issues one HDR-only request, and verifies by bounded readback. It never falls back to the legacy advanced-color write or retries a write. If the result is ambiguous, inspect Windows Display Settings before attempting another change. The display driver may renegotiate link parameters when HDR changes.
+
+Platform references: [Microsoft device information types](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ne-wingdi-displayconfig_device_info_type) and [DisplayConfigSetDeviceInfo](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-displayconfigsetdeviceinfo).
