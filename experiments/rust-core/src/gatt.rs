@@ -57,6 +57,95 @@ impl<T: Exchange> VerifiedGatt<T> {
     pub fn is_open(&self) -> bool { self.session.is_some() }
 }
 
+/// Explicit numeric change against a previously observed companion value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
+pub enum NumericChange {
+    Backlight { expected:u8, value:u8 },
+    Volume { expected:u8, value:u8 },
+}
+impl NumericChange {
+    pub fn valid(self)->bool {
+        match self {
+            Self::Backlight{expected,value} => (1..=100).contains(&expected)&&(1..=100).contains(&value),
+            Self::Volume{expected,value} => expected<=100&&value<=100,
+        }
+    }
+    fn observed(self,state:State)->Option<u8>{
+        match self {Self::Backlight{..}=>state.backlight,Self::Volume{..}=>state.volume}
+    }
+    fn parts(self)->(u8,u8,Setting){
+        match self {
+            Self::Backlight{expected,value}=>(expected,value,Setting::Backlight(value)),
+            Self::Volume{expected,value}=>(expected,value,Setting::Volume(value)),
+        }
+    }
+}
+#[derive(Debug,PartialEq,Eq)]
+pub enum NumericError<E>{
+    Invalid, Unsupported, Stale{actual:u8}, Session(SessionError<E>), NotConfirmed
+}
+/// Consume the authenticated session after one numeric operation, successful
+/// or not. The companion protocol has no atomic compare-and-set: the pre-read
+/// prevents common stale UI writes, but not a race after the read.
+pub fn apply_numeric<T:Exchange>(mut session:Session<T>,change:NumericChange)->Result<State,NumericError<T::Error>>{
+    if !change.valid(){return Err(NumericError::Invalid)}
+    let (expected,value,setting)=change.parts();
+    let before=session.read_state().map_err(NumericError::Session)?;
+    let actual=change.observed(before).ok_or(NumericError::Unsupported)?;
+    if actual!=expected{return Err(NumericError::Stale{actual})}
+    if actual==value{return Ok(before)}
+    session.write(setting).map_err(NumericError::Session)?;
+    let after=session.read_state().map_err(NumericError::Session)?;
+    if change.observed(after)!=Some(value){return Err(NumericError::NotConfirmed)}
+    Ok(after)
+}
+
+/// At most one absolute change per numeric parameter. Validate before connecting.
+pub fn valid_batch(changes:&[NumericChange])->bool {
+    !changes.is_empty() && changes.len()<=2 && changes.iter().all(|c|c.valid())
+        && !(changes.len()==2 && std::mem::discriminant(&changes[0])==std::mem::discriminant(&changes[1]))
+}
+#[derive(Debug,PartialEq,Eq)]
+pub struct BatchError<E>{
+    /// Earlier operations confirmed at their individual readbacks, not a rollback guarantee.
+    pub completed:usize,
+    pub failed:Option<usize>,
+    pub reason:NumericError<E>,
+}
+/// Reuse one authenticated connection for a bounded group. Preflight all expected
+/// values, then reuse each verified STATE as the next precondition. A partial
+/// failure stops the batch; the session is consumed and never retried.
+pub fn apply_numeric_batch<T:Exchange>(mut session:Session<T>,changes:&[NumericChange])->Result<State,BatchError<T::Error>>{
+    let fail=|completed,failed,reason|BatchError{completed,failed,reason};
+    if !valid_batch(changes){return Err(fail(0,None,NumericError::Invalid))}
+    let mut state=session.read_state().map_err(|e|fail(0,None,NumericError::Session(e)))?;
+    let check=|change:NumericChange,state:State|{
+        let (expected,_,_)=change.parts();
+        let actual=change.observed(state).ok_or(NumericError::Unsupported)?;
+        if actual!=expected{return Err(NumericError::Stale{actual})}
+        Ok::<u8,NumericError<T::Error>>(actual)
+    };
+    for (i,&change) in changes.iter().enumerate(){
+        check(change,state).map_err(|e|fail(0,Some(i),e))?;
+    }
+    for (i,&change) in changes.iter().enumerate(){
+        let (_,value,setting)=change.parts();
+        let actual=check(change,state).map_err(|e|fail(i,Some(i),e))?;
+        if actual!=value{
+            session.write(setting).map_err(|e|fail(i,Some(i),NumericError::Session(e)))?;
+            state=session.read_state().map_err(|e|fail(i,Some(i),NumericError::Session(e)))?;
+        }
+        // Validate the current and all earlier targets at each readback, including
+        // possible coupling between backlight and volume or concurrent changes.
+        for (j,&done) in changes[..=i].iter().enumerate(){
+            let (_,target,_)=done.parts();
+            if done.observed(state)!=Some(target){return Err(fail(i,Some(j),NumericError::NotConfirmed))}
+        }
+    }
+    Ok(state)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,6 +197,98 @@ mod tests {
         assert_eq!(g.set(Setting::Volume(20)).unwrap().volume,Some(20));
         assert_eq!(sent.borrow().iter().filter(|v| v.starts_with(b"BACKLIGHT")).count(),1);
         assert_eq!(sent.borrow().iter().filter(|v| v.starts_with(b"VOLUME")).count(),1);
+    }
+    fn authenticated(replies:Vec<&'static [u8]>)->(Session<Fake>,Rc<RefCell<Vec<Vec<u8>>>>){
+        let sent=Rc::new(RefCell::new(Vec::new()));
+        let mut session=Session::new(Fake{replies:replies.into(),sent:sent.clone()});
+        session.authenticate("token").unwrap();
+        (session,sent)
+    }
+    #[test]
+    fn explicit_numeric_readback(){
+        let (s,sent)=authenticated(vec![AUTH,OLD,BRIGHT,NEW]);
+        assert_eq!(apply_numeric(s,NumericChange::Backlight{expected:65,value:85}).unwrap().backlight,Some(85));
+        assert_eq!(sent.borrow().iter().filter(|v|v.starts_with(b"BACKLIGHT")).count(),1);
+        let (s,sent)=authenticated(vec![AUTH,NEW,VOL,FINAL]);
+        assert_eq!(apply_numeric(s,NumericChange::Volume{expected:40,value:20}).unwrap().volume,Some(20));
+        assert_eq!(sent.borrow().iter().filter(|v|v.starts_with(b"VOLUME")).count(),1);
+    }
+    #[test]
+    fn stale_unknown_invalid_and_unchanged_do_not_write(){
+        let unknown=b"{\"ok\":true,\"cmd\":\"STATE\"}\n";
+        for (reply,change,expected) in [
+            (OLD,NumericChange::Backlight{expected:80,value:85},Err(NumericError::Stale{actual:65})),
+            (unknown.as_slice(),NumericChange::Volume{expected:40,value:20},Err(NumericError::Unsupported)),
+            (OLD,NumericChange::Backlight{expected:65,value:0},Err(NumericError::Invalid)),
+        ]{
+            let (s,sent)=authenticated(vec![AUTH,reply]);
+            assert_eq!(apply_numeric(s,change),expected);
+            assert!(!sent.borrow().iter().any(|v|v.starts_with(b"BACKLIGHT")||v.starts_with(b"VOLUME")));
+        }
+        let (s,sent)=authenticated(vec![AUTH,OLD]);
+        assert_eq!(apply_numeric(s,NumericChange::Backlight{expected:65,value:65}).unwrap().backlight,Some(65));
+        assert_eq!(sent.borrow().len(),2);
+    }
+    #[test]
+    fn numeric_failure_never_replays(){
+        for replies in [vec![AUTH,OLD,BRIGHT,OLD],vec![AUTH,OLD,BRIGHT],vec![AUTH,OLD]]{
+            let (s,sent)=authenticated(replies);
+            assert!(apply_numeric(s,NumericChange::Backlight{expected:65,value:85}).is_err());
+            assert_eq!(sent.borrow().iter().filter(|v|v.starts_with(b"BACKLIGHT")).count(),1);
+        }
+    }
+    #[test]
+    fn batch_uses_one_auth_and_three_reads(){
+        let (s,sent)=authenticated(vec![AUTH,OLD,BRIGHT,NEW,VOL,FINAL]);
+        let changes=[NumericChange::Backlight{expected:65,value:85},NumericChange::Volume{expected:40,value:20}];
+        let state=apply_numeric_batch(s,&changes).unwrap();
+        assert_eq!(state.backlight,Some(85));assert_eq!(state.volume,Some(20));
+        assert_eq!(*sent.borrow(),vec![b"AUTH token\n".to_vec(),b"STATE\n".to_vec(),b"BACKLIGHT 85\n".to_vec(),b"STATE\n".to_vec(),b"VOLUME 20\n".to_vec(),b"STATE\n".to_vec()]);
+    }
+    #[test]
+    fn batch_preflight_prevents_all_writes(){
+        let (s,sent)=authenticated(vec![AUTH,OLD]);
+        let changes=[NumericChange::Backlight{expected:65,value:85},NumericChange::Volume{expected:30,value:20}];
+        let e=apply_numeric_batch(s,&changes).unwrap_err();
+        assert_eq!(e.completed,0);assert_eq!(e.failed,Some(1));
+        assert_eq!(e.reason,NumericError::Stale{actual:40});assert_eq!(sent.borrow().len(),2);
+        for bad in [vec![],vec![changes[0],changes[0]],vec![changes[0],changes[1],changes[0]]]{
+            let (s,sent)=authenticated(vec![AUTH]);
+            assert_eq!(apply_numeric_batch(s,&bad).unwrap_err().reason,NumericError::Invalid);
+            assert_eq!(sent.borrow().len(),1);
+        }
+    }
+    #[test]
+    fn batch_stops_after_partial_failure_or_coupled_change(){
+        let changes=[NumericChange::Backlight{expected:65,value:85},NumericChange::Volume{expected:40,value:20}];
+        let (s,sent)=authenticated(vec![AUTH,OLD,BRIGHT,NEW,VOL]);
+        let e=apply_numeric_batch(s,&changes).unwrap_err();
+        assert_eq!(e.completed,1);assert_eq!(e.failed,Some(1));
+        assert_eq!(sent.borrow().iter().filter(|v|v.starts_with(b"VOLUME")).count(),1);
+        let coupled=b"{\"ok\":true,\"cmd\":\"STATE\",\"volume\":41,\"backlight\":85}\n";
+        let (s,sent)=authenticated(vec![AUTH,OLD,BRIGHT,coupled]);
+        let e=apply_numeric_batch(s,&changes).unwrap_err();
+        assert_eq!(e.completed,1);assert_eq!(e.reason,NumericError::Stale{actual:41});
+        assert!(!sent.borrow().iter().any(|v|v.starts_with(b"VOLUME")));
+        let drift=b"{\"ok\":true,\"cmd\":\"STATE\",\"volume\":20,\"backlight\":65}\n";
+        let (s,_)=authenticated(vec![AUTH,OLD,BRIGHT,NEW,VOL,drift]);
+        let e=apply_numeric_batch(s,&changes).unwrap_err();
+        assert_eq!(e.reason,NumericError::NotConfirmed);assert_eq!(e.failed,Some(0));
+    }
+    #[test]
+    fn batch_noop_uses_only_state(){
+        let (s,sent)=authenticated(vec![AUTH,OLD]);
+        let changes=[NumericChange::Backlight{expected:65,value:65},NumericChange::Volume{expected:40,value:40}];
+        assert!(apply_numeric_batch(s,&changes).is_ok());assert_eq!(sent.borrow().len(),2);
+    }
+    #[test]
+    fn strict_numeric_wire(){
+        assert!(serde_json::from_str::<NumericChange>(r#"{"kind":"volume","expected":40,"value":20}"#).unwrap().valid());
+        for bad in [r#"{"kind":"source","expected":29,"value":23}"#,
+            r#"{"kind":"volume","expected":40,"value":20,"extra":true}"#,
+            r#"{"kind":"volume","expected":40,"value":-1}"#]{
+            assert!(serde_json::from_str::<NumericChange>(bad).is_err());
+        }
     }
     #[test]
     fn mismatch_and_lost_readback_never_replay() {

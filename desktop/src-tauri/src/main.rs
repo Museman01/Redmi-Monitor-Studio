@@ -1,7 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod foreground;
+mod time_observer;
 mod display_query;
 mod ble;
+mod webview_memory;
+mod lifecycle;
 use foreground::Observer;
 use redmi_wire_core::{live::LiveDevice, lab::Request, lab_store::LabStore};
 use serde_json::{json, Value};
@@ -14,8 +17,22 @@ struct Session {
     generation: u32,
     device: Option<LiveDevice>,
     authorized: bool,
+    epoch: u64,
 }
 type Shared = Arc<Mutex<Session>>;
+impl Session{
+    fn check_epoch(&mut self)->Result<(),String>{
+        self.check_epoch_against(lifecycle::epoch())
+    }
+    fn check_epoch_against(&mut self, current:u64)->Result<(),String>{
+        if self.epoch==current{Ok(())}else{
+            self.device=None;self.authorized=false;
+            Err("系统电源状态已变化，请重新连接".into())
+        }
+    }
+}
+#[tauri::command]
+fn connection_epoch()->String{lifecycle::epoch().to_string()}
 
 #[tauri::command]
 async fn diagnose(address: String, retry: Option<bool>, state: tauri::State<'_, Shared>, busy:tauri::State<'_,DeviceBusy>) -> Result<Value, String> {
@@ -26,10 +43,13 @@ async fn diagnose(address: String, retry: Option<bool>, state: tauri::State<'_, 
         session.device = None;
         session.authorized = false;
         session.generation = session.generation.checked_add(1).ok_or("Session counter exhausted")?;
+        let epoch=lifecycle::epoch();
         let (device, report) = if retry.unwrap_or(false) {
             LiveDevice::reconnect(&address, "adb", Duration::from_secs(10))?
         } else { LiveDevice::connect(&address, "adb", Duration::from_secs(10))? };
-        let result = json!({"session": session.generation, "canSwitch": device.can_switch(), "bound":device.has_binding(), "report": report});
+        if !lifecycle::unchanged(epoch){return Err("系统电源状态已变化，请重新连接".into())}
+        session.epoch=epoch;
+        let result = json!({"session": session.generation, "epoch":epoch.to_string(), "canSwitch": device.can_switch(), "bound":device.has_binding(), "report": report});
         session.device = Some(device);
         Ok(result)
     }).await.map_err(|e| e.to_string())?
@@ -63,6 +83,7 @@ async fn authorize_source(session_id:u32,enabled:bool,state:tauri::State<'_,Shar
     tauri::async_runtime::spawn_blocking(move||{
         let mut session=shared.lock().map_err(|_|"Session lock failed")?;
         if session.generation!=session_id{return Err("Stale connection".into())}
+        session.check_epoch()?;
         if enabled && !session.device.as_ref().is_some_and(LiveDevice::can_switch){return Err("Device is not eligible for source control".into())}
         session.authorized=enabled;
         Ok(session.authorized)
@@ -75,8 +96,10 @@ async fn vendor_probe(session_id:u32,state:tauri::State<'_,Shared>, busy:tauri::
     tauri::async_runtime::spawn_blocking(move||{
         let mut session=shared.lock().map_err(|_|"Session lock failed")?;
         if session.generation!=session_id{return Err("Stale connection".into())}
+        session.check_epoch()?;
         let device=session.device.as_ref().ok_or("Reconnect before probe")?;
         let result=device.vendor_probe();
+        session.check_epoch()?;
         if result.is_err(){session.device=None;session.authorized=false;}
         result
     }).await.map_err(|e|e.to_string())?
@@ -88,9 +111,12 @@ async fn switch_source(session_id: u32, source: u8, state: tauri::State<'_, Shar
     tauri::async_runtime::spawn_blocking(move || {
         let mut session = shared.lock().map_err(|_| "Session lock failed")?;
         if session.generation != session_id { return Err("Stale connection; reconnect".into()); }
+        session.check_epoch()?;
         if !session.authorized {return Err("Explicit control authorization required".into())}
         let device = session.device.take().ok_or("Reconnect before control")?;
-        let result = device.switch_source(source);
+        let epoch=session.epoch;
+        let result = device.switch_source_guarded(source,move||lifecycle::unchanged(epoch));
+        session.check_epoch()?;
         if result.is_ok() { session.device = Some(device); } else {session.authorized=false;}
         result
     }).await.map_err(|e| e.to_string())?
@@ -150,6 +176,29 @@ async fn probe_ble(address:String,token:String,busy:tauri::State<'_,DeviceBusy>)
     ble::probe(address,token).await
 }
 
+#[tauri::command]
+async fn apply_ble(address:String,token:String,changes:Vec<redmi_wire_core::gatt::NumericChange>,confirmed:bool,busy:tauri::State<'_,DeviceBusy>)->Result<Value,String>{
+    if !confirmed{return Err("请确认写入".into())}
+    if !redmi_wire_core::gatt::valid_batch(&changes){return Err("参数无效".into())}
+    let _guard=device_guard(busy.inner())?;
+    ble::apply(address,token,changes).await
+}
+
+type ClockObserver=Arc<Mutex<time_observer::TimeObserver>>;
+#[tauri::command]
+fn time_status(state:tauri::State<'_,ClockObserver>)->Result<Value,String>{
+    state.lock().map_err(|_|"Time observer lock failed")?.status()
+}
+#[tauri::command]
+async fn set_time_observer(enabled:bool,state:tauri::State<'_,ClockObserver>,
+    lab:tauri::State<'_,Arc<Mutex<LabStore>>>)->Result<Value,String>{
+    let observer=Arc::clone(state.inner());
+    let lab=Arc::clone(lab.inner());
+    tauri::async_runtime::spawn_blocking(move||{
+        observer.lock().map_err(|_|"Time observer lock failed")?.set_enabled(enabled,lab)
+    }).await.map_err(|e|e.to_string())?
+}
+
 fn window_shortcut() -> Shortcut {
     Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyM)
 }
@@ -159,6 +208,23 @@ fn show_window(app: &tauri::AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        webview_memory::sync(&window);
+    }
+}
+
+#[tauri::command]
+fn sync_window_memory(window:tauri::WebviewWindow){
+    if window.label()=="main"{webview_memory::sync(&window);}
+}
+
+#[tauri::command]
+fn report_ui_ready(window:tauri::WebviewWindow,elapsed_ms:f64){
+    if window.label()!="main"||!elapsed_ms.is_finite()||!(0.0..=60_000.0).contains(&elapsed_ms){return}
+    if !matches!(std::env::var("RMS_MEASURE_MEMORY_TARGET").ok().as_deref(),Some("normal"|"adaptive")){return}
+    if let Some(dir)=std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").map(std::path::PathBuf::from){
+        if dir.is_dir()&&dir.file_name().and_then(|n|n.to_str()).is_some_and(|n|n.starts_with("rms-measure-")){
+            let _=std::fs::write(dir.join("rms-ui-ready.txt"),format!("{elapsed_ms:.3}"));
+        }
     }
 }
 
@@ -184,6 +250,12 @@ fn main() {
         .manage(Shared::default())
         .manage(DeviceBusy::default())
         .manage(ForegroundObserver::default())
+        .manage(ClockObserver::default())
+        .on_window_event(|window,event|{
+            if window.label()=="main" && matches!(event,tauri::WindowEvent::Focused(_)){
+                if let Some(view)=window.app_handle().get_webview_window("main"){webview_memory::sync(&view);}
+            }
+        })
         .plugin(tauri_plugin_global_shortcut::Builder::new()
             .with_handler(|app, shortcut, event| {
                 if shortcut == &window_shortcut() && event.state() == ShortcutState::Pressed {
@@ -194,8 +266,8 @@ fn main() {
         .setup(|app| {
             let path = app.path().app_config_dir()?.join("offline-rules.json");
             app.manage(Arc::new(Mutex::new(LabStore::open(path))));
-            let open = MenuItem::with_id(app, "open", "打开主窗口", true, None::<&str>)?;
-            let hide = MenuItem::with_id(app, "hide", "隐藏主窗口", true, None::<&str>)?;
+            let open = MenuItem::with_id(app, "open", "打开窗口", true, None::<&str>)?;
+            let hide = MenuItem::with_id(app, "hide", "隐藏窗口", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &hide, &quit])?;
             let mut tray = TrayIconBuilder::new()
@@ -204,7 +276,7 @@ fn main() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_window(app),
-                    "hide" => { if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); } }
+                    "hide" => { if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); webview_memory::sync(&w); } }
                     "quit" => app.exit(0),
                     _ => (),
                 })
@@ -217,9 +289,27 @@ fn main() {
                 tray = tray.icon(icon.clone());
             }
             tray.build(app)?;
+            if let Some(window)=app.get_webview_window("main"){
+                if let Err(e)=webview_memory::install(&window){eprintln!("{e}");}
+            }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble])
+        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, sync_window_memory, report_ui_ready, connection_epoch])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
+}
+
+#[cfg(test)]
+mod lifecycle_tests{
+    use super::*;
+    #[test]
+    fn expired_session_loses_authorization(){
+        let mut session=Session{epoch:12,authorized:true,..Session::default()};
+        assert!(session.check_epoch_against(12).is_ok());
+        assert!(session.authorized);
+        assert!(session.check_epoch_against(13).is_err());
+        assert!(!session.authorized);
+        assert!(session.device.is_none());
+        assert!(session.check_epoch_against(13).is_err());
+    }
 }

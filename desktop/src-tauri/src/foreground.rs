@@ -1,5 +1,5 @@
 //! Opt-in native foreground event observer. Only the offline virtual lab is reachable.
-use redmi_wire_core::{event_gate::EventGate, lab::{Request, Trigger}, lab_store::LabStore, simulation::Event};
+use redmi_wire_core::{event_gate::EventGate, lab::Trigger, lab_store::LabStore, simulation::Event};
 use serde_json::{json, Value};
 use std::{sync::{Arc, Mutex}, thread::JoinHandle};
 
@@ -120,7 +120,7 @@ mod platform {
             // Never wait behind a disk write or native command inside the hook.
             // A busy lab drops the event rather than replaying stale focus later.
             let result = match ctx.lab.try_lock() {
-                Ok(mut lab) => Some(lab.execute(Request::Dispatch { event: Trigger::ForegroundApp(app) })),
+                Ok(mut lab) => Some(lab.dispatch_event(Trigger::ForegroundApp(app))),
                 Err(_) => None,
             };
             if let Ok(mut s) = ctx.status.lock() {
@@ -135,7 +135,10 @@ mod platform {
 
     unsafe extern "system" fn callback(_: HWINEVENTHOOK, _: u32, hwnd: HWND, _: i32, _: i32, _: u32, _: u32) {
         // Never unwind through a Windows callback.
-        let _ = std::panic::catch_unwind(|| observe(hwnd));
+        let _ = std::panic::catch_unwind(|| {
+            // A queued notification may describe a window that is no longer foreground.
+            if hwnd==unsafe{GetForegroundWindow()}{observe(hwnd);}
+        });
     }
 
     pub(super) fn quit(id: u32) -> bool {

@@ -142,13 +142,24 @@ impl Fleet {
         let mut ids = BTreeSet::new();
         if rules.iter().any(|r| !ids.insert(r.id.as_str())) { return Err(SimError::DuplicateRule); }
         if rules.iter().any(|r| !self.devices.contains_key(&r.target)) { return Err(SimError::UnknownDevice); }
+        let mut result = Vec::new();
+        self.dispatch_inner(event, rules, Some(&mut result));
+        Ok(result)
+    }
+    /// Internal fast path: Lab validates the immutable rules at edit/import time.
+    /// The standard fleet has no device removal or profile mutation.
+    pub(crate) fn dispatch_prepared(&mut self, event: &Event, rules: &[Rule]) -> usize {
+        self.dispatch_inner(event, rules, None)
+    }
+    fn dispatch_inner(&mut self, event: &Event, rules: &[Rule], mut result: Option<&mut Vec<JournalEntry>>) -> usize {
         let mut winners = BTreeMap::<(&str, u8), &Rule>::new();
         for rule in rules.iter().filter(|r| r.enabled && r.trigger.matches(event)) {
             let key = (rule.target.as_str(), kind(rule.action));
             if winners.get(&key).map_or(true, |old| old.priority < rule.priority) { winners.insert(key, rule); }
         }
         let mut failed = BTreeSet::new();
-        let mut result = Vec::with_capacity(winners.len());
+        let count = winners.len();
+        if let Some(entries) = result.as_deref_mut() { entries.reserve(count); }
         for ((id, _), rule) in winners {
             let outcome = if failed.contains(id) { Outcome::SkippedAfterFailure } else {
                 let monitor = self.devices.get_mut(id).expect("validated target");
@@ -165,10 +176,10 @@ impl Fleet {
             self.sequence = self.sequence.saturating_add(1);
             let entry = JournalEntry { sequence: self.sequence, target: id.into(), rule: rule.id.clone(), setting: rule.action, outcome };
             if self.journal.len() == JOURNAL_LIMIT { self.journal.pop_front(); }
-            self.journal.push_back(entry.clone());
-            result.push(entry);
+            if let Some(entries) = result.as_deref_mut() { entries.push(entry.clone()); }
+            self.journal.push_back(entry);
         }
-        Ok(result)
+        count
     }
 }
 
