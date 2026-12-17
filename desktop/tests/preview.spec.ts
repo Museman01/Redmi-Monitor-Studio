@@ -487,8 +487,8 @@ test('bound read-only picture evidence and export',async({page},info)=>{
         switch(cmd){
           case 'report_ui_ready':case 'sync_window_memory':case 'close_session':return
           case 'connection_epoch':return '0'
-          case 'diagnose':return {session:1,epoch:'0',bound:true,canSwitch:true,report:{model:{value:'MiTV-MFFU1'},fingerprint:{value:'fixture/fw'},source:{value:'29'}}}
-          case 'picture_evidence':return {schema:1,evidence:'android_global_cache',profile:'2025',firmware:'fixture/fw',context:'stable_cache',source:{status:'present',value:29},pictureMode:{status:'present',value:14},values:{picture_backlight:{status:'present',value:65},xiaomi_picture_backlight:{status:'present',value:66},picture_red_gain:{status:'missing',value:null}},runtimeCapabilities:null,writable:false}
+          case 'diagnose':return {session:1,epoch:'0',bound:true,canSwitch:false,capabilities:{schema:1,model:'Future-Monitor',profile:null,platformProbe:true,pictureEvidence:true,sourceControl:{status:'protocol_unverified',inputs:[]},pictureWrite:false},report:{model:{value:'Future-Monitor'},fingerprint:{value:'fixture/fw'},source:{value:'29'}}}
+          case 'picture_evidence':return {schema:1,evidence:'android_global_cache',profile:null,model:'Future-Monitor',presentCount:2,invalidCount:0,firmware:'fixture/fw',context:'stable_cache',source:{status:'present',value:29},pictureMode:{status:'present',value:14},values:{picture_backlight:{status:'present',value:65},xiaomi_picture_backlight:{status:'present',value:66},picture_red_gain:{status:'missing',value:null}},runtimeCapabilities:null,writable:false}
           default:throw Error('Unexpected fixture call '+cmd)
         }
       }
@@ -499,6 +499,8 @@ test('bound read-only picture evidence and export',async({page},info)=>{
   await page.getByRole('checkbox',{name:'模拟模式'}).uncheck()
   await page.getByLabel('显示器 IP 地址').fill('192.0.2.1')
   await page.getByRole('button',{name:'连接并诊断'}).click()
+  await expect(page.getByText('当前设备尚无匹配的信号源控制协议。')).toBeVisible()
+  await expect(page.getByRole('button',{name:'允许切换'})).toHaveCount(0)
   const panel=page.getByRole('region',{name:'画质记录'})
   await expect(panel).toBeVisible()
   await panel.getByRole('button',{name:'读取画质记录'}).click()
