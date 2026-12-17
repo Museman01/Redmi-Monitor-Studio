@@ -10,6 +10,9 @@ param(
 $ErrorActionPreference='Stop'
 $exePath=(Resolve-Path $Exe).Path
 $outputPath=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
+$samplePath="$outputPath.jsonl"
+$outputDir=Split-Path -Parent $outputPath
+if($outputDir){New-Item -ItemType Directory -Force -Path $outputDir|Out-Null}
 if ([IO.Path]::GetExtension($exePath) -ne '.exe') { throw 'Expected a desktop EXE' }
 # Refuse to measure a second instance. Never stop existing user processes.
 $name=[IO.Path]::GetFileNameWithoutExtension($exePath)
@@ -32,13 +35,29 @@ $root=$null
 $hwnd=[IntPtr]::Zero
 $logical=[Environment]::ProcessorCount
 $report=[ordered]@{
- schema=2; status='incomplete'; memoryTargetMode=$MemoryTarget; executable=[IO.Path]::GetFileName($exePath)
+ schema=3; status='incomplete'; memoryTargetMode=$MemoryTarget; executable=[IO.Path]::GetFileName($exePath)
  sha256=(Get-FileHash $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
  os=[Environment]::OSVersion.VersionString; logicalProcessors=$logical
  sampleSeconds=$SampleSeconds; settleSeconds=$SettleSeconds
  startupVisibleMs=$null; startupRenderReadyObservedMs=$null; navigationRenderReadyMs=$null; restoreVisibleMs=$null
  executableBytes=(Get-Item -LiteralPath $exePath).Length
- phases=@(); soak=@(); soakSeconds=$SoakSeconds; error=$null
+ phases=@(); soak=@(); soakSeconds=$SoakSeconds; soakSummary=@(); error=$null
+}
+$soakSamples=[System.Collections.Generic.List[object]]::new()
+function Write-Sample([string]$Kind,$Data){
+    [ordered]@{kind=$Kind;utc=[DateTime]::UtcNow.ToString('o');data=$Data}|ConvertTo-Json -Depth 8 -Compress|Add-Content -LiteralPath $samplePath -Encoding utf8
+}
+function Get-SoakSummary {
+    foreach($hiddenValue in @($false,$true)){
+        $rows=@($soakSamples|Where-Object{$_.hidden -eq $hiddenValue -and $_.memoryTargetVerified -and $_.unreadable -eq 0 -and $_.webviewProcesses -gt 0})
+        if($rows.Count -eq 0){continue}
+        $summary=[ordered]@{hidden=$hiddenValue;samples=$rows.Count;firstElapsedSeconds=$rows[0].elapsedSeconds;lastElapsedSeconds=$rows[-1].elapsedSeconds}
+        foreach($metric in @('privateMiB','workingSetMiB','handles','threads','processes')){
+            $range=$rows|Measure-Object -Property $metric -Minimum -Maximum
+            $summary[$metric]=[ordered]@{first=$rows[0][$metric];last=$rows[-1][$metric];min=$range.Minimum;max=$range.Maximum;delta=[Math]::Round(($rows[-1][$metric]-$rows[0][$metric]),2)}
+        }
+        $summary
+    }
 }
 function Get-TreeSample([int]$RootId) {
     $table=@(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CreationDate)
@@ -104,6 +123,9 @@ function Measure-Phase([string]$Phase,[int]$RootId){
     }
 }
 try {
+    # The requested output path and its sidecar belong to this run.
+    Set-Content -LiteralPath $samplePath -Value '' -Encoding utf8
+    Write-Sample 'start' ([ordered]@{schema=3;sha256=$report.sha256;memoryTarget=$MemoryTarget;soakSeconds=$SoakSeconds;soakInterval=$SoakInterval})
     [Environment]::SetEnvironmentVariable('WEBVIEW2_USER_DATA_FOLDER',$profile,'Process')
     [Environment]::SetEnvironmentVariable('RMS_MEASURE_MEMORY_TARGET',$MemoryTarget,'Process')
     $watch=[Diagnostics.Stopwatch]::StartNew()
@@ -124,25 +146,37 @@ try {
     $report.startupRenderReadyObservedMs=$watch.ElapsedMilliseconds
     $report.navigationRenderReadyMs=[double]::Parse((Get-Content -LiteralPath $readyTrace -Raw).Trim(),[Globalization.CultureInfo]::InvariantCulture)
     $report.phases+= (Measure-Phase 'visible' $root.Id)
+    Write-Sample 'phase' $report.phases[-1]
     [void][RmsMeasureWindow]::ShowWindowAsync($hwnd,0)
     [void](Wait-Visibility $hwnd $false)
     $report.phases+= (Measure-Phase 'hidden' $root.Id)
+    Write-Sample 'phase' $report.phases[-1]
     [void][RmsMeasureWindow]::ShowWindowAsync($hwnd,9)
     $report.restoreVisibleMs=Wait-Visibility $hwnd $true
     $report.phases+= (Measure-Phase 'restored' $root.Id)
+    Write-Sample 'phase' $report.phases[-1]
     if($SoakSeconds -gt 0){
         $soakWatch=[Diagnostics.Stopwatch]::StartNew()
         $hidden=$false
         do{
             $sample=Get-TreeSample $root.Id
-            $report.soak+= [ordered]@{
+            $target=if(Test-Path -LiteralPath $targetTrace){(Get-Content -LiteralPath $targetTrace -Raw).Trim()}else{'unobserved'}
+            $expected=if($MemoryTarget -eq 'adaptive' -and $hidden){'low'}else{'normal'}
+            $actualHidden=-not [RmsMeasureWindow]::IsWindowVisible($hwnd)
+            $record=[ordered]@{
                 elapsedSeconds=[Math]::Round($soakWatch.Elapsed.TotalSeconds,2)
-                hidden=$hidden; processes=$sample.entries.Count; unreadable=$sample.unreadable
+                hidden=$hidden; actualHidden=$actualHidden
+                memoryTarget=$target; expectedMemoryTarget=$expected
+                memoryTargetVerified=($target -eq $expected -and $actualHidden -eq $hidden)
+                processes=$sample.entries.Count; unreadable=$sample.unreadable
+                webviewProcesses=@($sample.entries|Where-Object{$_.name -eq 'msedgewebview2'}).Count
                 privateMiB=[Math]::Round((($sample.entries|Measure-Object privateBytes -Sum).Sum/1MB),2)
                 workingSetMiB=[Math]::Round((($sample.entries|Measure-Object workingBytes -Sum).Sum/1MB),2)
                 handles=($sample.entries|Measure-Object handles -Sum).Sum
                 threads=($sample.entries|Measure-Object threads -Sum).Sum
             }
+            $soakSamples.Add($record)
+            Write-Sample 'soak' $record
             $remaining=$SoakSeconds-$soakWatch.Elapsed.TotalSeconds
             if($remaining -le 0){break}
             $hidden=-not $hidden
@@ -151,9 +185,10 @@ try {
             Start-Sleep -Seconds ([Math]::Min($SoakInterval,[Math]::Max(1,[Math]::Ceiling($remaining))))
         }while($true)
     }
-    if(@($report.phases|Where-Object{-not $_.memoryTargetVerified}).Count -gt 0){
+    if(@($report.phases|Where-Object{-not $_.memoryTargetVerified}).Count -gt 0 -or
+       @($soakSamples|Where-Object{-not $_.memoryTargetVerified -or $_.unreadable -gt 0 -or $_.webviewProcesses -eq 0}).Count -gt 0){
         $report.status='incomplete'
-        $report.error='Memory target readback missing or inconsistent.'
+        $report.error='Memory target, window visibility or process coverage could not be verified.'
     }else{$report.status='ok'}
 }catch{
     $report.error=$_.Exception.Message
@@ -175,8 +210,9 @@ try {
     if(Test-Path -LiteralPath $profile){
         try{Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction Stop}catch{Write-Warning 'Temporary WebView2 profile still in use.'}
     }
-    $dir=Split-Path -Parent $outputPath
-    if($dir){New-Item -ItemType Directory -Force -Path $dir|Out-Null}
+    $report.soak=$soakSamples.ToArray()
+    $report.soakSummary=@(Get-SoakSummary)
     $report|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $outputPath -Encoding utf8
+    Write-Sample 'finish' ([ordered]@{status=$report.status;error=$report.error;summary=$report.soakSummary})
     Get-Content -LiteralPath $outputPath
 }
