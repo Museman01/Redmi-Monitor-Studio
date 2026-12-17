@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { native, diagnose, switchSource, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession, authorizeSource, vendorProbe, syncWindowMemory, connectionEpoch, pictureEvidence } from './device'
+  import { native, diagnose, sourceName, initial, inputs, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession, authorizeSource, vendorProbe, syncWindowMemory, connectionEpoch, pictureEvidence } from './device'
+  import { applyControl, canControlSource } from './control'
   import type { LiveConnection, Input, Model, Discovery, VendorProbe, PictureEvidence, CacheValue } from './device'
   import { builtins, picture, presetName, loadPreferences, savePreferences, parsePreferences } from './preferences'
   import type { Theme, Effects, Preset, Preferences } from './preferences'
@@ -236,14 +237,14 @@
     finally{busy=false}
   }
   async function applySource() {
-    if (demo || busy || !connection?.canSwitch || !controlAuthorized || !connection.capabilities.sourceControl.inputs.includes(requestedSource)) return
+    if (demo || busy || !controlAuthorized || !canControlSource(connection, requestedSource)) return
     const current = connection
     busy = true
     message = ''
     error = ''
     try {
       evidence=null
-      const id = await switchSource(current.session, requestedSource)
+      const id = await applyControl({ transport: 'adb', connection: current, source: requestedSource, authorized: controlAuthorized })
       current.report = { ...current.report, source: { value: String(id) } }
       message = '固件回读：' + sourceName(id) + '。'
     } catch (e) {
@@ -362,7 +363,7 @@
               <label for="live-source">目标输入源</label>
               <div class="connect-row">
                 <select id="live-source" bind:value={requestedSource} disabled={busy}>{#each connection.capabilities.sourceControl.inputs as input}<option value={input}>{input}</option>{/each}</select>
-                <button class="primary" type="submit" disabled={busy||!controlAuthorized}>{busy ? '正在执行…' : '切换信号源'}</button>
+                <button class="primary" type="submit" disabled={busy||!controlAuthorized||!canControlSource(connection, requestedSource)}>{busy ? '正在执行…' : '切换信号源'}</button>
               </div>
             </form>
             {#if message}<p class="hint" role="status">{message}</p>{/if}

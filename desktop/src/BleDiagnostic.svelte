@@ -2,8 +2,8 @@
   import {invoke} from '@tauri-apps/api/core'
   import {native,sourceName} from './device'
   type Candidate={address:string;name:string;rssi:number|null}
-  type Range={min:number;max:number;step:number;unit:'percent'}
-  type State={source:number|null;volume:number|null;backlight:number|null;muted:boolean|null;capabilities:{backlight:Range|null;volume:Range|null};receipt:string;receiptTtlSeconds:number}
+  import {applyControl,inControlRange as valid} from './control'
+  import type {BleObservation as State,ControlRange as Range,NumericChange as Change} from './control'
   let {disabled=false}: {disabled?:boolean}=$props()
   let candidates=$state<Candidate[]|null>(null)
   let selected=$state('')
@@ -13,12 +13,10 @@
   let error=$state('')
   let result=$state<State|null>(null)
   let experimental=$state(false)
-  type Change={kind:'backlight'|'volume';expected:number;value:number}
   let backlight=$state<number|undefined>(undefined)
   let volume=$state<number|undefined>(undefined)
   let controlConfirmed=$state(false)
   let notice=$state('')
-  function valid(value:number|undefined,range:Range|null):value is number{return range!==null&&value!==undefined&&Number.isInteger(value)&&value>=range.min&&value<=range.max&&range.step>0&&(value-range.min)%range.step===0}
   function progress(value:number|undefined,range:Range):string{return ((value??range.min)-range.min)/Math.max(1,range.max-range.min)*100+'%'}
   const changes=$derived.by(()=>{
     const out:Change[]=[]
@@ -48,11 +46,12 @@
   async function apply(){
     if(!native||busy||disabled||!experimental||!controlConfirmed||!authorized||!selected||!token||!validChange||!result)return
     const batch=changes.map(c=>({...c}))
-    const receipt=result.receipt
+    const observation=result
+    const confirmed=controlConfirmed
     const secret=token
     busy=true;error='';notice='';token='';authorized=false;controlConfirmed=false;result=null
     try{
-      result=await invoke<State>('apply_ble',{address:selected,token:secret,changes:batch,receipt,confirmed:true})
+      result=await applyControl({transport:'ble',address:selected,token:secret,observation,changes:batch,confirmed})
       syncValues()
       notice='已确认，已断开连接。'
     }

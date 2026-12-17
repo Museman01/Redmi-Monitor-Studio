@@ -19,11 +19,6 @@ export async function diagnose(address: string, retry = false): Promise<LiveConn
   return invoke<LiveConnection>('diagnose', { address: address.trim(), retry })
 }
 
-export async function switchSource(sessionId: number, source: Input): Promise<number> {
-  if (!native) throw new Error('设备控制需要桌面程序。')
-  return invoke<number>('switch_source', { sessionId, source: sourceIds[source] })
-}
-
 export const initial = {
   model: '2025' as Model,
   input: 'DP' as Input,
