@@ -330,7 +330,7 @@ test('native-shaped BLE controls and journal pagination at narrow width',async({
     const calls:Array<{cmd:string;args:Record<string,unknown>|undefined}>=[]
     Reflect.set(window,'isTauri',true)
     Reflect.set(window,'rmsMockCalls',calls)
-    const state={source:29,volume:40,backlight:65,muted:false}
+    const state={source:29,volume:40,backlight:65,muted:false,capabilities:{backlight:{min:1,max:100,step:1,unit:'percent'},volume:{min:0,max:100,step:1,unit:'percent'}},receipt:'1',receiptTtlSeconds:120}
     let hdrActive=false
     const data={
       devices:[{id:'virtual-2025',model:'2025',state,writes:128,fault:'none'}],
@@ -354,7 +354,7 @@ test('native-shaped BLE controls and journal pagination at narrow width',async({
           case 'offline_lab':return data
           case 'scan_ble':return [{address:'AA:BB:CC:DD:EE:FF',name:'Fixture BLE',rssi:-50}]
           case 'probe_ble':return state
-          case 'apply_ble':return {...state,backlight:82,volume:25}
+          case 'apply_ble':return {...state,backlight:82,volume:25,receipt:'2'}
           default:throw Error('Unexpected fixture IPC: '+cmd)
         }
       }
@@ -406,7 +406,7 @@ test('native-shaped BLE controls and journal pagination at narrow width',async({
   await expect(ble.getByText('已确认，已断开连接。')).toBeVisible()
   const applies=await page.evaluate(()=> (Reflect.get(window,'rmsMockCalls') as Array<{cmd:string;args:unknown}>).filter(c=>c.cmd==='apply_ble'))
   expect(applies).toHaveLength(1)
-  expect(applies[0].args).toMatchObject({confirmed:true,changes:[{kind:'backlight',expected:65,value:82},{kind:'volume',expected:40,value:25}]})
+  expect(applies[0].args).toMatchObject({confirmed:true,receipt:'1',changes:[{kind:'backlight',expected:65,value:82},{kind:'volume',expected:40,value:25}]})
   {
       const layout=await page.evaluate(()=>({
         scrollWidth:document.documentElement.scrollWidth, viewport:innerWidth,
