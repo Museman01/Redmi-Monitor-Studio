@@ -15,6 +15,11 @@ fn main() {
         ["-s", _, "shell", "getprop", "ro.hardware"] => println!("fixture-hardware"),
         ["-s", _, "shell", "getprop", "ro.board.platform"] => println!("fixture-platform"),
         ["-s", _, "shell", "pm", "path", "mitv.service"] => println!("package:/system/fixture.apk"),
+        ["-s", address, "shell", query] if query.starts_with("printf 'RMS-PROPS-1") => {
+            if *address=="192.0.2.9:5555" { println!("RMS-PROPS-1\nwrong\nRMS-END"); }
+            else if *address=="192.0.2.10:5555" { println!("RMS-PROPS-1\nMiTV-MFFU1\nfixture/fingerprint\n14\n\nRMS-END"); }
+            else {println!("RMS-PROPS-1\nMiTV-MFFU1\nfixture/fingerprint\n14\nfalse\nRMS-END");}
+        }
         ["-s", _, "shell", "getprop", "ro.product.model"] => println!("MiTV-MFFU1"),
         ["-s", _, "shell", "getprop", "ro.build.fingerprint"] => println!("fixture/fingerprint"),
         ["-s", _, "shell", "getprop", "ro.build.version.release"] => println!("14"),
