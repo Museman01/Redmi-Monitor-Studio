@@ -309,7 +309,7 @@
         {#await import('./DisplayStatus.svelte')}
           <p class="hint">正在读取显示器…</p>
         {:then module}
-          <module.default auto={true}/>
+          <module.default auto={true} allowHdr={true}/>
         {:catch}
           <p class="error" role="alert">无法显示电脑连接的显示器。</p>
         {/await}
