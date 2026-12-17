@@ -474,3 +474,44 @@ test('scaled desktop viewports and keyboard controls',async({browser,baseURL},in
     }finally{await context.close()}
   }
 })
+
+
+test('bound read-only picture evidence and export',async({page},info)=>{
+  await page.addInitScript(()=>{
+    const calls:string[]=[]
+    Reflect.set(window,'isTauri',true)
+    Reflect.set(window,'pictureCalls',calls)
+    Reflect.set(window,'__TAURI_INTERNALS__',{
+      invoke:async(cmd:string)=>{
+        calls.push(cmd)
+        switch(cmd){
+          case 'report_ui_ready':case 'sync_window_memory':case 'close_session':return
+          case 'connection_epoch':return '0'
+          case 'diagnose':return {session:1,epoch:'0',bound:true,canSwitch:true,report:{model:{value:'MiTV-MFFU1'},fingerprint:{value:'fixture/fw'},source:{value:'29'}}}
+          case 'picture_evidence':return {schema:1,evidence:'android_global_cache',profile:'2025',firmware:'fixture/fw',context:'stable_cache',source:{status:'present',value:29},pictureMode:{status:'present',value:14},values:{picture_backlight:{status:'present',value:65},xiaomi_picture_backlight:{status:'present',value:66},picture_red_gain:{status:'missing',value:null}},runtimeCapabilities:null,writable:false}
+          default:throw Error('Unexpected fixture call '+cmd)
+        }
+      }
+    })
+  })
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/')
+  await page.getByRole('checkbox',{name:'模拟模式'}).uncheck()
+  await page.getByLabel('显示器 IP 地址').fill('192.0.2.1')
+  await page.getByRole('button',{name:'连接并诊断'}).click()
+  const panel=page.getByRole('region',{name:'画质记录'})
+  await expect(panel).toBeVisible()
+  await panel.getByRole('button',{name:'读取画质记录'}).click()
+  await expect(panel.getByText('65',{exact:true})).toBeVisible()
+  await expect(panel.getByText('66',{exact:true})).toBeVisible()
+  await expect(panel.getByText('无记录',{exact:true})).toBeVisible()
+  await page.screenshot({path:info.outputPath('picture-evidence-narrow.png'),fullPage:true,animations:'disabled'})
+  const download=page.waitForEvent('download')
+  await panel.getByRole('button',{name:'导出画质记录'}).click()
+  expect((await download).suggestedFilename()).toBe('redmi-picture-evidence.json')
+  await page.getByRole('button',{name:'断开控制会话'}).click()
+  await expect(panel).toHaveCount(0)
+  const calls=await page.evaluate(()=>Reflect.get(window,'pictureCalls') as string[])
+  expect(calls.filter(c=>c==='picture_evidence')).toHaveLength(1)
+  expect(calls.some(c=>c==='switch_source'||c==='apply_ble')).toBe(false)
+})
