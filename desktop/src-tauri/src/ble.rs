@@ -7,13 +7,13 @@ pub async fn scan() -> Result<Value,String> { platform::scan().await }
 #[cfg(not(windows))]
 pub async fn scan() -> Result<Value,String> { Err("BLE diagnostic is Windows-only".into()) }
 #[cfg(windows)]
-pub async fn probe(address:String, token:String) -> Result<Value,String> { platform::transact(address,token,None).await }
+pub async fn probe(address:String, token:String) -> Result<Value,String> { platform::probe(address,token).await }
 #[cfg(windows)]
-pub async fn apply(address:String,token:String,changes:Vec<NumericChange>)->Result<Value,String>{
-    platform::transact(address,token,Some(changes)).await
+pub async fn apply(address:String,token:String,changes:Vec<NumericChange>,receipt:String)->Result<Value,String>{
+    platform::apply(address,token,changes,receipt).await
 }
 #[cfg(not(windows))]
-pub async fn apply(_address:String,_token:String,_changes:Vec<NumericChange>)->Result<Value,String>{Err("BLE control is Windows-only".into())}
+pub async fn apply(_address:String,_token:String,_changes:Vec<NumericChange>,_receipt:String)->Result<Value,String>{Err("BLE control is Windows-only".into())}
 #[cfg(not(windows))]
 pub async fn probe(_address:String,_token:String) -> Result<Value,String> { Err("BLE diagnostic is Windows-only".into()) }
 
@@ -33,6 +33,53 @@ mod platform {
     const SCAN:Duration=Duration::from_secs(4);
     const MAX_CANDIDATES:usize=64;
     const CACHE_TTL:Duration=Duration::from_secs(20);
+    const RECEIPT_TTL:Duration=Duration::from_secs(120);
+    // One in-memory observation, never a token or authenticated radio session.
+    struct Receipt{number:u64,address:String,epoch:u64,at:Instant,state:Value}
+    #[derive(Default)]
+    struct Receipts{sequence:u64,current:Option<Receipt>}
+    static RECEIPTS:OnceLock<Mutex<Receipts>>=OnceLock::new();
+    fn receipts()->&'static Mutex<Receipts>{RECEIPTS.get_or_init(||Mutex::new(Receipts::default()))}
+    fn clear_receipt()->Result<(),String>{
+        receipts().lock().map_err(|_|"BLE observation lock failed")?.current.take();Ok(())
+    }
+    fn eligible(r:&Receipt,address:&str,number:&str,epoch:u64,age:Duration,changes:&[NumericChange])->bool{
+        r.address==address&&r.number.to_string()==number&&r.epoch==epoch&&age<RECEIPT_TTL
+            &&valid_batch(changes)&&changes.iter().all(|c|{
+                let (key,expected)=match *c{
+                    NumericChange::Backlight{expected,..}=>("backlight",expected),
+                    NumericChange::Volume{expected,..}=>("volume",expected),
+                };
+                r.state[key].as_u64()==Some(u64::from(expected))
+            })
+    }
+    fn issue(address:String,epoch:u64,mut state:Value)->Result<Value,String>{
+        if !crate::lifecycle::unchanged(epoch){return Err("系统电源状态已变化，请重新读取".into())}
+        let mut store=receipts().lock().map_err(|_|"BLE observation lock failed")?;
+        store.sequence=store.sequence.checked_add(1).ok_or("BLE observation counter exhausted")?;
+        let number=store.sequence;
+        store.current=Some(Receipt{number,address,epoch,at:Instant::now(),state:state.clone()});
+        state["receipt"]=json!(number.to_string());
+        state["receiptTtlSeconds"]=json!(RECEIPT_TTL.as_secs());
+        Ok(state)
+    }
+    pub async fn probe(address:String,token:String)->Result<Value,String>{
+        clear_receipt()?;
+        let epoch=crate::lifecycle::epoch();
+        let state=transact(address.clone(),token,None,epoch).await?;
+        issue(address,epoch,state)
+    }
+    pub async fn apply(address:String,token:String,changes:Vec<NumericChange>,number:String)->Result<Value,String>{
+        // Consume even on mismatch or transport failure. Never replay a receipt.
+        let receipt=receipts().lock().map_err(|_|"BLE observation lock failed")?.current.take()
+            .ok_or("请先连接并读取设备状态")?;
+        let epoch=crate::lifecycle::epoch();
+        if !eligible(&receipt,&address,&number,epoch,receipt.at.elapsed(),&changes){
+            return Err("设备读取凭证已失效或参数已变化，请重新读取".into())
+        }
+        let state=transact(address.clone(),token,Some(changes),epoch).await?;
+        issue(address,epoch,state)
+    }
     type Entries=Vec<(Peripheral,Value)>;
     struct Cached { at:Instant, epoch:u64, adapter:Adapter, entries:Entries }
     static CACHE:OnceLock<Mutex<Option<Cached>>>=OnceLock::new();
@@ -61,6 +108,20 @@ mod platform {
     #[cfg(test)]
     mod cache_tests{
         use super::*;
+        #[test]
+        fn receipt_checks_observation_address_generation_epoch_and_age(){
+            let r=Receipt{number:7,address:"fixture".into(),epoch:3,at:Instant::now(),state:state_json(State{volume:Some(40),backlight:None,..State::default()})};
+            let change=[NumericChange::Volume{expected:40,value:20}];
+            assert!(eligible(&r,"fixture","7",3,Duration::from_secs(119),&change));
+            assert!(!eligible(&r,"fixture","7",3,RECEIPT_TTL,&change));
+            assert!(!eligible(&r,"other","7",3,Duration::ZERO,&change));
+            assert!(!eligible(&r,"fixture","6",3,Duration::ZERO,&change));
+            assert!(!eligible(&r,"fixture","7",4,Duration::ZERO,&change));
+            assert!(!eligible(&r,"fixture","7",3,Duration::ZERO,&[NumericChange::Volume{expected:41,value:20}]));
+            assert!(!eligible(&r,"fixture","7",3,Duration::ZERO,&[NumericChange::Backlight{expected:65,value:85}]));
+            assert!(r.state["capabilities"]["backlight"].is_null());
+            assert_eq!(r.state["capabilities"]["volume"]["max"],100);
+        }
         #[test]
         fn cache_is_bounded_to_address_epoch_and_age(){
             assert!(cache_eligible(Duration::from_secs(19),4,4,true));
@@ -102,6 +163,7 @@ mod platform {
         Ok((adapter,entries))
     }
     pub async fn scan()->Result<Value,String> {
+        clear_receipt()?;
         if let Ok(mut slot)=cache().lock(){slot.take();}
         let epoch=crate::lifecycle::epoch();
         let (adapter,entries)=candidates().await?;
@@ -170,14 +232,18 @@ mod platform {
 
     fn state_json(state:State)->Value {
         json!({"source":state.source.map(|s|s as u8),"volume":state.volume,
-            "backlight":state.backlight,"muted":state.muted})
+            "backlight":state.backlight,"muted":state.muted,
+            "capabilities":{
+                "backlight":state.backlight.map(|_|json!({"min":1,"max":100,"step":1,"unit":"percent"})),
+                "volume":state.volume.map(|_|json!({"min":0,"max":100,"step":1,"unit":"percent"}))
+            }})
     }
-    pub async fn transact(address:String,token:String,changes:Option<Vec<NumericChange>>)->Result<Value,String> {
+    async fn transact(address:String,token:String,changes:Option<Vec<NumericChange>>,epoch:u64)->Result<Value,String> {
         if changes.as_ref().is_some_and(|c|!valid_batch(c)){return Err("Invalid numeric control range".into())}
         if address.len()>64 || encode(Command::Auth(&token)).is_err() {
             return Err("Invalid address or companion authentication token".into());
         }
-        let epoch=crate::lifecycle::epoch();
+        if !crate::lifecycle::unchanged(epoch){return Err("系统电源状态已变化，请重新读取".into())}
         let (adapter,entries)=match take_cached(&address){Some(v)=>v,None=>candidates().await?};
         let mut matches=entries.into_iter().filter(|(_,v)|v["address"].as_str()==Some(address.as_str()));
         let (p,entry)=matches.next().ok_or("Selected companion is no longer advertised")?;

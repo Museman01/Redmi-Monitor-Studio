@@ -194,11 +194,11 @@ async fn probe_ble(address:String,token:String,busy:tauri::State<'_,DeviceBusy>)
 }
 
 #[tauri::command]
-async fn apply_ble(address:String,token:String,changes:Vec<redmi_wire_core::gatt::NumericChange>,confirmed:bool,busy:tauri::State<'_,DeviceBusy>)->Result<Value,String>{
+async fn apply_ble(address:String,token:String,changes:Vec<redmi_wire_core::gatt::NumericChange>,receipt:String,confirmed:bool,busy:tauri::State<'_,DeviceBusy>)->Result<Value,String>{
     if !confirmed{return Err("请确认写入".into())}
     if !redmi_wire_core::gatt::valid_batch(&changes){return Err("参数无效".into())}
     let _guard=device_guard(busy.inner())?;
-    ble::apply(address,token,changes).await
+    ble::apply(address,token,changes,receipt).await
 }
 
 type HdrObserver=Arc<Mutex<hdr_observer::HdrObserver>>;

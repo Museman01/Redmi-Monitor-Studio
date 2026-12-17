@@ -2,7 +2,8 @@
   import {invoke} from '@tauri-apps/api/core'
   import {native,sourceName} from './device'
   type Candidate={address:string;name:string;rssi:number|null}
-  type State={source:number|null;volume:number|null;backlight:number|null;muted:boolean|null}
+  type Range={min:number;max:number;step:number;unit:'percent'}
+  type State={source:number|null;volume:number|null;backlight:number|null;muted:boolean|null;capabilities:{backlight:Range|null;volume:Range|null};receipt:string;receiptTtlSeconds:number}
   let {disabled=false}: {disabled?:boolean}=$props()
   let candidates=$state<Candidate[]|null>(null)
   let selected=$state('')
@@ -17,15 +18,16 @@
   let volume=$state<number|undefined>(undefined)
   let controlConfirmed=$state(false)
   let notice=$state('')
-  function valid(value:number|undefined,min:number):value is number{return value!==undefined&&Number.isInteger(value)&&value>=min&&value<=100}
+  function valid(value:number|undefined,range:Range|null):value is number{return range!==null&&value!==undefined&&Number.isInteger(value)&&value>=range.min&&value<=range.max&&range.step>0&&(value-range.min)%range.step===0}
+  function progress(value:number|undefined,range:Range):string{return ((value??range.min)-range.min)/Math.max(1,range.max-range.min)*100+'%'}
   const changes=$derived.by(()=>{
     const out:Change[]=[]
     if(!result)return out
-    if(result.backlight!==null&&valid(backlight,1)&&backlight!==result.backlight)out.push({kind:'backlight',expected:result.backlight,value:backlight})
-    if(result.volume!==null&&valid(volume,0)&&volume!==result.volume)out.push({kind:'volume',expected:result.volume,value:volume})
+    if(result.backlight!==null&&valid(backlight,result.capabilities.backlight)&&backlight!==result.backlight)out.push({kind:'backlight',expected:result.backlight,value:backlight})
+    if(result.volume!==null&&valid(volume,result.capabilities.volume)&&volume!==result.volume)out.push({kind:'volume',expected:result.volume,value:volume})
     return out
   })
-  const validChange=$derived(result!==null&&changes.length>0&&(result.backlight===null||valid(backlight,1))&&(result.volume===null||valid(volume,0)))
+  const validChange=$derived(result!==null&&changes.length>0&&(result.capabilities.backlight===null||valid(backlight,result.capabilities.backlight))&&(result.capabilities.volume===null||valid(volume,result.capabilities.volume)))
   function syncValues(){backlight=result?.backlight??undefined;volume=result?.volume??undefined;controlConfirmed=false}
   function resetControl(){experimental=false;backlight=undefined;volume=undefined;controlConfirmed=false;notice=''}
   async function scan(){
@@ -44,12 +46,13 @@
     finally{busy=false}
   }
   async function apply(){
-    if(!native||busy||disabled||!experimental||!controlConfirmed||!authorized||!selected||!token||!validChange)return
+    if(!native||busy||disabled||!experimental||!controlConfirmed||!authorized||!selected||!token||!validChange||!result)return
     const batch=changes.map(c=>({...c}))
+    const receipt=result.receipt
     const secret=token
     busy=true;error='';notice='';token='';authorized=false;controlConfirmed=false;result=null
     try{
-      result=await invoke<State>('apply_ble',{address:selected,token:secret,changes:batch,confirmed:true})
+      result=await invoke<State>('apply_ble',{address:selected,token:secret,changes:batch,receipt,confirmed:true})
       syncValues()
       notice='已确认，已断开连接。'
     }
@@ -78,18 +81,18 @@
   {#if result}
     <dl class="diagnostics"><div><dt>输入源</dt><dd>{result.source===null?'未知':sourceName(result.source)}</dd></div><div><dt>背光</dt><dd>{result.backlight??'未知'}{result.backlight===null?'':'%'}</dd></div><div><dt>音量</dt><dd>{result.volume??'未知'}{result.volume===null?'':'%'}</dd></div><div><dt>静音</dt><dd>{result.muted===null?'未知':result.muted?'是':'否'}</dd></div></dl>
     <p class="hint">已断开</p>
-    {#if result.backlight!==null||result.volume!==null}
+    {#if result.capabilities.backlight!==null||result.capabilities.volume!==null}
       <label class="mode-switch"><input type="checkbox" class="toggle" bind:checked={experimental} disabled={busy||disabled} onchange={syncValues}/> 允许控制</label>
       {#if experimental}
         <form class="connect" onsubmit={e=>{e.preventDefault();void apply()}}>
-          {#if result.backlight!==null}
-            <div class="control-row"><label for="ble-backlight">背光</label><input id="ble-backlight" type="range" min="1" max="100" step="1" bind:value={backlight} style:--progress={((backlight??1)-1)/99*100+'%'} disabled={busy||disabled} oninput={()=>controlConfirmed=false}/><output for="ble-backlight">{backlight}%</output></div>
+          {#if result.capabilities.backlight!==null}
+            <div class="control-row"><label for="ble-backlight">背光</label><input id="ble-backlight" type="range" min={result.capabilities.backlight.min} max={result.capabilities.backlight.max} step={result.capabilities.backlight.step} bind:value={backlight} style:--progress={progress(backlight,result.capabilities.backlight)} disabled={busy||disabled} oninput={()=>controlConfirmed=false}/><output for="ble-backlight">{backlight}%</output></div>
           {/if}
-          {#if result.volume!==null}
-            <div class="control-row"><label for="ble-volume">音量</label><input id="ble-volume" type="range" min="0" max="100" step="1" bind:value={volume} style:--progress={(volume??0)+'%'} disabled={busy||disabled} oninput={()=>controlConfirmed=false}/><output for="ble-volume">{volume}%</output></div>
+          {#if result.capabilities.volume!==null}
+            <div class="control-row"><label for="ble-volume">音量</label><input id="ble-volume" type="range" min={result.capabilities.volume.min} max={result.capabilities.volume.max} step={result.capabilities.volume.step} bind:value={volume} style:--progress={progress(volume,result.capabilities.volume)} disabled={busy||disabled} oninput={()=>controlConfirmed=false}/><output for="ble-volume">{volume}%</output></div>
           {/if}
           <label class="mode-switch"><input type="checkbox" class="toggle" bind:checked={controlConfirmed} disabled={busy||disabled}/> 确认写入</label>
-          <p class="hint">重新输入令牌</p>
+          <p class="hint">重新输入令牌。读取凭证有效期 {result.receiptTtlSeconds} 秒，过期后重新读取。</p>
           <button class="primary" type="submit" disabled={!native||busy||disabled||!experimental||!validChange||!controlConfirmed||!token||!authorized}>应用{changes.length>0?'（'+changes.length+' 项）':''}</button>
         </form>
       {/if}
