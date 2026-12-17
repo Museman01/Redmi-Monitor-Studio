@@ -61,7 +61,7 @@
 </script>
 <section class="panel" aria-label="蓝牙控制">
   <div class="panel-heading"><div><h2>蓝牙控制</h2></div><button onclick={scan} disabled={!native||busy||disabled}>{busy?'正在处理…':'搜索设备'}</button></div>
-  <p class="hint">显示器需开启兼容的蓝牙控制服务。</p>
+  <p class="hint">连接兼容的蓝牙显示器后，可调节背光和音量。</p>
   {#if !native}<p class="hint">需要 Windows 桌面客户端。</p>{/if}
   {#if candidates}
     {#if candidates.length===0}<p class="hint">没找到可通过蓝牙控制的显示器。</p>

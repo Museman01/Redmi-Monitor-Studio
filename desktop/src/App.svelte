@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   import { native, diagnose, sourceName, initial, previewInputs, displayName, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession, authorizeSource, vendorProbe, syncWindowMemory, connectionEpoch, pictureEvidence } from './device'
   import { applyControl, canControlSource } from './control'
   import type { LiveConnection, Input, Discovery, VendorProbe, PictureEvidence, CacheValue } from './device'
@@ -18,6 +19,23 @@
   type Page = typeof pages[number][0]
   let page = $state<Page>('overview')
   let demo = $state(!native)
+  const liveSections = [
+    ['signal-source', '信号源', pages[1][2]],
+    ['brightness-volume', '亮度与音量', pages[3][2]],
+    ['picture-record', '画质记录', pages[0][2]]
+  ] as const
+  async function jumpToLiveSection(id: typeof liveSections[number][0]) {
+    page = 'overview'
+    await tick()
+    const heading = document.getElementById(id)
+    heading?.focus({ preventScroll: true })
+    heading?.scrollIntoView({ block: 'start' })
+  }
+  function openSimulation() {
+    invalidate()
+    demo = true
+    page = 'overview'
+  }
   let labOpened = $state(false)
   const loaded = loadPreferences()
   let theme = $state<Theme>(loaded.value.theme)
@@ -115,6 +133,7 @@
   }
   const report = $derived(connection?.report ?? null)
   const attachedName = $derived(displayName(connection?.capabilities.model))
+  const lastSource = $derived(report?.source && 'value' in report.source ? sourceName(report.source.value) : null)
   let message = $state('')
   let requestedSource = $state<Input>('DP')
   let error = $state('')
@@ -285,6 +304,10 @@
         {/each}
       {:else}
         <button class:active={page!=='settings'} aria-label="显示器" aria-current={page!=='settings'?'page':undefined} onclick={()=>page='overview'}>{@render icon(pages[1][2])}<span>显示器</span></button>
+        {#each liveSections as [id, label, path]}
+          <button onclick={() => jumpToLiveSection(id)} title={label} aria-label={label}>{@render icon(path)}<span>{label}</span></button>
+        {/each}
+        <button onclick={openSimulation} disabled={busy} title="功能演示" aria-label="功能演示">{@render icon(pages[2][2])}<span>功能演示</span></button>
         <button class:active={page==='settings'} aria-label="设置" aria-current={page==='settings'?'page':undefined} onclick={()=>page='settings'}>{@render icon(pages[6][2])}<span>设置</span></button>
       {/if}
     </nav>
@@ -341,9 +364,9 @@
             </details>
           {/if}
         </section>
-        {#if connection?.capabilities.sourceControl.status==='available'}
-          <section class="panel">
-            <div class="panel-heading"><div><h2>信号源</h2></div></div>
+        <section class="panel" aria-labelledby="signal-source">
+          <div class="panel-heading"><div><h2 id="signal-source" class="live-heading" tabindex="-1">信号源</h2>{#if lastSource}<p>上次读取：{lastSource}</p>{/if}</div></div>
+          {#if connection?.capabilities.sourceControl.status==='available'}
             <div class="control-row"><span>允许切换信号源</span><button disabled={busy} onclick={toggleControl}>{controlAuthorized?'撤销权限':'允许切换'}</button></div>
             <form class="connect" onsubmit={(event) => { event.preventDefault(); void applySource() }}>
               <label for="live-source">目标输入源</label>
@@ -354,15 +377,17 @@
             </form>
             {#if message}<p class="hint" role="status">{message}</p>{/if}
             <p class="hint">切换后当前画面可能中断。</p>
-          </section>
-        {:else if connection}
-          <p class="hint">{connection.capabilities.sourceControl.status==='identity_required'?'无法确认显示器身份，不能切换信号源。':connection.capabilities.sourceControl.status==='source_unavailable'?'暂时读不到信号源。':'这台显示器暂不支持切换信号源。'}</p>
-        {/if}
-        {#if connection?.capabilities.pictureEvidence}
-          <details class="panel extra" aria-label="画质记录">
-            <summary>画质记录</summary>
-            <div class="panel-heading"><div><p>只读</p></div><button onclick={capturePicture} disabled={busy}>读取画质记录</button></div>
-            <p class="hint">显示器上次保存的画质设置。</p>
+          {:else}
+            <p class="hint">{!connection?'连接显示器后可查看可用的输入。':connection.capabilities.sourceControl.status==='identity_required'?'无法确认显示器身份，不能切换信号源。':connection.capabilities.sourceControl.status==='source_unavailable'?'暂时读不到信号源。':'这台显示器暂不支持切换信号源。'}</p>
+          {/if}
+        </section>
+        <section class="panel" aria-labelledby="picture-record">
+          <div class="panel-heading">
+            <div><h2 id="picture-record" class="live-heading" tabindex="-1">画质记录</h2></div>
+            <button onclick={capturePicture} disabled={busy||!connection?.capabilities.pictureEvidence}>读取画质记录</button>
+          </div>
+          <p class="hint">{!connection?'连接显示器后可读取支持的画质记录。':connection.capabilities.pictureEvidence?'查看显示器上次保存的画质设置，不会更改画面。':'这台显示器不提供可读取的画质记录。'}</p>
+          {#if connection?.capabilities.pictureEvidence}
             {#if evidence}
               <dl class="diagnostics">
                 <div><dt>最后保存的信号源</dt><dd>{cachedValue(evidence.source)}</dd></div>
@@ -375,8 +400,9 @@
               <p class="hint">有效记录 {evidence.presentCount} 项 · 格式异常 {evidence.invalidCount} 项</p>
               <button onclick={exportPicture}>导出画质记录</button>
             {/if}
-          </details>
-        {/if}
+          {/if}
+        </section>
+        <div id="brightness-volume" class="live-heading" tabindex="-1" role="group" aria-label="亮度与音量">
         {#await import('./BleDiagnostic.svelte')}
           <p class="hint">正在加载…</p>
         {:then module}
@@ -384,6 +410,7 @@
         {:catch}
           <p class="error" role="alert">加载失败，请重新打开页面。</p>
         {/await}
+        </div>
       {:else if page === 'overview'}
         <section class="panel hero">
           <div class="hero-info">
@@ -488,4 +515,6 @@
   .extra summary{cursor:pointer;font-weight:600}
   .extra:not(.panel){margin-top:12px}
   .extra[open]>summary{margin-bottom:12px}
+
+  .live-heading { scroll-margin-top: 16px; }
 </style>

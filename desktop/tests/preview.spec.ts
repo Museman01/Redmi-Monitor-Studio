@@ -195,7 +195,7 @@ test('functional copy and explicit capability status', async ({page}) => {
   await expect(page.getByLabel('视觉效果').locator('option[value="lite"]')).toHaveText('关闭模糊与动画')
   await page.getByRole('checkbox',{name:'模拟模式'}).uncheck()
   await expect(page.getByRole('region',{name:'蓝牙控制'})).toBeVisible()
-  await expect(page.getByText('显示器需开启兼容的蓝牙控制服务。')).toBeVisible()
+  await expect(page.getByText('连接兼容的蓝牙显示器后，可调节背光和音量。')).toBeVisible()
   await expect(page.locator('footer')).toHaveCount(0)
   await expect(page.getByText(/未经实机验证|未实现|尚未实机验证/)).toHaveCount(0)
   await expect(page.getByRole('button',{name:'连接',exact:true})).toBeDisabled()
@@ -518,10 +518,9 @@ test('bound read-only picture evidence and export',async({page},info)=>{
   await expect(page.getByText('fixture/fw',{exact:true})).toBeVisible()
   await page.getByText('诊断详情',{exact:true}).click()
   await expect(page.getByRole('button',{name:'允许切换'})).toHaveCount(0)
-  const panel=page.locator('details[aria-label="画质记录"]')
+  const panel=page.getByRole('region',{name:'画质记录'})
   await expect(panel).toBeVisible()
-  await expect(panel.getByRole('button',{name:'读取画质记录'})).toBeHidden()
-  await panel.getByText('画质记录',{exact:true}).click()
+  await expect(panel.getByRole('button',{name:'读取画质记录'})).toBeEnabled()
   await panel.getByRole('button',{name:'读取画质记录'}).click()
   await expect(panel.getByText('65',{exact:true})).toBeVisible()
   await expect(panel.getByText('66',{exact:true})).toBeVisible()
@@ -531,7 +530,8 @@ test('bound read-only picture evidence and export',async({page},info)=>{
   await panel.getByRole('button',{name:'导出画质记录'}).click()
   expect((await download).suggestedFilename()).toBe('redmi-picture-evidence.json')
   await page.getByRole('button',{name:'断开连接'}).click()
-  await expect(panel).toHaveCount(0)
+  await expect(panel.getByRole('button',{name:'读取画质记录'})).toBeDisabled()
+  await expect(panel.getByRole('button',{name:'导出画质记录'})).toHaveCount(0)
   const calls=await page.evaluate(()=>Reflect.get(window,'pictureCalls') as string[])
   expect(calls.filter(c=>c==='picture_evidence')).toHaveLength(1)
   expect(calls.some(c=>c==='switch_source'||c==='apply_ble')).toBe(false)
@@ -639,4 +639,52 @@ test('desktop starts with the actual display and only offers the connected displ
   await expect(page.getByText('已切换到 HDMI 2。')).toBeVisible()
   expect(await page.evaluate(()=>Reflect.get(window,'nativeSourceWrites'))).toEqual([{sessionId:7,source:24}])
   await page.screenshot({path:info.outputPath('connected-display.png'),fullPage:true,animations:'disabled'})
+})
+
+
+test('live controls and all demo pages remain discoverable without device commands',async({page},info)=>{
+  await page.addInitScript(()=>{
+    Reflect.set(window,'isTauri',true)
+    const calls:string[]=[]
+    Reflect.set(window,'entryCalls',calls)
+    Reflect.set(window,'__TAURI_INTERNALS__',{invoke:async(cmd:string)=>{
+      calls.push(cmd)
+      if(cmd==='windows_displays') return []
+      if(cmd==='connection_epoch') return '0'
+      if(cmd==='shortcut_enabled') return false
+      return undefined
+    }})
+  })
+  for(const [width,height] of [[1440,900],[1024,768],[390,844],[320,640]] as const){
+    await page.setViewportSize({width,height})
+    await page.goto('/')
+    const nav=page.getByRole('navigation',{name:'主导航'})
+    for(const label of ['显示器','信号源','亮度与音量','画质记录','功能演示','设置']){
+      await expect(nav.getByRole('button',{name:label,exact:true})).toBeVisible()
+    }
+    await expect(page.getByRole('button',{name:'读取画质记录'})).toBeDisabled()
+    await expect(page.getByRole('region',{name:'信号源'})).toContainText('连接显示器后')
+    await nav.getByRole('button',{name:'设置',exact:true}).click()
+    await expect(page.getByLabel('主题')).toBeVisible()
+    await nav.getByRole('button',{name:'画质记录',exact:true}).click()
+    await expect(page.getByRole('heading',{name:'画质记录'})).toBeFocused()
+    await nav.getByRole('button',{name:'亮度与音量',exact:true}).click()
+    await expect(page.getByRole('group',{name:'亮度与音量'})).toBeFocused()
+    await expect(page.getByRole('region',{name:'蓝牙控制'})).toBeVisible()
+    await nav.getByRole('button',{name:'信号源',exact:true}).click()
+    await expect(page.getByRole('heading',{name:'信号源',exact:true})).toBeFocused()
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+    for(const theme of ['dark','light']){
+      await page.getByRole('button',{name:'切换深浅色'}).click()
+      await page.screenshot({path:info.outputPath('control-entries-'+width+'-'+theme+'.png'),fullPage:true,animations:'disabled'})
+    }
+    await nav.getByRole('button',{name:'功能演示',exact:true}).click()
+    await expect(page.getByRole('checkbox',{name:'模拟模式'})).toBeChecked()
+    for(const label of ['概览','显示','游戏','音频','系统','自动化','设置']){
+      await nav.getByRole('button',{name:label,exact:true}).click()
+      await expect(page.getByRole('heading',{name:label,exact:true,level:1})).toBeVisible()
+    }
+    const calls=await page.evaluate(()=>Reflect.get(window,'entryCalls') as string[])
+    expect(calls.filter(c=>/^(diagnose|authorize_source|switch_source|scan_ble|probe_ble|apply_ble|picture_evidence)$/.test(c))).toEqual([])
+  }
 })
