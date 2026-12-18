@@ -72,8 +72,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if actual and actual[0] == "profiles":
         from .gpro_profiles_cli import main as profiles_main
         return profiles_main(actual[1:])
+    if actual and actual[0] == "preferences":
+        from .gpro_preferences_cli import main as preferences_main
+        return preferences_main(actual[1:])
     parser = argparse.ArgumentParser(
-        epilog="Use gpro-copilot profiles --help to edit a deliberately selected local profile file.",
+        epilog="Use gpro-copilot profiles --help or preferences --help for explicit local file editing.",
         description="Redmi Monitor Studio | portable Python GProCopilot checkpoint (no automatic discovery or writes).")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--demo", action="store_true", help="open the clearly labeled offline desktop demo")
