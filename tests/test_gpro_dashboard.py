@@ -15,7 +15,7 @@ class DashboardTests(unittest.TestCase):
         )
         cases = {
             "overview": {"volume": 0, "muted": False, "signal_is_hdr": False},
-            "picture": {},
+            "picture": {"signal_is_hdr": False},
             "audio": {"volume": 0, "muted": False},
             "game": {"signal_is_hdr": False},
             "light": {"light_mode": 0},
@@ -54,3 +54,15 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(any(control.enabled for control in result.view.controls))
         unknown = project_page("game", state, (RefreshScope.GAME, RefreshResult(MonitorSnapshot())))
         self.assertEqual(unknown.values, {})
+
+    def test_picture_signal_read_is_not_inferred_from_preset_mode(self):
+        state = ViewInputs(connected=True)
+        for mode, hdr in ((15, False), (4, True), (15, None)):
+            with self.subTest(mode=mode, hdr=hdr):
+                observation = RefreshResult(MonitorSnapshot(picture_mode=mode, signal_is_hdr=hdr))
+                page = project_page("picture", state, (RefreshScope.PICTURE, observation))
+                self.assertEqual(page.values["picture_mode"], mode)
+                if hdr is None:
+                    self.assertNotIn("signal_is_hdr", page.values)
+                else:
+                    self.assertIs(page.values["signal_is_hdr"], hdr)

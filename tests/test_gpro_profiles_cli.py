@@ -54,6 +54,30 @@ class LocalProfilesTests(unittest.TestCase):
         self.assertEqual(self.cli("import", "p1", "夜间", str(self.source))[0], 2)
         self.assertFalse(self.path.exists())
 
+    def test_clone_preserves_settings_without_copying_schedule_or_activation(self):
+        self.assertEqual(self.cli("import", "p1", "夜间", str(self.source))[0], 0)
+        self.assertEqual(self.cli("save-rule", "r1", "p1", "22:00", "06:00")[0], 0)
+        before = json.loads(self.path.read_bytes())
+        self.assertEqual(self.cli("clone", "p1", "p2", " 副本 "), (0, {"saved": True, "profile_id": "p2"}))
+        after = json.loads(self.path.read_bytes())
+        self.assertEqual(after["profiles"][0], before["profiles"][0])
+        self.assertEqual(after["profiles"][1]["settings"], _SETTINGS)
+        self.assertEqual(after["profiles"][1]["name"], "副本")
+        self.assertEqual(after["rules"], before["rules"])
+        self.assertEqual({k: v for k, v in after.items() if k != "profiles"},
+                         {k: v for k, v in before.items() if k != "profiles"})
+
+    def test_clone_rejects_missing_source_and_conflicts_without_writing(self):
+        self.assertEqual(self.cli("clone", "missing", "p2", "Name")[0], 2)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.cli("import", "p1", "Movie", str(self.source))[0], 0)
+        before = self.path.read_bytes()
+        for args in (("missing", "p2", "Name"), ("p1", "p1", "Other"),
+                     ("p1", "p2", " MOVIE "), ("p1", "p2", "   ")):
+            with self.subTest(args=args):
+                self.assertEqual(self.cli("clone", *args)[0], 2)
+                self.assertEqual(self.path.read_bytes(), before)
+
     def test_existing_symlink_is_refused_before_opening_target(self):
         self.path.symlink_to(self.source)
         before = self.source.read_bytes()

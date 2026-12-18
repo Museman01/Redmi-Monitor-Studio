@@ -110,6 +110,14 @@ if local_command(["profile-backup", "restore", str(archive), str(restored)])["pr
     raise SystemExit("restored file did not contain the original profile")
 if local_command(["profiles", "--file", str(restored), "rule-at", "03:00"])["rule_id"] != "r1":
     raise SystemExit("restored priority/rule did not match")
+restored_header = ["profiles", "--file", str(restored)]
+if not local_command(restored_header + ["clone", "p1", "p2", "Nights copy"])["saved"]:
+    raise SystemExit("installed clone did not save")
+cloned = local_command(restored_header + ["list"])
+if sorted(row["id"] for row in cloned["profiles"]) != ["p1", "p2"]:
+    raise SystemExit("installed clone did not retain source or add destination")
+if local_command(restored_header + ["rule-at", "03:00"])["profile_id"] != "p1":
+    raise SystemExit("installed clone changed the schedule target")
 if local_command(pref_header + ["set", "--theme", "dark"])["theme"] != "dark":
     raise SystemExit("failed saving an installed preference")
 if local_command(pref_header + ["show"])["theme"] != "dark":
@@ -117,7 +125,7 @@ if local_command(pref_header + ["show"])["theme"] != "dark":
 print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": True,
                   "installed_offline_check": evidence, "installed_local_profiles": True,
                   "installed_local_preferences": True, "installed_profile_backup_restore": True,
-                  "installed_whole_day_preview": True}))
+                  "installed_whole_day_preview": True, "installed_profile_clone": True}))
 """
 
 
