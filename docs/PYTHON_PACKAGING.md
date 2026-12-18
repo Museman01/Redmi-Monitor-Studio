@@ -57,3 +57,12 @@ python tooling/verify_offline_wheel.py --retain-dir ../verified-preview
 
 The JSON result includes the retained wheel filename and its SHA-256 digest.
 The check uses in-memory data and local files. It does not validate hardware.
+
+To duplicate a named profile in an explicit local configuration:
+
+```sh
+gpro-copilot profiles --file profiles.json clone SOURCE_ID NEW_ID "Copy name"
+```
+
+The command copies the saved picture settings only; scheduled rules remain
+bound to the original profile. It does not apply the copied settings.

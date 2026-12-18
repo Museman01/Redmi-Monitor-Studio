@@ -47,6 +47,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     imp.add_argument("profile_id")
     imp.add_argument("name")
     imp.add_argument("settings", type=local_path)
+    clone = sub.add_parser("clone", help="copy a saved profile's settings to a new ID and name, without copying its rules")
+    clone.add_argument("source_id")
+    clone.add_argument("profile_id", help="new local profile ID")
+    clone.add_argument("name", help="new profile name")
     rename = sub.add_parser("rename")
     rename.add_argument("profile_id")
     rename.add_argument("name")
@@ -93,6 +97,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.file.resolve() == args.settings.resolve():
                 raise ProfileError("settings source must differ from the profile destination")
             editor.add_profile(args.profile_id, args.name, _load_settings(args.settings), updated_at=now)
+            result = {"saved": True, "profile_id": args.profile_id}
+        elif args.command == "clone":
+            matches = [profile for profile in store.config["profiles"] if profile["id"] == args.source_id]
+            if len(matches) != 1:
+                print("Could not clone: the source profile ID must match exactly one saved profile.", file=sys.stderr)
+                return 2
+            editor.add_profile(args.profile_id, args.name, matches[0]["settings"], updated_at=now)
             result = {"saved": True, "profile_id": args.profile_id}
         elif args.command == "rename":
             result = {"saved": editor.rename_profile(args.profile_id, args.name, updated_at=now)}

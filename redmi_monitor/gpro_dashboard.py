@@ -16,7 +16,7 @@ _PAGE_SCOPES = {
 }
 _FIELDS = {
     "overview": ("input_source", "signal_is_hdr", "backlight", "volume", "muted", "picture_mode"),
-    "picture": ("picture_mode", "backlight", "brightness", "contrast", "saturation",
+    "picture": ("picture_mode", "signal_is_hdr", "backlight", "brightness", "contrast", "saturation",
                 "color_temp", "hdr_tone_mapping", "local_dimming", "usb_c_type", "usb_power_supply"),
     "audio": ("volume", "muted", "sound_mode", "audio_output_device", "dap_surround",
               "dap_dialogue_enhance", "dap_bass_enhance",
