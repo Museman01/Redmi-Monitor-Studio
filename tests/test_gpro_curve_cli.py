@@ -1,0 +1,66 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+
+from redmi_monitor.gpro_brightness_policy import CurvePoint, encode_store
+
+
+class CurveCliTests(TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.source = Path(directory.name, "curves.json")
+        self.target = Path(directory.name, "reset.json")
+        point = (CurvePoint(.5, 60),)
+        self.raw = encode_store({"fixture": {"sdr": point, "hdr": point}, "other": {"sdr": point}})
+        self.source.write_text(self.raw, encoding="utf-8")
+
+    def cli(self, *commands, bucket="sdr"):
+        return subprocess.run([sys.executable, "-m", "redmi_monitor.gpro_start",
+                               "brightness-curve", "--file", str(self.source), "--display", "fixture",
+                               "--bucket", bucket, *commands], capture_output=True)
+
+    def test_show_and_reset_new_file_only(self):
+        show = self.cli("show")
+        self.assertEqual(show.returncode, 0)
+        data = json.loads(show.stdout)
+        self.assertEqual(data["comparison"][2]["saved"], 60)
+        self.assertNotEqual(data["comparison"][2]["default"], 60)
+        self.assertNotIn(b"fixture", show.stdout)
+        self.assertEqual(self.cli("reset", str(self.target)).returncode, 0)
+        baseline = json.loads(self.raw)
+        baseline["displays"]["fixture"]["sdr"] = []
+        self.assertEqual(json.loads(self.target.read_bytes()), baseline)
+        self.assertEqual(self.source.read_text(), self.raw)
+        self.assertEqual(self.cli("reset", str(self.target)).returncode, 2)
+        self.assertEqual(self.cli("reset", str(self.source)).returncode, 2)
+
+    def test_reset_copy_can_clear_curve_with_unstable_interpolation(self):
+        fixture = json.loads(self.raw)
+        fixture["displays"]["fixture"]["sdr"] = [
+            {"internalBrightness": 0.0, "backlight": 30},
+            {"internalBrightness": 5e-324, "backlight": 60},
+        ]
+        original = json.dumps(fixture).encode()
+        self.source.write_bytes(original)
+        self.assertEqual(self.cli("show").returncode, 2)
+        result = self.cli("reset", str(self.target))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(json.loads(result.stdout)["default_curve"]), 5)
+        fixture["displays"]["fixture"]["sdr"] = []
+        self.assertEqual(json.loads(self.target.read_bytes()), fixture)
+        self.assertEqual(self.source.read_bytes(), original)
+
+    def test_corrupt_or_unknown_curve_not_rewritten(self):
+        self.source.write_text('{"displays":{"fixture":{"sdr":[{"internalBrightness":0.1,"backlight":0}]}}}')
+        before = self.source.read_bytes()
+        self.assertEqual(self.cli("reset", str(self.target)).returncode, 2)
+        self.assertFalse(self.target.exists())
+        self.assertEqual(self.source.read_bytes(), before)
+        self.source.write_text('{"displays":{"fixture":{"future":[]}}}')
+        self.assertEqual(self.cli("show").returncode, 2)
+        self.source.write_text('{"displays":{},"displays":{}}')
+        self.assertEqual(self.cli("show").returncode, 2)

@@ -163,3 +163,14 @@ can still access remote storage through a mapped drive or a linked parent
 folder; use a manifest stored on a local drive if you need to avoid network
 file I/O. Use `update-check --help` for automatic-policy
 preview options; an automatic skip does not open the manifest.
+
+To review representative values of one saved brightness calibration curve:
+
+```sh
+gpro-copilot brightness-curve --file curves.json --display DISPLAY_KEY --bucket sdr show
+gpro-copilot brightness-curve --file curves.json --display DISPLAY_KEY --bucket sdr reset reset-curves.json
+```
+
+The reset command creates a new file, never altering the source, other curves,
+OS preferences, or a monitor. Use explicit paths on a local drive. The source
+must already contain a curve in the portable Codable format.
