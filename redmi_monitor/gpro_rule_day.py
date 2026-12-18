@@ -55,8 +55,8 @@ def evaluate_day(config: dict, day: date) -> dict:
     count = 0
     report = {"day": day.isoformat(), "basis": "nominal_local_wall_clock", "dry_run": True,
               "matched_minutes": 0, "unmatched_minutes": 1440, "segments": segments}
-    # Reserve enough for both counters to have four digits and the final newline.
-    remaining = REPORT_MAX_BYTES - len(_encode(report)) - 4
+    # Reserve enough for both counters to have four digits and a possible CRLF.
+    remaining = REPORT_MAX_BYTES - len(_encode(report)) - 5
     for start, end in zip(cuts, cuts[1:]):
         for index in ends.get(start, ()):
             active.remove(index)
@@ -98,7 +98,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if store.load_error is not None:
             raise ValueError("invalid profile store")
         encoded = _encode(evaluate_day(store.config, args.day))
-        if len(encoded) + 1 > REPORT_MAX_BYTES:
+        if len(encoded) + 2 > REPORT_MAX_BYTES:
             raise ReportTooLarge
         print(encoded)
     except ReportTooLarge:

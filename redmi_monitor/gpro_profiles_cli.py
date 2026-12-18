@@ -52,7 +52,7 @@ def _compare_json(config: dict, left_id: str, right_id: str) -> str:
                                separators=(",", ":"))
     left, right = lookup(left_id), lookup(right_id)
     chunks = ['{"differences":{']
-    size = len(chunks[0]) + len("}}\n")
+    size = len(chunks[0]) + len("}}\r\n")  # Allow for translated Windows stdout.
     for key in sorted(left.keys() | right.keys()):
         before, after = key in left, key in right
         # JSON encodings preserve bool vs number, including inside RGB or
