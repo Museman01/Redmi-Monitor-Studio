@@ -13,7 +13,7 @@ from .gpro_automation_view import AutomationPreferencesModel, ProfileError
 from .gpro_local_path import local_path, require_regular_or_missing
 from .gpro_profile_store import ProfileStore
 from .gpro_profile_backup import _SETTINGS, _write_new
-from .gpro_profiles import parse_minute, validate_profile_settings
+from .gpro_profiles import ScheduleWindow, format_minute, parse_minute, validate_profile_settings
 
 _MAX_BYTES = 1024 * 1024
 _REFERENCE_DATE = datetime(2001, 1, 1, tzinfo=timezone.utc)
@@ -145,6 +145,40 @@ def _remove_preview(config: dict, profile_id: str) -> str:
     return encoded
 
 
+def _explain_profile_at(config: dict, winner, profile_id: str, minute: int) -> str:
+    ids = [row["id"] for row in config["profiles"]]
+    if ids.count(profile_id) != 1 or (winner is not None and ids.count(winner.profile_id) != 1):
+        raise ProfileError("selected or winning profile is missing or ambiguous")
+    rules = config["rules"]
+    if len({row["id"] for row in rules}) != len(rules):
+        raise ProfileError("saved rule identifiers must be unique")
+    rows = []
+    for priority, row in enumerate(rules, 1):
+        if row["profileID"] != profile_id:
+            continue
+        window = ScheduleWindow(row["window"]["startMinute"], row["window"]["endMinute"])
+        if not row["enabled"]:
+            status = "disabled"
+        elif not window.contains(minute):
+            status = "outside_window"
+        elif winner is not None and row["id"] == winner.id:
+            status = "winner"
+        else:
+            status = "shadowed_by_later_rule"
+        rows.append({"rule_id": row["id"], "priority": priority, "status": status})
+    result = {
+        "dry_run": True, "time": format_minute(minute),
+        "selected_profile_wins": winner is not None and winner.profile_id == profile_id,
+        "winning_rule_id": winner.id if winner else None,
+        "winning_profile_id": winner.profile_id if winner else None,
+        "selected_profile_rules": rows,
+    }
+    encoded = json.dumps(result, ensure_ascii=True, sort_keys=True)
+    if len(encoded) + 1 > 64 * 1024:
+        raise ProfileError("selected-profile rule preview exceeds 64 KiB")
+    return encoded
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="gpro-copilot profiles", description=__doc__)
     parser.add_argument("--file", type=local_path, required=True, help="explicit local profile JSON destination")
@@ -196,9 +230,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                       help="higher moves later in saved order; lower moves earlier")
     winner = sub.add_parser("rule-at", help="inspect which saved rule would win; never execute it")
     winner.add_argument("time", help="HH:MM")
+    winner.add_argument("--profile", help="explain how this saved profile fares at the selected time")
     args = parser.parse_args(argv)
     try:
-        if args.command == "preview-remove":
+        if args.command == "preview-remove" or (args.command == "rule-at" and args.profile is not None):
             store = ProfileStore(args.file, readonly_existing=True)
         else:
             require_regular_or_missing(args.file)
@@ -220,6 +255,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             if minute is None:
                 raise ProfileError("time must be HH:MM")
             selected = editor.winning_rule(minute)
+            if args.profile is not None:
+                print(_explain_profile_at(store.config, selected, args.profile, minute))
+                return 0
             result = {"matched": selected is not None, "rule_id": selected.id if selected else None,
                       "profile_id": selected.profile_id if selected else None}
         elif args.command == "import":

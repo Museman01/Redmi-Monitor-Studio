@@ -465,11 +465,13 @@ class MonitorCodec:
 
     @staticmethod
     def decode_state(state: DeviceState) -> Updates:
+        # Match volume's 0–100 and the picture decoder's 1–100 backlight
+        # domains so malformed device state cannot replace a valid PQ read.
         return {field: value for field, value in (
-            (F.VOLUME, state.volume),
-            (F.MUTED, state.muted),
-            (F.BACKLIGHT, state.backlight),
-            (F.IS_DESKTOP_SOURCE, state.desktop_active),
+            (F.VOLUME, state.volume if type(state.volume) is int and 0 <= state.volume <= 100 else None),
+            (F.MUTED, state.muted if type(state.muted) is bool else None),
+            (F.BACKLIGHT, _backlight(state.backlight) if type(state.backlight) is int else None),
+            (F.IS_DESKTOP_SOURCE, state.desktop_active if type(state.desktop_active) is bool else None),
         ) if value is not None}
 
     @staticmethod
