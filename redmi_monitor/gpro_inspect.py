@@ -14,7 +14,9 @@ import sys
 import warnings
 from typing import Callable
 
+from .gpro_dashboard import page_scope, project_page
 from .gpro_refresh import MonitorRefresher, RefreshScope
+from .gpro_view_state import Page, ViewInputs
 from .gprocopilot import AgentError, Credentials
 
 _LOCAL_V4 = tuple(ipaddress.ip_network(net) for net in
@@ -41,13 +43,19 @@ def port_number(value: str) -> int:
     return number
 
 async def inspect_once(host: str, port: int, credentials: Credentials, scope: RefreshScope,
-                       make_refresher=MonitorRefresher.for_target) -> dict[str, object]:
+                       make_refresher=MonitorRefresher.for_target, *,
+                       page: Page | None = None) -> dict[str, object]:
     host = paired_lan_address(host)
     port = port_number(str(port))
+    if page is not None and page_scope(page) is not scope:
+        raise ValueError("page and read scope must agree")
     reader = make_refresher(host,port,credentials)
     try:
         await reader.connect()
         result = await reader.refresh(scope)
+        if page is not None:
+            view = project_page(page, ViewInputs(connected=True), (scope, result))
+            return {"scope": scope.value, "read_only": True, "page": asdict(view)}
         return {"scope":scope.value, "read_only":True,
                 "snapshot":asdict(result.snapshot), "unavailable":list(result.unavailable)}
     finally:
@@ -65,12 +73,18 @@ def main(argv: list[str] | None = None, *,
     parser.add_argument("--host",required=True,type=paired_lan_address,help="paired monitor's private IPv4 address")
     parser.add_argument("--device-id",required=True,help="the saved non-secret pairing device ID")
     parser.add_argument("--port",type=port_number,default=39876)
-    parser.add_argument("--scope",choices=[s.value for s in RefreshScope],default="overview")
+    select = parser.add_mutually_exclusive_group()
+    select.add_argument("--scope", choices=[s.value for s in RefreshScope])
+    select.add_argument("--page", choices=["overview", "picture", "audio", "game", "light"],
+                        help="present selected values with read-only interface metadata")
     args=parser.parse_args(argv)
+    scope = page_scope(args.page) if args.page else RefreshScope(args.scope or "overview")
+    if scope is None:
+        parser.error("page has no monitor read scope")
     try:
         credentials=Credentials(args.device_id,prompt_token("Paired Agent token: "))
-        result=asyncio.run(inspect_once(args.host,args.port,credentials,RefreshScope(args.scope),
-                                       make_refresher=make_refresher))
+        result=asyncio.run(inspect_once(args.host,args.port,credentials,scope,
+                                       make_refresher=make_refresher,page=args.page))
     except (ValueError, AgentError, OSError, TimeoutError, EOFError, getpass.GetPassWarning,
             argparse.ArgumentTypeError):
         print("Read-only inspection failed. Check the pairing, input and connection.",file=sys.stderr)

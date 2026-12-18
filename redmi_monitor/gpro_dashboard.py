@@ -1,0 +1,53 @@
+"""Project one scoped, typed monitor observation into a read-only page preview."""
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from typing import Mapping
+
+from .gpro_refresh import RefreshResult, RefreshScope
+from .gpro_view_state import Page, PageView, ViewInputs, resolve_selection, view_for
+
+_PAGE_SCOPES = {
+    "overview": RefreshScope.OVERVIEW,
+    "picture": RefreshScope.PICTURE,
+    "audio": RefreshScope.AUDIO,
+    "game": RefreshScope.GAME,
+    "light": RefreshScope.LIGHT,
+}
+_FIELDS = {
+    "overview": ("input_source", "signal_is_hdr", "backlight", "volume", "muted", "picture_mode"),
+    "picture": ("picture_mode", "backlight", "brightness", "contrast", "saturation",
+                "color_temp", "hdr_tone_mapping", "local_dimming", "usb_c_type", "usb_power_supply"),
+    "audio": ("volume", "muted", "sound_mode", "audio_output_device", "dap_surround",
+              "eq_band120", "eq_band500", "eq_band1500", "eq_band4500", "eq_band10000"),
+    "game": ("input_source", "game_preset_raw", "freesync", "response_time", "signal_is_hdr"),
+    "light": ("light_mode", "light_illumination", "light_color_temp", "light_color_value"),
+}
+
+
+@dataclass(frozen=True)
+class ReadOnlyPage:
+    view: PageView
+    values: Mapping[str, object]
+    unavailable: tuple[str, ...] = ()
+
+
+def page_scope(page: Page) -> RefreshScope | None:
+    return _PAGE_SCOPES.get(page)
+
+
+def project_page(
+    requested: Page, state: ViewInputs, observation: tuple[RefreshScope, RefreshResult] | None,
+) -> ReadOnlyPage:
+    resolved = resolve_selection(requested, connected=state.connected)
+    if resolved is None:
+        raise ValueError("a page is required")
+    view = view_for(resolved, state)
+    view = replace(view, controls=tuple(replace(c, enabled=False) for c in view.controls))
+    scope = page_scope(resolved)
+    if not state.connected or scope is None or observation is None or observation[0] is not scope:
+        return ReadOnlyPage(view=view, values={})
+    result = observation[1]
+    values = {field: value for field in _FIELDS[resolved]
+              if (value := getattr(result.snapshot, field)) is not None}
+    return ReadOnlyPage(view, values, result.unavailable)

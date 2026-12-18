@@ -25,7 +25,7 @@ class FakeRefresher:
         self.calls.append("close")
 
 class InspectTests(unittest.TestCase):
-    def run_cli(self,reader):
+    def run_cli(self, reader, selection=("--scope", "picture")):
         out,err=io.StringIO(),io.StringIO()
         known=[]
         def make(host,port,credentials):
@@ -34,7 +34,7 @@ class InspectTests(unittest.TestCase):
         with contextlib.redirect_stdout(out),contextlib.redirect_stderr(err),patch(
             "asyncio.open_connection",side_effect=AssertionError("actual connection forbidden")
         ):
-            code=main(["--host","192.168.2.15","--device-id",DID,"--scope","picture"],
+            code=main(["--host","192.168.2.15","--device-id",DID,*selection],
                       prompt_token=lambda _:TOKEN,make_refresher=make)
         return code,out.getvalue(),err.getvalue(),known
 
@@ -64,3 +64,14 @@ class InspectTests(unittest.TestCase):
             with self.subTest(h=h),self.assertRaises(argparse.ArgumentTypeError):
                 paired_lan_address(h)
 
+
+    def test_page_mode_reads_once_and_does_not_expose_enabled_writes(self):
+        r=FakeRefresher()
+        code,out,err,_=self.run_cli(r, ("--page", "audio"))
+        self.assertEqual((code,err),(0,""))
+        self.assertEqual(r.calls,["connect","audio","close"])
+        report=json.loads(out)
+        self.assertTrue(report["read_only"])
+        self.assertEqual(report["page"]["view"]["page"], "audio")
+        self.assertEqual(report["page"]["values"], {"volume":12})
+        self.assertFalse(any(c["enabled"] for c in report["page"]["view"]["controls"]))
