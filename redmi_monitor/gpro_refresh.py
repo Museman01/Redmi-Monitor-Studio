@@ -244,10 +244,15 @@ class MonitorRefresher:
         def source_number(value: MonitorValue | None) -> int | None:
             return value if type(value) is int else None
 
+        def requested(raw: dict[str, str] | None, keys: tuple[str, ...]) -> dict[str, str]:
+            # A batch reply may contain extra keys. Only this request's keys
+            # carry provenance for the current refresh scope.
+            return {key: raw[key] for key in keys if raw is not None and key in raw}
+
         global_keys = _GLOBAL_KEYS.get(scope)
         if global_keys is not None:
             raw = await optional("global_settings", lambda: session.read_settings(list(global_keys)))
-            decoded = MonitorCodec.decode_settings(raw or {})
+            decoded = MonitorCodec.decode_settings(requested(raw, global_keys))
             if anchored:
                 source = source_number(decoded.pop(F.INPUT_SOURCE, None))
                 if source != before.input_source:
@@ -258,7 +263,7 @@ class MonitorRefresher:
         if scope in (RefreshScope.OVERVIEW, RefreshScope.PICTURE) and caps.jni_read:
             jni_raw = await optional("picture_jni", lambda: session.read_jni_settings(list(PICTURE_JNI_KEYS)))
             if jni_raw is not None:
-                updates.update(MonitorCodec.decode_jni(jni_raw))
+                updates.update(MonitorCodec.decode_jni(requested(jni_raw, PICTURE_JNI_KEYS)))
 
         if scope is RefreshScope.GAME and caps.jni_read and source is not None:
             # Never select port-specific reads using a source from an earlier refresh.
@@ -266,13 +271,13 @@ class MonitorRefresher:
             raw_jni = await optional("game_jni", lambda: session.read_jni_settings(
                 [*channel_keys, _SOURCE_PRESET_KEY]))
             if raw_jni is not None:
-                updates.update(MonitorCodec.decode_jni(raw_jni, source))
+                updates.update(MonitorCodec.decode_jni(requested(raw_jni, (*channel_keys, _SOURCE_PRESET_KEY)), source))
 
         if scope in (RefreshScope.PICTURE, RefreshScope.SOURCE) and caps.system_settings:
             system_raw = await optional("system_settings", lambda: session.read_settings(
                 list(SOURCE_SYSTEM_SETTINGS_KEYS), namespace="system"))
             if system_raw is not None:
-                updates.update(MonitorCodec.decode_system_settings(system_raw))
+                updates.update(MonitorCodec.decode_system_settings(requested(system_raw, SOURCE_SYSTEM_SETTINGS_KEYS)))
 
         if scope in (RefreshScope.AUDIO, RefreshScope.OVERVIEW):
             state = await optional("device_state", session.read_state)
@@ -305,7 +310,7 @@ class MonitorRefresher:
             # Read after the last source-dependent operation, including video.info.
             confirmed = await optional("source_recheck", lambda: session.read_settings(
                 list(SOURCE_SETTINGS_KEYS)))
-            latest = source_number(MonitorCodec.decode_settings(confirmed or {}).get(F.INPUT_SOURCE))
+            latest = source_number(MonitorCodec.decode_settings(requested(confirmed, SOURCE_SETTINGS_KEYS)).get(F.INPUT_SOURCE))
             if source is None or latest != source:
                 desktop = updates.get(F.IS_DESKTOP_SOURCE)
                 updates.update(dict.fromkeys(_SOURCE_FIELDS))

@@ -123,6 +123,28 @@ def _edit_setting(store: ProfileStore, id: str, field: str, raw: str, *, now: fl
             "field": field, "value": result["settings"][field]}
 
 
+def _remove_preview(config: dict, profile_id: str) -> str:
+    if sum(row["id"] == profile_id for row in config["profiles"]) != 1:
+        raise ProfileError("profile ID must match exactly one saved profile")
+    active = config.get("activeProfileID") == profile_id
+    session = config.get("session") or {}
+    session_action = ("clear_session" if session.get("appliedTargetID") == profile_id
+                      else "clear_previous_profile" if session.get("previousProfileID") == profile_id
+                      else "unchanged")
+    report = {
+        "dry_run": True,
+        "remove_rule_ids": [row["id"] for row in config["rules"] if row["profileID"] == profile_id],
+        "clear_active_profile": active,
+        "clear_active_device_binding": active and config.get("activeDeviceIdentity") is not None,
+        "reset_application_incomplete": active and config["applicationIncomplete"],
+        "session_action": session_action,
+    }
+    encoded = json.dumps(report, ensure_ascii=True, sort_keys=True)
+    if len(encoded) + 2 > 64 * 1024:
+        raise ProfileError("deletion preview exceeds 64 KiB")
+    return encoded
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="gpro-copilot profiles", description=__doc__)
     parser.add_argument("--file", type=local_path, required=True, help="explicit local profile JSON destination")
@@ -152,6 +174,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     rename = sub.add_parser("rename")
     rename.add_argument("profile_id")
     rename.add_argument("name")
+    preview = sub.add_parser("preview-remove", help="show deletion effects without changing the local file")
+    preview.add_argument("profile_id")
     remove = sub.add_parser("remove", help="remove a local profile and its dependent rules")
     remove.add_argument("profile_id")
     remove.add_argument("--yes", action="store_true", required=True)
@@ -174,8 +198,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     winner.add_argument("time", help="HH:MM")
     args = parser.parse_args(argv)
     try:
-        require_regular_or_missing(args.file)
-        store = ProfileStore(args.file)
+        if args.command == "preview-remove":
+            store = ProfileStore(args.file, readonly_existing=True)
+        else:
+            require_regular_or_missing(args.file)
+            store = ProfileStore(args.file)
     except (OSError, ValueError):
         print("The selected path is not a writable local profile file.", file=sys.stderr)
         return 2
@@ -238,6 +265,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = _edit_settings(store, args.profile_id, assignments, now=now)
         elif args.command == "rename":
             result = {"saved": editor.rename_profile(args.profile_id, args.name, updated_at=now)}
+        elif args.command == "preview-remove":
+            print(_remove_preview(store.config, args.profile_id))
+            return 0
         elif args.command == "remove":
             result = {"saved": editor.remove_profile(args.profile_id)}
         elif args.command == "save-rule":

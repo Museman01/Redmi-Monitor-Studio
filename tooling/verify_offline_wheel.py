@@ -167,6 +167,16 @@ shortcuts = local_command(["shortcuts", "add", "8bbce4b7-67ec-4b50-8dfd-a9a536ef
 if (shortcuts.get("os_registered") is not False or len(shortcuts["bindings"]) != 1
         or local_command(["shortcuts", "--file", str(draft), "list"]) != shortcuts):
     raise SystemExit("installed local shortcut draft did not round-trip")
+plan = local_command(["profile-plan", "--file", str(restored), "--profile", "p1", "--source",
+                      "dp", "--signal", "sdr"])
+if (plan.get("hardware_verified") is not False or plan.get("simulation_only") is not True
+        or "pictureMode" not in plan["ordered_fields"] or "backlight" not in plan["skipped_fields"]):
+    raise SystemExit("installed saved-profile plan did not preserve fixture scope")
+before_remove_preview = restored.read_bytes()
+removal = local_command(restored_header + ["preview-remove", "p1"])
+if (removal.get("dry_run") is not True or removal["remove_rule_ids"] != ["r1"]
+        or restored.read_bytes() != before_remove_preview):
+    raise SystemExit("installed removal preview did not preserve the selected local file")
 if local_command(pref_header + ["set", "--theme", "dark"])["theme"] != "dark":
     raise SystemExit("failed saving an installed preference")
 if local_command(pref_header + ["show"])["theme"] != "dark":
@@ -179,7 +189,8 @@ print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": 
                   "installed_fixture_exercises": True, "installed_profile_export_import": True,
                   "installed_local_view": True, "installed_rule_priority": True,
                   "installed_profile_setting_edit": True,
-                  "installed_profile_batch_edit": True, "installed_shortcut_draft": True}))
+                  "installed_profile_batch_edit": True, "installed_shortcut_draft": True,
+                  "installed_saved_profile_plan": True, "installed_remove_preview": True}))
 """
 
 
