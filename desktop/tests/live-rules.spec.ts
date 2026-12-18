@@ -21,7 +21,7 @@ async function setup(page:Page,unsupported=false){
           ]}
         case 'apply_ble':
           requests.push({cmd,args})
-          return {...state,backlight:70,volume:30,receipt:'next'}
+          return {...state,backlight:70,volume:30,receipt:'next',evidence:{backlight:'firmware_saved',volume:'android_audio'}}
         case 'switch_source':requests.push({cmd,args});throw Error('No transport fallback')
       }
     }})
@@ -55,7 +55,8 @@ test('real Windows trigger stages rule changes and only explicit confirmation wr
   await authorize()
   await ble.getByRole('checkbox',{name:'确认更改'}).check()
   await ble.getByRole('button',{name:'应用（2 项）'}).click()
-  await expect(ble.getByText('已应用。')).toBeVisible()
+  await expect(ble.locator('p[role=status]')).toContainText('背光记录已更新，面板亮度待确认。')
+  await expect(ble.locator('p[role=status]')).toContainText('音量已从系统音频读回。')
   expect(await page.evaluate(()=>Reflect.get(window,'ruleTestRequests')[1])).toEqual({
     cmd:'apply_ble',args:{address:'AA:BB:CC:DD:EE:FF',token:'fixture',receipt:'rule-receipt',confirmed:true,
       changes:[{kind:'backlight',expected:60,value:70},{kind:'volume',expected:40,value:30}]}

@@ -40,7 +40,7 @@ async function start(page:Page){
   await ble.getByText('真机背光与音量预设',{exact:true}).click()
   await ble.getByLabel('真机预设名称').fill('夜间')
   await ble.getByRole('button',{name:'保存读回值'}).click()
-  await expect(ble.getByText('已保存设备读回的数值。')).toBeVisible()
+  await expect(ble.getByText('已保存设备回报的数值。')).toBeVisible()
   return {ble, authorize, probe, reveal:async()=>{
     const button=ble.getByRole('button',{name:'载入 夜间'})
     if(!await button.isVisible())await ble.getByText('真机背光与音量预设',{exact:true}).click()
@@ -60,7 +60,12 @@ test('real preset captures observed values and stages a native batch only after 
   await authorize()
   await ble.getByRole('checkbox',{name:'确认更改'}).check()
   await ble.getByRole('button',{name:'应用（2 项）'}).click()
-  await expect(ble.getByText('已应用。')).toBeVisible()
+  await expect(ble.locator('p[role=status]')).toContainText('背光记录已更新，面板亮度待确认。')
+  await expect(ble.locator('p[role=status]')).toContainText('音量设备回报匹配。')
+  await ble.locator('details[aria-label="本次蓝牙操作记录"] summary').click()
+  const journal=ble.getByLabel('本次蓝牙操作记录')
+  await expect(journal).toContainText('面板亮度待确认')
+  await expect(journal).not.toContainText('test-token')
   expect(await page.evaluate(()=>Reflect.get(window,'presetWrites'))).toEqual([{
     address:'AA:BB:CC:DD:EE:FF',token:'test-token',receipt:'fresh-2',confirmed:true,
     changes:[{kind:'backlight',expected:65,value:30},{kind:'volume',expected:50,value:40}]

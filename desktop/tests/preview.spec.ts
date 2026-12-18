@@ -414,7 +414,7 @@ test('native-shaped BLE controls and journal pagination at narrow width',async({
   await ble.getByRole('checkbox',{name:'确认更改'}).check()
   await page.screenshot({path:info.outputPath('native-shaped-ble-narrow.png'),fullPage:true,animations:'disabled'})
   await ble.getByRole('button',{name:'应用（2 项）'}).click()
-  await expect(ble.getByText('已应用。')).toBeVisible()
+  await expect(ble.locator('p[role=status]')).toContainText('背光记录已更新，面板亮度待确认。')
   const applies=await page.evaluate(()=> (Reflect.get(window,'rmsMockCalls') as Array<{cmd:string;args:unknown}>).filter(c=>c.cmd==='apply_ble'))
   expect(applies).toHaveLength(1)
   expect(applies[0].args).toMatchObject({confirmed:true,receipt:'1',changes:[{kind:'backlight',expected:65,value:82},{kind:'volume',expected:40,value:25}]})
@@ -636,7 +636,7 @@ test('desktop starts with the actual display and only offers the connected displ
   await expect(page.getByRole('button',{name:'切换信号源'})).toBeDisabled()
   await page.getByRole('button',{name:'允许切换',exact:true}).click()
   await page.getByRole('button',{name:'切换信号源'}).click()
-  await expect(page.getByText('已切换到 HDMI 2。')).toBeVisible()
+  await expect(page.getByText('设备记录为 HDMI 2，实际画面待确认。')).toBeVisible()
   expect(await page.evaluate(()=>Reflect.get(window,'nativeSourceWrites'))).toEqual([{sessionId:7,source:24}])
   await page.screenshot({path:info.outputPath('connected-display.png'),fullPage:true,animations:'disabled'})
 })
@@ -657,7 +657,7 @@ test('live BLE mute stages a single confirmed write without changing volume', as
         case 'probe_ble':return state
         case 'apply_ble':
           writes.push(args)
-          return {...state,muted:true,receipt:'2'}
+          return {...state,muted:true,receipt:'2',evidence:{mute:'android_audio'}}
         default:return undefined
       }
     }})
@@ -683,7 +683,7 @@ test('live BLE mute stages a single confirmed write without changing volume', as
   await ble.getByRole('checkbox',{name:'确认设备'}).check()
   await ble.getByRole('checkbox',{name:'确认更改'}).check()
   await ble.getByRole('button',{name:'应用（1 项）'}).click()
-  await expect(ble.getByText('已应用。',{exact:true})).toBeVisible()
+  await expect(ble.locator('p[role=status]')).toHaveText('静音已从系统音频读回。')
   await expect(mute).toBeChecked()
   await expect(ble.locator('#ble-volume')).toHaveValue('40')
   expect(await page.evaluate(()=>Reflect.get(window,'muteFixtureWrites'))).toEqual([

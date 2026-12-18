@@ -70,6 +70,18 @@ pub enum NumericChange {
     Mute { expected:bool, value:bool },
     Source { expected:u8, value:u8 },
 }
+/// Evidence provided by the compatible MonitorSwitch STATE implementation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all="snake_case")]
+pub enum ReadbackOrigin { FirmwareSaved, AndroidAudio }
+pub fn readback_origins(state:State)->serde_json::Value {
+    serde_json::json!({
+        "backlight":state.backlight.map(|_|ReadbackOrigin::FirmwareSaved),
+        "source":state.source.map(|_|ReadbackOrigin::FirmwareSaved),
+        "volume":state.volume.map(|_|ReadbackOrigin::AndroidAudio),
+        "mute":state.muted.map(|_|ReadbackOrigin::AndroidAudio),
+    })
+}
 enum Operation { Set(Setting), ToggleMute, SelectSource(u8) }
 impl Operation {
     fn send<T:Exchange>(self,session:&mut Session<T>)->Result<(),SessionError<T::Error>> {
@@ -131,13 +143,13 @@ pub fn valid_batch(changes:&[NumericChange])->bool {
 }
 #[derive(Debug,PartialEq,Eq)]
 pub struct BatchError<E>{
-    /// Earlier operations confirmed at their individual readbacks, not a rollback guarantee.
+    /// Earlier companion values matched at individual reads. Neither a panel check nor a rollback guarantee.
     pub completed:usize,
     pub failed:Option<usize>,
     pub reason:NumericError<E>,
 }
 /// Reuse one authenticated connection for a bounded group. Preflight all expected
-/// values, then reuse each verified STATE as the next precondition. A partial
+/// values, then reuse each matching companion STATE as the next precondition. A partial
 /// failure stops the batch; the session is consumed and never retried.
 pub fn apply_numeric_batch<T:Exchange>(mut session:Session<T>,changes:&[NumericChange])->Result<State,BatchError<T::Error>>{
     let fail=|completed,failed,reason|BatchError{completed,failed,reason};
@@ -173,6 +185,16 @@ pub fn apply_numeric_batch<T:Exchange>(mut session:Session<T>,changes:&[NumericC
 mod tests {
     use super::*;
     use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+    #[test]
+    fn compatible_companion_origins_do_not_upgrade_saved_values(){
+        let observed=State{backlight:Some(75),source:Some(Source::Hdmi1),volume:Some(0),muted:Some(false),..State::default()};
+        assert_eq!(readback_origins(observed),serde_json::json!({
+          "backlight":"firmware_saved","source":"firmware_saved","volume":"android_audio","mute":"android_audio"
+        }));
+        assert_eq!(readback_origins(State::default()),serde_json::json!({
+          "backlight":null,"source":null,"volume":null,"mute":null
+        }));
+    }
     #[test]
     fn notification_splits_and_limits() {
         let wire = b"{\"ok\":true,\"cmd\":\"STATE\"}\n";

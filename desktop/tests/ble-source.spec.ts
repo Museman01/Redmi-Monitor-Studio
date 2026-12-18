@@ -1,6 +1,6 @@
 import {expect,test,type Page} from '@playwright/test'
 
-async function setup(page:Page, fail:boolean) {
+async function setup(page:Page, fail:boolean|'mismatch') {
   await page.addInitScript(fail=>{
     const writes:Array<{cmd:string;args:unknown}>=[]
     const state={source:30,volume:40,backlight:null,muted:false,capabilities:{
@@ -16,8 +16,9 @@ async function setup(page:Page, fail:boolean) {
         case 'probe_ble':return state
         case 'apply_ble':
           writes.push({cmd,args})
-          if(fail)throw Error('回读不一致')
-          return {...state,source:24,receipt:'next'}
+          if(fail===true)throw Error('回读不一致')
+          if(fail==='mismatch')return {...state,receipt:'next'}
+          return {...state,source:24,receipt:'next',evidence:{source:'android_audio'}}
         case 'switch_source':
           writes.push({cmd,args})
           throw Error('Unexpected ADB fallback')
@@ -52,7 +53,7 @@ test('BLE source must be allowlisted, staged alone and explicitly confirmed', as
   await ble.getByRole('checkbox',{name:'确认设备'}).check()
   await ble.getByRole('checkbox',{name:'确认更改'}).check()
   await ble.getByRole('button',{name:'应用（1 项）'}).click()
-  await expect(ble.getByText('设备已回报所选信号源，请确认画面。')).toBeVisible()
+  await expect(ble.locator('p[role=status]')).toHaveText('输入源记录已更新，实际画面待确认。')
   await expect(source).toHaveValue('24')
   expect(await page.evaluate(()=>Reflect.get(window,'sourceFixtureWrites'))).toEqual([
     {cmd:'apply_ble',args:{address:'AA:BB:CC:DD:EE:FF',token:'fixture',receipt:'fresh',confirmed:true,changes:[{kind:'source',expected:30,value:24}]}}
@@ -70,4 +71,22 @@ test('ambiguous BLE source failure needs a new reading, never an ADB fallback',a
   await expect(ble.getByLabel('蓝牙目标信号源')).toHaveCount(0)
   await expect(ble.getByRole('button',{name:'连接并读取'})).toBeDisabled()
   expect(await page.evaluate(()=>(Reflect.get(window,'sourceFixtureWrites') as Array<{cmd:string}>).map(x=>x.cmd))).toEqual(['apply_ble'])
+})
+
+test('a resolved command with the wrong saved input remains unknown in the BLE log',async({page})=>{
+  const ble=await setup(page,'mismatch')
+  await ble.getByLabel('蓝牙目标信号源').selectOption('24')
+  await ble.getByLabel('连接令牌').fill('fixture')
+  await ble.getByRole('checkbox',{name:'确认设备'}).check()
+  await ble.getByRole('checkbox',{name:'确认更改'}).check()
+  await ble.getByRole('button',{name:'应用（1 项）'}).click()
+  await expect(ble.getByRole('alert')).toContainText('设备回报与请求不一致')
+  await expect(ble.getByLabel('蓝牙目标信号源')).toHaveCount(0)
+  await ble.locator('details[aria-label="本次蓝牙操作记录"] summary').click()
+  const journal=ble.getByLabel('本次蓝牙操作记录')
+  await expect(journal).toContainText('输入源：操作结果未确认')
+  await expect(journal).not.toContainText('fixture')
+  expect(await page.evaluate(()=>Reflect.get(window,'sourceFixtureWrites').length)).toBe(1)
+  await ble.getByRole('button',{name:'搜索设备'}).click()
+  await expect(journal).toHaveCount(0)
 })

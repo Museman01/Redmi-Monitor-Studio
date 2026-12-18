@@ -4,7 +4,7 @@ Scope: all user-visible mock controls and modes. Production parity requires a re
 
 | Simulated feature | Production path and acceptance |
 | --- | --- |
-| Backlight | Authenticated compatible BLE companion. Verify before/after readback and visible brightness, then restore. |
+| Backlight | Authenticated compatible BLE companion. Its reported brightness can be the firmware’s saved setting. Verify original menu before/after and visible brightness, then restore. |
 | Monitor speaker volume | Authenticated BLE companion. Verify readback and audible change, then restore. Not Windows master volume. |
 | Mute | Authenticated BLE companion, explicit single toggle and readback. Verify audibly and restore. |
 | DP / HDMI 1 / HDMI 2 | Existing bound ADB or compatible BLE path, no silent fallback. Verify the selected destination physically shows an image; restore the starting input. |
@@ -41,3 +41,19 @@ The foreground application, HDR and local-time listeners now retain only the lat
 - Xiaomi also describes the monitor-side 1080p 320 Hz competitive mode and states HDMI takes 4K up to 160 Hz. Do not infer that an HDMI link which reports 4K160 can negotiate 320 Hz without changing the device mode. Test and document the connector used, the actual Windows signal, and independent recovery.
 - [OSD review chapter at 13:55](https://www.youtube.com/watch?v=WoM0sTlYZOU&t=835s), [April 2025 review with OSD/measurement chapters](https://www.bilibili.com/video/BV1zhLazjErY/), and [2025 picture adjustment video](https://www.bilibili.com/video/BV1CRLqzNEcQ/) are references for the on-screen workflow. Public descriptions and chapter listings do not establish a programmatic interface or the target's installed firmware.
 - The 2025 device's [MIoT schema mirror](https://home.miot-spec.com/spec/xiaomi.tv.rmonh1) lists audio and remote actions, but no full advanced-picture control. The [official Xiaomi Home integration repository's DP issue](https://github.com/XiaoMi/ha_xiaomi_home/issues/1646) confirms the schema omission for DisplayPort. MIoT is therefore not a replacement for the stock LAN/BLE path and does not justify adding a cloud dependency to ship this feature.
+
+
+The [MonitorSwitch companion state implementation](https://github.com/HanHan666666/redmi-g-pro-27u-monitorswitch/blob/244e1bc81e9948c7a91413be25c0b89a07ed07a4/android/src/com/monitorswitch/ble/MonitorController.java#L1158-L1202)
+reads backlight and source from stored settings; only volume/mute are sourced
+from AudioManager. A fresh BLE response is therefore not independent panel
+evidence for backlight or source. The visual/original-menu gate applies to
+those paths as well, even when the returned number matches the request.
+
+The desktop now classifies that companion's backlight/source responses as saved
+records, with a separate panel-verification requirement. AudioManager-backed
+responses are described as system-audio readback, not an audible test. An
+untyped/older audio response is described only as a matching device response.
+The per-session BLE operation log records those distinctions and uncertain
+outcomes; it does not persist, store credentials, or attest physical acceptance. Stock ADB input
+selection also reads a stored source value; its UI makes the same distinction.
+Fixture responses are not measurements.
