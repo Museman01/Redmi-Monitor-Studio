@@ -87,3 +87,18 @@ gpro-copilot profiles --file profiles.json export ID new-settings.json
 ```
 The destination must be new. The saved JSON can be used as the settings input
 to the existing `profiles import` command.
+
+To inspect the saved profiles, schedule order and overlaps in an existing file:
+
+```sh
+gpro-copilot local-view --file profiles.json
+gpro-copilot local-view --file profiles.json --headless
+```
+
+The first command requires Tk. The second prints the same model without opening
+a window. Neither command saves changes, executes rules or connects to a monitor.
+
+To move a saved rule up one priority slot, use
+`gpro-copilot profiles --file profiles.json move-rule RULE_ID higher`.
+Use `lower` to move it down. When enabled rules overlap, the higher priority
+wins the local preview; neither command runs the rules.
