@@ -72,6 +72,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if actual and actual[0] == "update-check":
         from .gpro_update_cli import main as update_main
         return update_main(actual[1:])
+    if actual and actual[0] == "brightness-curve":
+        from .gpro_curve_cli import main as curve_main
+        return curve_main(actual[1:])
     if actual and actual[0] == "profiles":
         from .gpro_profiles_cli import main as profiles_main
         return profiles_main(actual[1:])
@@ -100,7 +103,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         from .gpro_preview import main as demo_main
         return demo_main(actual[1:])
     parser = argparse.ArgumentParser(
-        epilog="Commands: update-check, profiles, profile-backup, rule-day, preferences, demo, exercise, local-view, shortcuts, profile-plan. Use COMMAND --help for options.",
+        epilog="Commands: brightness-curve, update-check, profiles, profile-backup, rule-day, preferences, demo, exercise, local-view, shortcuts, profile-plan. Use COMMAND --help for options.",
         description="Redmi Monitor Studio | portable Python GProCopilot checkpoint (no automatic discovery or writes).")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--demo", action="store_true", help="open the clearly labeled offline desktop demo")

@@ -206,6 +206,23 @@ if (manual_release.get("channel") != "upstream_macos_metadata"
         or skipped_release.get("reason") != "rate_limit" or skipped_release.get("checked") is not False
         or absent_manifest.exists() or release_path.read_bytes() != release_bytes):
     raise SystemExit("installed update preview did not honor offline policy and read-only inputs")
+curve_file = Path.cwd() / "fixture-curves.json"
+reset_file = Path.cwd() / "reset-curves.json"
+sample = [{"internalBrightness": 0.5, "backlight": 60}]
+curve_fixture = {"displays": {"fixture": {"sdr": sample, "hdr": sample}, "other": {"sdr": sample}}}
+curve_bytes = json.dumps(curve_fixture).encode("ascii")
+curve_file.write_bytes(curve_bytes)
+curve_header = ["brightness-curve", "--file", str(curve_file),
+                "--display", "fixture", "--bucket", "sdr"]
+comparison = local_command(curve_header + ["show"])
+reset = local_command(curve_header + ["reset", str(reset_file)])
+curve_fixture["displays"]["fixture"]["sdr"] = []
+if (comparison["comparison"][2]["saved"] != 60
+        or comparison["comparison"][2]["default"] == 60
+        or not reset.get("reset_copy_saved") or reset.get("new_sample_count") != 0
+        or curve_file.read_bytes() != curve_bytes
+        or json.loads(reset_file.read_bytes()) != curve_fixture):
+    raise SystemExit("installed curve reset did not preserve nonselected saved data")
 if local_command(pref_header + ["set", "--theme", "dark"])["theme"] != "dark":
     raise SystemExit("failed saving an installed preference")
 if local_command(pref_header + ["show"])["theme"] != "dark":
@@ -220,7 +237,8 @@ print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": 
                   "installed_profile_setting_edit": True,
                   "installed_profile_batch_edit": True, "installed_shortcut_draft": True,
                   "installed_saved_profile_plan": True, "installed_remove_preview": True,
-                  "installed_rule_explanation": True, "installed_local_update_check": True}))
+                  "installed_rule_explanation": True, "installed_local_update_check": True,
+                  "installed_local_curve_reset": True}))
 """
 
 
