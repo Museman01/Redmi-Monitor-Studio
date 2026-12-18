@@ -171,6 +171,13 @@ async fn offline_lab(request: Value, state: tauri::State<'_, Arc<Mutex<LabStore>
     }).await.map_err(|e| e.to_string())?
 }
 
+// Planning only. The hardware step still requires the separate BLE
+// confirmation and an independently validated live observation receipt.
+#[tauri::command]
+fn plan_current_rule_event(target: String, lab: tauri::State<'_, Arc<Mutex<LabStore>>>) -> Result<Value, String> {
+    lab.try_lock().map_err(|_| "规则数据正在更新，请重试。")?.host_actions(&target)
+}
+
 type ForegroundObserver = Arc<Mutex<Observer>>;
 
 #[tauri::command]
@@ -183,7 +190,9 @@ async fn set_foreground_observer(enabled: bool, state: tauri::State<'_, Foregrou
     let observer = Arc::clone(state.inner());
     let lab = Arc::clone(lab.inner());
     tauri::async_runtime::spawn_blocking(move || {
-        observer.lock().map_err(|_| "Observer lock failed")?.set_enabled(enabled,lab)
+        let result=observer.lock().map_err(|_| "Observer lock failed")?.set_enabled(enabled,Arc::clone(&lab));
+        lab.lock().map_err(|_| "Rule lock failed")?.clear_host_event();
+        result
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -240,7 +249,9 @@ async fn set_hdr_observer(enabled:bool,id:Option<String>,state:tauri::State<'_,H
     let observer=Arc::clone(state.inner());
     let lab=Arc::clone(lab.inner());
     tauri::async_runtime::spawn_blocking(move||{
-        observer.lock().map_err(|_|"HDR observer lock failed")?.set_enabled(enabled,id,lab)
+        let result=observer.lock().map_err(|_|"HDR observer lock failed")?.set_enabled(enabled,id,Arc::clone(&lab));
+        lab.lock().map_err(|_| "Rule lock failed")?.clear_host_event();
+        result
     }).await.map_err(|e|e.to_string())?
 }
 type ClockObserver=Arc<Mutex<time_observer::TimeObserver>>;
@@ -254,7 +265,9 @@ async fn set_time_observer(enabled:bool,state:tauri::State<'_,ClockObserver>,
     let observer=Arc::clone(state.inner());
     let lab=Arc::clone(lab.inner());
     tauri::async_runtime::spawn_blocking(move||{
-        observer.lock().map_err(|_|"Time observer lock failed")?.set_enabled(enabled,lab)
+        let result=observer.lock().map_err(|_|"Time observer lock failed")?.set_enabled(enabled,Arc::clone(&lab));
+        lab.lock().map_err(|_| "Rule lock failed")?.clear_host_event();
+        result
     }).await.map_err(|e|e.to_string())?
 }
 
@@ -354,7 +367,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
+        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, plan_current_rule_event, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }

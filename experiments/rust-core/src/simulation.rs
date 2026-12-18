@@ -104,6 +104,17 @@ fn kind(setting: Setting) -> u8 {
     match setting { Setting::Source(_) => 0, Setting::Backlight(_) => 1, Setting::Volume(_) => 2 }
 }
 
+pub(crate) fn winners<'a>(event: &Event, rules: &'a [Rule]) -> BTreeMap<(&'a str, u8), &'a Rule> {
+    let mut selected = BTreeMap::<(&str, u8), &Rule>::new();
+    for rule in rules.iter().filter(|r| r.enabled && r.trigger.matches(event)) {
+        let key = (rule.target.as_str(), kind(rule.action));
+        if selected.get(&key).map_or(true, |old| old.priority < rule.priority) {
+            selected.insert(key, rule);
+        }
+    }
+    selected
+}
+
 impl Fleet {
     pub fn standard() -> Self {
         let mut fleet = Self::default();
@@ -152,11 +163,7 @@ impl Fleet {
         self.dispatch_inner(event, rules, None)
     }
     fn dispatch_inner(&mut self, event: &Event, rules: &[Rule], mut result: Option<&mut Vec<JournalEntry>>) -> usize {
-        let mut winners = BTreeMap::<(&str, u8), &Rule>::new();
-        for rule in rules.iter().filter(|r| r.enabled && r.trigger.matches(event)) {
-            let key = (rule.target.as_str(), kind(rule.action));
-            if winners.get(&key).map_or(true, |old| old.priority < rule.priority) { winners.insert(key, rule); }
-        }
+        let winners = winners(event, rules);
         let mut failed = BTreeSet::new();
         let count = winners.len();
         if let Some(entries) = result.as_deref_mut() { entries.reserve(count); }

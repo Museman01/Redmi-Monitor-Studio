@@ -110,6 +110,21 @@ impl Lab {
         if !event.valid() { return Err("Invalid event".into()); }
         Ok(self.fleet.dispatch_prepared(&event, &self.prepared))
     }
+    /// Select exactly the same winners as the lab, without reading any virtual
+    /// display state or executing an I/O operation.
+    pub(crate) fn selected_actions(&self, event: &Trigger, target: &str) -> Result<Value, String> {
+        if self.fleet.device(target).is_none() { return Err("Unknown rule group".into()); }
+        let event = event.event();
+        if !event.valid() { return Err("Invalid event".into()); }
+        let actions: Vec<_> = crate::simulation::winners(&event, &self.prepared)
+            .into_iter().filter(|((group, _), _)| *group == target)
+            .map(|(_, rule)| {
+                let action = match rule.action { Setting::Source(v) => Action::Source(v as u8),
+                    Setting::Backlight(v) => Action::Backlight(v), Setting::Volume(v) => Action::Volume(v) };
+                json!({"id": rule.id, "action": action})
+            }).collect();
+        Ok(json!(actions))
+    }
     pub fn execute(&mut self, request: Request) -> Result<Value, String> {
         let mut matched = None;
         match request {
