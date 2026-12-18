@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 #[serde(tag = "kind", content = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Trigger { Hdr(bool), ForegroundApp(String), Minute(u16) }
 impl Trigger {
-    fn event(&self) -> Event {
+    pub(crate) fn event(&self) -> Event {
         match self { Self::Hdr(v) => Event::Hdr(*v), Self::ForegroundApp(v) => Event::ForegroundApp(v.clone()), Self::Minute(v) => Event::Minute(*v) }
     }
 }
@@ -71,7 +71,7 @@ pub struct Lab { fleet: Fleet, rules: Vec<RuleInput>, prepared: Vec<Rule> }
 impl Default for Lab {
     fn default() -> Self { Self { fleet: Fleet::standard(), rules: Vec::new(), prepared: Vec::new() } }
 }
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 fn state_json(s: State) -> Value {

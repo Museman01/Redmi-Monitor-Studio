@@ -8,7 +8,12 @@ class CoreTests(unittest.TestCase):
     def test_profiles(self):
         p = identify("XMI27B3")
         self.assertEqual(p.year, 2025)
-        self.assertEqual(identify(model="MiTV-MFFU1"), p)
+        family = identify(model="MiTV-MFFU1")
+        self.assertIsNone(family.year)
+        self.assertEqual(identify("XMI27B3", "MiTV-MFFU1"), p)
+        self.assertEqual(identify("XMI3009", "MiTV-MFFU1").year, 2026)
+        with self.assertRaises(ValueError):
+            validate_source(family, Source.USBC)
         self.assertIsNone(identify("UNKNOWN", "MiTV-MFFU1"))
         with self.assertRaises(ValueError):
             validate_source(p, Source.USBC)

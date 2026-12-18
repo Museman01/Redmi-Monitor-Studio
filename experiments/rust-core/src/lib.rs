@@ -173,3 +173,5 @@ mod tests {
 }
 
 pub mod lan_remote;
+
+pub mod display_trial;

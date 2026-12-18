@@ -16,7 +16,7 @@ const SOURCES: &str = "/controller?action=getsources";
 const UP: &str = "/controller?action=keyevent&keycode=volumeup";
 const DOWN: &str = "/controller?action=keyevent&keycode=volumedown";
 
-fn address(input: &str) -> Result<Ipv4Addr, String> {
+pub(crate) fn address(input: &str) -> Result<Ipv4Addr, String> {
     let addr: Ipv4Addr = input.parse().map_err(|_| "请输入局域网 IPv4 地址。")?;
     if !addr.is_private() || matches!(addr.octets()[3], 0 | 255) {
         return Err("仅允许已知的私有局域网地址。".into());
@@ -45,18 +45,26 @@ fn response_size(head: &[u8]) -> Result<usize, String> {
 }
 
 fn request(addr: Ipv4Addr, route: &'static str, guard: &dyn Fn()->bool) -> Result<Value,String> {
-    let until = Instant::now() + DEADLINE;
-    let mut stream = TcpStream::connect_timeout(&SocketAddr::from((addr,PORT)),DEADLINE)
-        .map_err(|_|"无法连接显示器局域网遥控。")?;
+    request_at(SocketAddr::from((addr,PORT)),route,guard,Instant::now()+DEADLINE)
+}
+
+// Production always supplies the fixed private-address/port pair. The separate
+// socket parameter lets tests drive the actual wire client over loopback.
+fn request_at(target: SocketAddr, route: &'static str, guard: &dyn Fn()->bool, deadline:Instant)->Result<Value,String>{
+    let until=(Instant::now()+DEADLINE).min(deadline);
     let remaining = || until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or("局域网请求超时。");
-    stream.set_write_timeout(Some(remaining()?)).map_err(|_|"无法设置请求时限。")?;
     if !guard(){return Err("连接已失效，请重新读取。".into());}
-    write!(stream,"GET {route} HTTP/1.1\r\nHost: {addr}:{PORT}\r\nConnection: close\r\n\r\n")
+    let mut stream = TcpStream::connect_timeout(&target,remaining()?)
+        .map_err(|_|"无法连接显示器局域网遥控。")?;
+    if !guard(){return Err("连接已失效，请重新读取。".into());}
+    stream.set_write_timeout(Some(remaining()?)).map_err(|_|"无法设置请求时限。")?;
+    write!(stream,"GET {route} HTTP/1.1\r\nHost: {target}\r\nConnection: close\r\n\r\n")
         .map_err(|_|"无法发送局域网请求。")?;
     let mut data = Vec::new();
     let mut body = None;
     let mut buf = [0;1024];
     loop {
+        if !guard(){return Err("连接已失效，请重新读取。".into());}
         stream.set_read_timeout(Some(remaining()?)).map_err(|_|"无法设置读取时限。")?;
         let n = stream.read(&mut buf).map_err(|_|"显示器未返回完整响应。")?;
         if n == 0 || data.len() + n > LIMIT * 2{return Err("局域网响应不完整或过大。".into());}
@@ -78,10 +86,12 @@ fn request(addr: Ipv4Addr, route: &'static str, guard: &dyn Fn()->bool) -> Resul
     }
 }
 
+pub(crate) fn valid_device_name(name:&str)->bool {
+    name.len()<=128 && !name.chars().any(char::is_control) && name.to_ascii_lowercase().contains("redmi g pro 27u")
+}
 fn device_name(reply: &Value) -> Result<&str,String> {
     reply.pointer("/data/devicename").and_then(Value::as_str)
-        .filter(|name| name.len()<=128 && !name.chars().any(char::is_control) &&
-            name.to_ascii_lowercase().contains("redmi g pro 27u"))
+        .filter(|name|valid_device_name(name))
         .ok_or_else(||"未识别到 REDMI G Pro 27U，未更改设备。".into())
 }
 fn volume(reply: &Value) -> Result<u64,String> {
@@ -107,6 +117,55 @@ pub fn inspect(ip: &str, guard: impl Fn()->bool) -> Result<Value,String> {
     let sources=source_ids(&request(ip,SOURCES,&guard)?);
     if sources.is_empty(){return Err("未读到可识别的输入源。".into())}
     Ok(json!({"name":name,"volume":level,"sources":sources}))
+}
+
+/// One user-selected button on the stock remote. No power, source, arbitrary
+/// key strings, repeated presses, or unattended sequences.
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MenuKey {
+    Menu, Up, Down, Left, Right, Enter, Back,
+}
+
+impl MenuKey {
+    fn route(self) -> &'static str {
+        match self {
+            Self::Menu => "/controller?action=keyevent&keycode=menu",
+            Self::Up => "/controller?action=keyevent&keycode=up",
+            Self::Down => "/controller?action=keyevent&keycode=down",
+            Self::Left => "/controller?action=keyevent&keycode=left",
+            Self::Right => "/controller?action=keyevent&keycode=right",
+            Self::Enter => "/controller?action=keyevent&keycode=enter",
+            Self::Back => "/controller?action=keyevent&keycode=back",
+        }
+    }
+}
+
+fn menu_with(name: &str, sources: &[u64], key: MenuKey, guard: &dyn Fn() -> bool,
+    mut fetch: impl FnMut(&'static str) -> Result<Value, String>) -> Result<(), String>
+{
+    if !guard() || !valid_device_name(name) || sources.is_empty() || sources.len() > 3 {
+        return Err("遥控目标失效，请重新读取。".into());
+    }
+    if device_name(&fetch(NAME)?)? != name || source_ids(&fetch(SOURCES)?) != sources || !guard() {
+        return Err("遥控设备或输入列表已变化，没有发送按键。".into());
+    }
+    // An acknowledged HTTP request is not evidence that the menu moved.
+    // The user must inspect the screen before selecting another action.
+    let uncertain = "无法确认按键是否送达，不会重发。请先看显示器，再重新读取。";
+    fetch(key.route()).map_err(|_| uncertain)?;
+    if !guard() { return Err(uncertain.into()); }
+    Ok(())
+}
+
+pub fn press_menu_key(ip: &str, name: &str, sources: &[u64], key: MenuKey,
+    guard: impl Fn() -> bool) -> Result<(), String>
+{
+    let ip = address(ip)?;
+    let until = Instant::now() + Duration::from_secs(4);
+    let active = || guard() && Instant::now() < until;
+    let endpoint = SocketAddr::from((ip, PORT));
+    menu_with(name, sources, key, &active, |route| request_at(endpoint, route, &active, until))
 }
 
 fn change_with(
@@ -178,7 +237,8 @@ pub fn set_volume_target(ip:&str,name:&str,expected:u64,target:u64,guard:impl Fn
     let ip=address(ip)?;
     let until=Instant::now()+Duration::from_secs(8);
     let within_budget=||guard()&&Instant::now()<until;
-    target_with(name,expected,target,&within_budget,|route|request(ip,route,&within_budget))
+    let endpoint=SocketAddr::from((ip,PORT));
+    target_with(name,expected,target,&within_budget,|route|request_at(endpoint,route,&within_budget,until))
 }
 
 #[cfg(test)]
@@ -187,6 +247,36 @@ mod tests {
     const MODEL:&str="客厅 REDMI G Pro 27U";
     fn name()->Value{json!({"status":0,"data":{"devicename":MODEL}})}
     fn level(v:u64)->Value{json!({"status":0,"data":{"volume":v,"maxVolume":100,"stream":"music"}})}
+    #[test]
+    fn menu_key_is_single_use_and_returns_no_panel_state() {
+        for fail in [false, true] {
+            let mut routes = vec![];
+            let outcome = menu_with(MODEL, &[29, 23, 24], MenuKey::Menu, &|| true, |route| {
+                routes.push(route);
+                match route {
+                    NAME => Ok(name()),
+                    SOURCES => Ok(json!({"data":{"sourceList":[{"sourceId":23},{"sourceId":24},{"sourceId":29}]}})),
+                    _ if fail => Err("timed out after sending".into()),
+                    _ => Ok(json!({"status":0})),
+                }
+            });
+            assert_eq!(outcome.is_err(), fail);
+            assert_eq!(routes, [NAME, SOURCES, MenuKey::Menu.route()]);
+        }
+    }
+
+    #[test]
+    fn menu_key_refuses_unknown_buttons_and_changed_device() {
+        for invalid in ["power", "hdmi1", "enter&keycode=back"] {
+            assert!(serde_json::from_value::<MenuKey>(json!(invalid)).is_err());
+        }
+        let mut routes = vec![];
+        assert!(menu_with(MODEL, &[29], MenuKey::Enter, &||true, |route| {
+            routes.push(route);
+            Ok(if route == NAME { name() } else { json!({"data":{"sourceList":[{"sourceId":23}]}}) })
+        }).is_err());
+        assert_eq!(routes, [NAME,SOURCES]);
+    }
     #[test]
     fn only_private_literal_targets_and_bounded_responses(){
         for v in ["localhost","8.8.8.8","127.0.0.1","192.168.2.25:6095","192.168.2.255"]{assert!(address(v).is_err());}
@@ -244,6 +334,77 @@ mod tests {
         assert!(target_with(MODEL,50,59,&||true,|_|panic!("out of scope")).is_err());
         assert_eq!(target_with(MODEL,51,51,&||true,|r|match r{NAME=>Ok(name()),VOLUME=>Ok(level(51)),_=>panic!()}),
             Ok(VolumeTarget::Reached{volume:51}));
+    }
+    // Real TCP fixture, not the injected response tests above. Only the
+    // explicitly created loopback listener can receive any commands.
+    fn run_wire_fixture(cut_post_key_read:bool)->(VolumeTarget,Vec<String>){
+        use std::{net::TcpListener, thread};
+        let listener=TcpListener::bind((Ipv4Addr::LOCALHOST,0)).unwrap();
+        let endpoint=listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let (finish,ended)=std::sync::mpsc::channel();
+        let server=thread::spawn(move||{
+            let mut got=vec![];let mut volume=50;let mut keys=0;
+            let give_up=Instant::now()+Duration::from_secs(6);
+            while Instant::now()<give_up{
+                let mut conn=match listener.accept(){
+                    Ok((c,_))=>c,
+                    Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{
+                        if ended.try_recv().is_ok(){break;}
+                        thread::sleep(Duration::from_millis(2));continue;
+                    }
+                    Err(e)=>panic!("fixture accept: {e}"),
+                };
+                conn.set_nonblocking(false).unwrap();
+                conn.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                conn.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+                let mut header=Vec::new();let mut ch=[0;1];
+                while !header.ends_with(b"\r\n\r\n"){
+                    assert!(header.len()<1024);
+                    conn.read_exact(&mut ch).unwrap();header.push(ch[0]);
+                }
+                let text=std::str::from_utf8(&header).unwrap();
+                assert!(text.contains(&format!("Host: {endpoint}\r\n")));
+                let route=text.split_whitespace().nth(1).unwrap();got.push(route.to_owned());
+                let body=match route{
+                    NAME=>name(),
+                    VOLUME if cut_post_key_read && keys>=1=>{
+                        // Device may have applied the first key; half a reply
+                        // is not a basis to send it again or to continue.
+                        conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 70\r\n\r\n{}").unwrap();
+                        continue;
+                    },
+                    VOLUME=>level(volume),
+                    UP=>{keys+=1;volume+=1;json!({"status":0})},
+                    _=>panic!("unexpected route: {route}"),
+                }.to_string();
+                write!(conn,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",body.len()).unwrap();
+                for chunk in body.as_bytes().chunks(7){conn.write_all(chunk).unwrap();}
+            }
+            got
+        });
+        let deadline=Instant::now()+Duration::from_secs(4);
+        let actual=target_with(MODEL,50,52,&||true,|r|request_at(endpoint,r,&||true,deadline)).unwrap();
+        finish.send(()).unwrap();
+        (actual,server.join().unwrap())
+    }
+    #[test]
+    fn volume_targets_cross_the_real_http_wire_without_replay(){
+        let (result,routes)=run_wire_fixture(false);
+        assert_eq!(result,VolumeTarget::Reached{volume:52});
+        assert_eq!(routes,[NAME,VOLUME,UP,NAME,VOLUME].repeat(2));
+        let (result,routes)=run_wire_fixture(true);
+        assert_eq!(result,VolumeTarget::Stopped{last_read:None});
+        assert_eq!(routes,[NAME,VOLUME,UP,NAME,VOLUME]);
+    }
+    #[test]
+    fn expired_or_cancelled_requests_do_not_open_a_socket(){
+        let listener=std::net::TcpListener::bind((Ipv4Addr::LOCALHOST,0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let endpoint=listener.local_addr().unwrap();
+        assert!(request_at(endpoint,VOLUME,&||true,Instant::now()).is_err());
+        assert!(request_at(endpoint,VOLUME,&||false,Instant::now()+DEADLINE).is_err());
+        assert_eq!(listener.accept().unwrap_err().kind(),std::io::ErrorKind::WouldBlock);
     }
     #[test]
     fn stale_read_or_ambiguous_write_never_replays(){

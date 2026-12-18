@@ -41,7 +41,7 @@ impl LiveDevice {
             return Err("Device identification incomplete; reconnect before control".into());
         }
         // Profiles select a known protocol adapter; unknown models can still be diagnosed.
-        let source_adapter=Profile::identify("",model).filter(|p|*p==Profile::GPro2025);
+        let source_adapter=Profile::identify("",model).filter(|p|*p==Profile::GProSharedAndroid);
         let can_switch = serial.is_some() && source_adapter.is_some_and(|profile|
             field(&report, "source").and_then(|s| s.parse::<u8>().ok())
                 .and_then(|s| Source::try_from(s).ok())
@@ -62,7 +62,7 @@ impl LiveDevice {
                 .map(|(label,_)|label).collect::<Vec<_>>()
         }else{vec![]};
         serde_json::json!({"schema":1,"model":self.model,
-            "profile":self.source_adapter.map(|_|"2025"),
+            "profile":self.source_adapter.map(|_|"g-pro-27u-family"),
             "platformProbe":bound,"pictureEvidence":bound,
             "sourceControl":{"status":status,"inputs":inputs},
             "pictureWrite":false})
@@ -102,7 +102,7 @@ impl LiveDevice {
         check()?;
         if adb.model().map_err(|e|e.to_string())?!=self.model||!guard(){return Err("Device identity or lifecycle changed; reconnect".into())}
         result["model"]=serde_json::json!(&self.model);
-        result["profile"]=serde_json::json!(self.source_adapter.map(|_|"2025"));
+        result["profile"]=serde_json::json!(self.source_adapter.map(|_|"g-pro-27u-family"));
         result["firmware"]=serde_json::json!(&self.fingerprint);
         Ok(result)
     }

@@ -35,6 +35,7 @@ pub struct Completed { pub change: Change, pub result: ResultKind }
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error<E> { Closed, IdentityMismatch, ContextChanged, InvalidIdentity, InvalidCapabilities,
     InvalidBatch, Unsupported(Parameter), ReadOnly(Parameter), InvalidValue(Parameter),
+    GamutNeedsDimmingOff, GamutMappingUnverified, RecoveryRequired(Parameter),
     Backend(E), InvalidReadback(Parameter), NotConfirmed { parameter: Parameter, actual: i32 } }
 #[derive(Debug, PartialEq, Eq)]
 pub struct Failure<E> { pub completed: Vec<Completed>, pub failed: Option<Change>, pub error: Error<E> }
@@ -48,6 +49,11 @@ pub trait PictureBackend {
     fn identity(&mut self) -> Result<Identity, Self::Error>;
     fn context(&mut self) -> Result<Context, Self::Error>;
     fn capabilities(&mut self, context: Context) -> Result<BTreeMap<Parameter,Capability>,Self::Error>;
+    /// Only return a value after establishing the semantic "off" mapping on
+    /// this firmware and input. A numeric range starting at zero is not proof.
+    fn local_dimming_off(&mut self, _context: Context) -> Result<Option<i32>, Self::Error> {
+        Ok(None)
+    }
     fn read(&mut self, context: Context, parameter: Parameter) -> Result<i32, Self::Error>;
     fn write(&mut self, context: Context, change: Change) -> Result<(), Self::Error>;
 }
@@ -111,21 +117,72 @@ impl<B:PictureBackend> PictureSession<B> {
         let mut seen=BTreeSet::new();
         for change in changes{
             if !seen.insert(change.parameter){return Err(Error::InvalidBatch)}
+            if change.parameter == Parameter::Vrr {
+                return Err(Error::RecoveryRequired(Parameter::Vrr));
+            }
             let cap=self.capabilities.get(&change.parameter).ok_or(Error::Unsupported(change.parameter))?;
             if !cap.writable{return Err(Error::ReadOnly(change.parameter))}
             if !cap.accepts(change.value){return Err(Error::InvalidValue(change.parameter))}
         }
         Ok(())
     }
-    /// Validate the entire plan before I/O. Preserve completed actions on failure;
-    /// no rollback or automatic retry across firmware/transport boundaries.
+    fn gamut_requirement(&mut self, changes: &[Change]) -> Result<Option<Change>, Error<B::Error>> {
+        if !changes.iter().any(|c| c.parameter == Parameter::ColorGamut) {
+            return Ok(None);
+        }
+        match self.identity.profile {
+            Profile::GPro2026 => return Ok(None),
+            Profile::GProSharedAndroid => return Err(Error::GamutMappingUnverified),
+            Profile::GPro2025 => {}
+        }
+        self.check()?;
+        let off = self.backend.local_dimming_off(self.context).map_err(Error::Backend)?
+            .ok_or(Error::GamutMappingUnverified)?;
+        self.check()?;
+        let cap = self.capabilities.get(&Parameter::LocalDimming).copied()
+            .filter(|cap| cap.accepts(off)).ok_or(Error::GamutMappingUnverified)?;
+        let required = Change { parameter: Parameter::LocalDimming, value: off };
+        match changes.iter().find(|c| c.parameter == Parameter::LocalDimming) {
+            Some(planned) if *planned != required => return Err(Error::GamutNeedsDimmingOff),
+            None if self.read_checked(required, cap)? != off => return Err(Error::GamutNeedsDimmingOff),
+            _ => {}
+        }
+        Ok(Some(required))
+    }
+
+    /// Validate the entire plan before any writes. A 2025 color-space change
+    /// with an explicit dimming-off step applies that step first. The runtime
+    /// requirement is checked again immediately at the gamut step. Turning
+    /// dimming off is never inserted as a hidden write.
     pub fn apply(&mut self, changes:&[Change])->Result<Vec<Completed>,Failure<B::Error>>{
         if let Err(error)=self.validate(changes){return Err(Failure{completed:vec![],failed:None,error})}
+        let gamut_requirement = match self.gamut_requirement(changes) {
+            Ok(requirement) => requirement,
+            Err(error) => {
+                if !matches!(error, Error::GamutNeedsDimmingOff | Error::GamutMappingUnverified) {
+                    self.open = false;
+                }
+                return Err(Failure { completed: vec![], failed: None, error });
+            }
+        };
+        let mut ordered = changes.to_vec();
+        if let Some(required) = gamut_requirement {
+            if let Some(index) = ordered.iter().position(|c| *c == required) {
+                ordered.remove(index);
+                ordered.insert(0, required);
+            }
+        }
         let mut completed=Vec::with_capacity(changes.len());
-        for &change in changes{
+        for change in ordered {
             let cap=self.capabilities[&change.parameter];
             let result=(||{
                 let before=self.read_checked(change,cap)?;
+                if change.parameter == Parameter::ColorGamut {
+                    if let Some(required) = gamut_requirement {
+                        let dimming = self.read_checked(required, self.capabilities[&required.parameter])?;
+                        if dimming != required.value { return Err(Error::GamutNeedsDimmingOff); }
+                    }
+                }
                 if before==change.value{return Ok(ResultKind::AlreadySet)}
                 self.backend.write(self.context,change).map_err(Error::Backend)?;
                 let actual=self.read_checked(change,cap)?;
@@ -152,12 +209,16 @@ mod tests {
         id:Identity, context:Context, caps:BTreeMap<Parameter,Capability>,
         values:BTreeMap<(u16,Parameter),i32>, writes:Vec<Change>, reads:usize,
         ignore:Option<Parameter>, fail:Option<Parameter>, switch_after_write:bool,
+        dimming_off: Option<i32>, dimming_after_write: Option<i32>,
     }
     impl PictureBackend for Fake {
         type Error=&'static str;
         fn identity(&mut self)->Result<Identity,Self::Error>{Ok(self.0.borrow().id.clone())}
         fn context(&mut self)->Result<Context,Self::Error>{Ok(self.0.borrow().context)}
         fn capabilities(&mut self,_:Context)->Result<BTreeMap<Parameter,Capability>,Self::Error>{Ok(self.0.borrow().caps.clone())}
+        fn local_dimming_off(&mut self, _: Context) -> Result<Option<i32>, Self::Error> {
+            Ok(self.0.borrow().dimming_off)
+        }
         fn read(&mut self,c:Context,p:Parameter)->Result<i32,Self::Error>{
             let mut f=self.0.borrow_mut();f.reads+=1;
             if c!=f.context{return Err("context mismatch")}
@@ -169,6 +230,9 @@ mod tests {
             f.writes.push(v);
             if f.fail==Some(v.parameter){return Err("write failed")}
             if f.ignore!=Some(v.parameter){f.values.insert((c.slot,v.parameter),v.value);}
+            if v.parameter == Parameter::Contrast {
+                if let Some(value) = f.dimming_after_write { f.values.insert((c.slot, Parameter::LocalDimming), value); }
+            }
             if f.switch_after_write{f.context.range=DynamicRange::Hdr;f.context.slot=20;}
             Ok(())
         }
@@ -185,7 +249,8 @@ mod tests {
             values:BTreeMap::from([((10,Parameter::Backlight),65),((10,Parameter::Contrast),50),
                 ((10,Parameter::LocalDimming),3),((10,Parameter::ColorGamut),1),((10,Parameter::RedGain),0),
                 ((20,Parameter::Backlight),90),((20,Parameter::Contrast),70)]),
-            writes:vec![],reads:0,ignore:None,fail:None,switch_after_write:false})))
+            writes:vec![],reads:0,ignore:None,fail:None,switch_after_write:false,
+            dimming_off:None,dimming_after_write:None})))
     }
     fn session(f:&Fake)->PictureSession<Fake>{
         let id=f.0.borrow().id.clone(); PictureSession::connect(f.clone(),id).unwrap()
@@ -252,4 +317,65 @@ mod tests {
         assert_eq!(s.apply(&[change(Parameter::Backlight,85)]).unwrap_err().error,Error::InvalidReadback(Parameter::Backlight));
         assert!(f.0.borrow().writes.is_empty());
     }
+    fn with_writable_gamut() -> Fake {
+        let f = fake();
+        {
+            let mut state = f.0.borrow_mut();
+            state.caps.get_mut(&Parameter::ColorGamut).unwrap().writable = true;
+            // Deliberately nonzero: production must not guess firmware values.
+            state.dimming_off = Some(2);
+        }
+        f
+    }
+
+    #[test]
+    fn incompatible_or_implicit_dimming_change_rejects_entire_preset() {
+        let f = with_writable_gamut();
+        let mut s = session(&f);
+        let gamut = change(Parameter::ColorGamut, 3);
+        let contrast = change(Parameter::Contrast, 70);
+        for batch in [vec![contrast, gamut], vec![contrast, gamut, change(Parameter::LocalDimming, 0)]] {
+            assert_eq!(s.apply(&batch).unwrap_err().error, Error::GamutNeedsDimmingOff);
+            assert!(f.0.borrow().writes.is_empty());
+            assert!(s.is_open());
+        }
+    }
+
+    #[test]
+    fn explicit_dimming_off_is_verified_before_writing_gamut() {
+        let f = with_writable_gamut();
+        let mut s = session(&f);
+        let gamut = change(Parameter::ColorGamut, 3);
+        let off = change(Parameter::LocalDimming, 2);
+        assert_eq!(s.apply(&[gamut, off]).unwrap().len(), 2);
+        assert_eq!(f.0.borrow().writes, [off, gamut]);
+    }
+
+    #[test]
+    fn rejects_gamut_if_dimming_resets_mid_preset() {
+        let f = with_writable_gamut();
+        f.0.borrow_mut().dimming_after_write = Some(3);
+        let mut s = session(&f);
+        let off = change(Parameter::LocalDimming, 2);
+        let contrast = change(Parameter::Contrast, 70);
+        let gamut = change(Parameter::ColorGamut, 3);
+        let failure = s.apply(&[off, contrast, gamut]).unwrap_err();
+        assert_eq!(failure.error, Error::GamutNeedsDimmingOff);
+        assert_eq!(failure.completed.len(), 2);
+        assert_eq!(f.0.borrow().writes, [off, contrast]);
+        assert!(!s.is_open());
+    }
+
+    #[test]
+    fn unknown_mapping_and_generic_vrr_write_are_blocked() {
+        let f = with_writable_gamut();
+        f.0.borrow_mut().dimming_off = None;
+        let mut s = session(&f);
+        assert_eq!(s.apply(&[change(Parameter::ColorGamut, 3)]).unwrap_err().error,
+            Error::GamutMappingUnverified);
+        assert_eq!(s.apply(&[change(Parameter::Backlight, 80), change(Parameter::Vrr, 1)])
+            .unwrap_err().error, Error::RecoveryRequired(Parameter::Vrr));
+        assert!(f.0.borrow().writes.is_empty());
+    }
+
 }

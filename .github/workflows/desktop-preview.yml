@@ -1,7 +1,7 @@
 name: Desktop preview
 on:
   push:
-    branches: ['main', 'experiment/desktop-ui', 'feature/offline-engine', 'feature/device-connection', 'feature/ble-transport', 'feature/picture-controls', 'feature/device-binding', 'feature/ble-controls', 'feature/time-trigger', 'feature/performance', 'feature/native-performance', 'feature/ble-batch', 'feature/webview-memory', 'feature/runtime-benchmarks', 'feature/engineering-hardening', 'feature/runtime-acceptance', 'feature/hdr-observer', 'feature/picture-evidence', 'feature/capability-driven', 'feature/ble-capabilities']
+    branches: ['main', 'ci/portable-x64-smoke', 'experiment/desktop-ui', 'feature/offline-engine', 'feature/device-connection', 'feature/ble-transport', 'feature/picture-controls', 'feature/device-binding', 'feature/ble-controls', 'feature/time-trigger', 'feature/performance', 'feature/native-performance', 'feature/ble-batch', 'feature/webview-memory', 'feature/runtime-benchmarks', 'feature/engineering-hardening', 'feature/runtime-acceptance', 'feature/hdr-observer', 'feature/picture-evidence', 'feature/capability-driven', 'feature/ble-capabilities']
   pull_request:
     branches: ['main']
   workflow_dispatch:
@@ -9,6 +9,7 @@ permissions:
   contents: read
 jobs:
   web:
+    if: github.ref != 'refs/heads/ci/portable-x64-smoke'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -45,6 +46,7 @@ jobs:
           name: desktop-web-preview
           path: desktop/dist
   core:
+    if: github.ref != 'refs/heads/ci/portable-x64-smoke'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -142,6 +144,26 @@ jobs:
           Get-ChildItem artifacts -Filter "*.exe" | Sort-Object Name | ForEach-Object {
             "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
           } | Set-Content artifacts/SHA256SUMS.txt -Encoding ascii
+      - name: Require fresh-profile startup from the x64 portable archive
+        if: matrix.arch == 'x64'
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'rms-portable'
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          $portable = 'Redmi-Monitor-Studio-windows-x64.exe'
+          Copy-Item -LiteralPath (Join-Path 'artifacts' $portable) -Destination $stage
+          $loader = Join-Path 'src-tauri/target/${{ matrix.target }}/release' 'WebView2Loader.dll'
+          if (Test-Path -LiteralPath $loader) { Copy-Item -LiteralPath $loader -Destination $stage }
+          Get-ChildItem -LiteralPath $stage -File | Sort-Object Name | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
+          } | Set-Content -LiteralPath (Join-Path $stage 'SHA256SUMS.txt') -Encoding ascii
+          $archive = Join-Path 'artifacts' 'Redmi-Monitor-Studio-windows-x64-portable.zip'
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $archive
+          $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          python scripts/smoke-portable-windows.py $archive --sha256 $hash --timeout 60
+          if ($LASTEXITCODE -ne 0) { throw 'Portable archive did not start successfully.' }
+          "{0}  {1}" -f $hash, [IO.Path]::GetFileName($archive) | Add-Content -LiteralPath 'artifacts/SHA256SUMS.txt' -Encoding ascii
       - name: Native runtime sample (normal target)
         continue-on-error: true
         timeout-minutes: 5

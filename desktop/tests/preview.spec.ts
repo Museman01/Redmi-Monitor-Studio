@@ -608,7 +608,7 @@ test('desktop starts with the actual display and only offers the connected displ
           {id:'second-private-id',name:'Desk Display',nameError:null,color:{mode:'sdr',hdrSupported:true,bitsPerChannel:8,api:'private-api',error:null}}
         ]
         if(cmd==='diagnose')return {session:7,epoch:'0',bound:true,canSwitch:true,capabilities:{
-          schema:1,model:'MiTV-MFFU1',profile:'2025',platformProbe:true,pictureEvidence:false,
+          schema:1,model:'MiTV-MFFU1',profile:'g-pro-27u-family',platformProbe:true,pictureEvidence:false,
           sourceControl:{status:'available',inputs:['HDMI 2']},pictureWrite:false
         },report:{model:{value:'MiTV-MFFU1'},source:{value:'24'}}}
         if(cmd==='authorize_source')return true

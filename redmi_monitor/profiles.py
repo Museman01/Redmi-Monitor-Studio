@@ -10,11 +10,12 @@ class Source(IntEnum):
 
 @dataclass(frozen=True)
 class Profile:
-    year: int
+    year: int | None
     edid: str
     sources: frozenset[Source]
 
 COMMON = frozenset((Source.HDMI1, Source.HDMI2, Source.DP))
+ANDROID_FAMILY = Profile(None, "", COMMON)
 PROFILES = {
     "XMI27B3": Profile(2025, "XMI27B3", COMMON),
     "XMI3009": Profile(2026, "XMI3009", COMMON | {Source.USBC}),
@@ -25,7 +26,7 @@ def identify(edid: str = "", model: str = "") -> Profile | None:
     if key:
         return PROFILES.get(key)
     if model.strip().casefold() == "mitv-mffu1":
-        return PROFILES["XMI27B3"]
+        return ANDROID_FAMILY
     return None
 
 def validate_source(profile: Profile, source: Source) -> Source:

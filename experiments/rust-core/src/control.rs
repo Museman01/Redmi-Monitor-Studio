@@ -3,18 +3,19 @@
 use crate::Source;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Profile { GPro2025, GPro2026 }
+pub enum Profile { GPro2025, GPro2026, GProSharedAndroid }
 
 impl Profile {
+    /// Android model identifies a shared family, not a product generation.
     pub fn identify(edid: &str, model: &str) -> Option<Self> {
         let known_model = model.trim().eq_ignore_ascii_case("MiTV-MFFU1");
         let edid = edid.trim();
         if edid.is_empty() {
-            return known_model.then_some(Self::GPro2025);
+            return known_model.then_some(Self::GProSharedAndroid);
         }
         if edid.eq_ignore_ascii_case("XMI27B3") {
             Some(Self::GPro2025)
-        } else if edid.eq_ignore_ascii_case("XMI3009") && !known_model {
+        } else if edid.eq_ignore_ascii_case("XMI3009") {
             Some(Self::GPro2026)
         } else {
             None
@@ -138,9 +139,9 @@ mod tests {
         use Profile::*;
         for (edid, model, expected) in [
             (" Xmi27b3 ", "", Some(GPro2025)),
-            ("", "mitv-mffu1", Some(GPro2025)),
+            ("", "mitv-mffu1", Some(GProSharedAndroid)),
             ("XMI3009", "", Some(GPro2026)),
-            ("XMI3009", "MiTV-MFFU1", None),
+            ("XMI3009", "MiTV-MFFU1", Some(GPro2026)),
             ("UNKNOWN", "MiTV-MFFU1", None),
             ("", "", None),
         ] {

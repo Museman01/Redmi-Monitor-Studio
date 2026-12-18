@@ -25,8 +25,8 @@ fn real_subprocess_roundtrip() {
     assert_eq!(report["model"]["value"],"MiTV-MFFU1");
     assert_eq!(adb("192.0.2.9",long).diagnose(),report);
     assert_eq!(adb("192.0.2.10",long).diagnose()["graphics_4kui"]["value"],"");
-    assert_eq!(device.profile("").unwrap(), Some(Profile::GPro2025));
-    let mut controller = Controller::new(Profile::GPro2025, AdbSourceBackend::new(device, Profile::GPro2025));
+    assert_eq!(device.profile("").unwrap(), Some(Profile::GProSharedAndroid));
+    let mut controller = Controller::new(Profile::GProSharedAndroid, AdbSourceBackend::new(device, Profile::GProSharedAndroid));
     assert_eq!(controller.set(Setting::Source(Source::Dp)).unwrap().source, Some(Source::Dp));
     let mut wrong = AdbSourceBackend::new(adb("192.0.2.1", long), Profile::GPro2026);
     assert!(matches!(wrong.write(Setting::Source(Source::Dp)), Err(AdbError::Identity)));
@@ -48,7 +48,7 @@ fn real_subprocess_roundtrip() {
     assert!(live.has_binding());
     assert_eq!(live.vendor_probe().unwrap()["mitv_service"]["present"],true);
     let evidence=live.picture_evidence(||true).unwrap();
-    assert_eq!(evidence["profile"],"2025");
+    assert_eq!(evidence["profile"],"g-pro-27u-family");
     assert_eq!(evidence["firmware"],"fixture/fingerprint");
     assert_eq!(evidence["values"]["picture_backlight"]["value"],65);
     assert_eq!(evidence["writable"],false);
@@ -90,7 +90,7 @@ fn real_subprocess_roundtrip() {
     // before any source write. The fixture rejects HDMI 1 writes, so receiving
     // SessionExpired rather than Exit establishes that the write was not sent.
     let calls=std::sync::atomic::AtomicUsize::new(0);
-    let mut guarded=AdbSourceBackend::bound(adb("192.0.2.1",long),Profile::GPro2025,"fixture-device-42".into(),"fixture/fingerprint".into())
+    let mut guarded=AdbSourceBackend::bound(adb("192.0.2.1",long),Profile::GProSharedAndroid,"fixture-device-42".into(),"fixture/fingerprint".into())
         .with_guard(move||calls.fetch_add(1,std::sync::atomic::Ordering::Relaxed)==0);
     assert!(matches!(guarded.write(Setting::Source(Source::Hdmi1)),Err(AdbError::SessionExpired)));
     assert!(live.switch_source(30).is_err());

@@ -65,7 +65,7 @@ impl Event {
             Self::Minute(m) => *m < 1440,
         }
     }
-    fn matches(&self, event: &Self) -> bool {
+    pub(crate) fn matches(&self, event: &Self) -> bool {
         match (self, event) {
             (Self::ForegroundApp(a), Self::ForegroundApp(b)) => a.trim().eq_ignore_ascii_case(b.trim()),
             _ => self == event,

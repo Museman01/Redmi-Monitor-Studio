@@ -330,7 +330,8 @@ impl Adb {
 }
 
 /// Source-only backend. Last-source settings do not establish visual success.
-/// No 2026 device writes until its independent Android model is confirmed.
+/// Android family identification permits only the existing common inputs.
+/// It never authorizes generation-specific settings or USB-C.
 pub struct AdbSourceBackend {
     adb: Adb, profile: Profile, binding: Option<(String,String)>,
     guard: Option<Box<dyn Fn()->bool + Send + Sync>>,

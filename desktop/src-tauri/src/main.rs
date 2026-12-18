@@ -2,10 +2,13 @@
 mod foreground;
 mod time_observer;
 mod hdr_observer;
+#[cfg(windows)]
+mod hdr_write;
 mod display_query;
 mod ble;
 mod webview_memory;
 mod lifecycle;
+mod lan_menu_binding;
 use foreground::Observer;
 use redmi_wire_core::{live::LiveDevice, lab::Request, lab_store::LabStore};
 use serde_json::{json, Value};
@@ -61,9 +64,31 @@ async fn inspect_lan_remote(ip: String, busy: tauri::State<'_, DeviceBusy>) -> R
     let _guard = device_guard(busy.inner())?;
     let epoch = lifecycle::epoch();
     tauri::async_runtime::spawn_blocking(move || {
-        let observed = redmi_wire_core::lan_remote::inspect(&ip, || lifecycle::unchanged(epoch))?;
+        let mut observed = redmi_wire_core::lan_remote::inspect(&ip, || lifecycle::unchanged(epoch))?;
         if !lifecycle::unchanged(epoch) { return Err("连接已失效，请重新读取。".into()); }
+        let name = observed["name"].as_str().ok_or("遥控设备名称缺失。")?;
+        let sources: Vec<u64> = serde_json::from_value(observed["sources"].clone())
+            .map_err(|_| "遥控输入列表无效。")?;
+        observed["menuReceipt"] = json!(lan_menu_binding::receipt(&ip, name, &sources, epoch));
         Ok(observed)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn press_lan_menu_key(ip: String, name: String, sources: Vec<u64>,
+    key: redmi_wire_core::lan_remote::MenuKey, confirmed: bool, receipt: String,
+    busy: tauri::State<'_, DeviceBusy>) -> Result<(), String>
+{
+    if !confirmed { return Err("请确认正在看显示器原厂菜单。".into()); }
+    let _guard = device_guard(busy.inner())?;
+    let epoch = lifecycle::epoch();
+    if ip.len() > 15 || name.len() > 128 || sources.len() > 3
+        || receipt != lan_menu_binding::receipt(&ip, &name, &sources, epoch)
+    {
+        return Err("遥控记录已失效，没有发送按键。请重新读取。".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        redmi_wire_core::lan_remote::press_menu_key(&ip, &name, &sources, key, || lifecycle::unchanged(epoch))
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -79,11 +104,15 @@ async fn step_lan_volume(ip: String, name: String, expected: u64, up: bool, conf
 }
 
 #[tauri::command]
-async fn target_lan_volume(ip:String,name:String,expected:u64,target:u64,confirmed:bool,
-  busy:tauri::State<'_,DeviceBusy>)->Result<redmi_wire_core::lan_remote::VolumeTarget,String>{
+async fn target_lan_volume(ip:String,name:String,expected:u64,target:u64,confirmed:bool,rule_ticket:Option<String>,
+  busy:tauri::State<'_,DeviceBusy>,lab:tauri::State<'_,Arc<Mutex<LabStore>>>)->Result<redmi_wire_core::lan_remote::VolumeTarget,String>{
     if !confirmed{return Err("请确认目标设备和音量。".into());}
     let _guard=device_guard(busy.inner())?;
     let epoch=lifecycle::epoch();
+    if let Some(ticket)=rule_ticket{
+        lab.try_lock().map_err(|_|"规则数据正在更新，请重试。")?
+            .claim_live_volume(&ticket,epoch,&ip,&name,expected,target)?;
+    }
     tauri::async_runtime::spawn_blocking(move||{
         redmi_wire_core::lan_remote::set_volume_target(&ip,&name,expected,target,||lifecycle::unchanged(epoch))
     }).await.map_err(|e|e.to_string())?
@@ -189,6 +218,13 @@ fn plan_current_rule_event(target: String, lab: tauri::State<'_, Arc<Mutex<LabSt
     lab.try_lock().map_err(|_| "规则数据正在更新，请重试。")?.host_actions(&target)
 }
 
+// Planning a production volume rule never selects an endpoint or initiates I/O.
+#[tauri::command]
+fn live_lan_volume_rules(request:redmi_wire_core::lab_store::LiveVolumeRequest,
+  lab:tauri::State<'_,Arc<Mutex<LabStore>>>)->Result<Value,String>{
+    lab.try_lock().map_err(|_|"规则数据正在更新，请重试。")?.live_volume_rules(request,lifecycle::epoch())
+}
+
 type ForegroundObserver = Arc<Mutex<Observer>>;
 
 #[tauri::command]
@@ -214,7 +250,8 @@ async fn windows_displays() -> Result<Value, String> {
 
 #[tauri::command]
 async fn change_windows_hdr(id: String, binding: String, expected: bool, enabled: bool) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || display_query::change_hdr(&id, &binding, expected, enabled))
+    let epoch = lifecycle::epoch();
+    tauri::async_runtime::spawn_blocking(move || display_query::change_hdr(&id, &binding, expected, enabled, epoch))
         .await.map_err(|e| e.to_string())?
 }
 
@@ -378,7 +415,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, target_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, plan_current_rule_event, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
+        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, press_lan_menu_key, step_lan_volume, target_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, plan_current_rule_event, live_lan_volume_rules, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }

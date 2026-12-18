@@ -37,6 +37,9 @@ The foreground application, HDR and local-time listeners now retain only the lat
 
 ## 2025 model: hardware and review evidence
 
+- Android reports `MiTV-MFFU1` on the 2025 target, and a [first-hand 2026 device report](https://github.com/pengchujin/aerial-tv/issues/115) shows the same model. Treat this as a family identifier, never proof of year. The model-only ADB path retains only common inputs. For generation-specific operations, independently bind the physical output/EDID to the selected transport; a Windows EDID from an unrelated display is not evidence about its peer.
+
+
 - [Xiaomi's product notes](https://www.mi.com/redmi-monitors/g-pro-27u) document that the named gamut modes are chosen in the monitor's picture/color menu with precision local dimming turned off. Do not treat a demo preset containing both an explicit gamut and active local dimming as a valid real combination. Confirm that restriction in the target firmware and ask which setting has precedence instead of silently discarding one.
 - Xiaomi also describes the monitor-side 1080p 320 Hz competitive mode and states HDMI takes 4K up to 160 Hz. Do not infer that an HDMI link which reports 4K160 can negotiate 320 Hz without changing the device mode. Test and document the connector used, the actual Windows signal, and independent recovery.
 - [OSD review chapter at 13:55](https://www.youtube.com/watch?v=WoM0sTlYZOU&t=835s), [April 2025 review with OSD/measurement chapters](https://www.bilibili.com/video/BV1zhLazjErY/), and [2025 picture adjustment video](https://www.bilibili.com/video/BV1CRLqzNEcQ/) are references for the on-screen workflow. Public descriptions and chapter listings do not establish a programmatic interface or the target's installed firmware.
@@ -75,3 +78,91 @@ action on the selected LAN device, which still requires an explicit click to
 apply. Mixed plans are not partially applied. This transport is not
 authenticated and is not used for unattended actions or failover. Real
 hardware validation for the bounded sequence and audible outcome is pending.
+
+
+### Separate production LAN volume rules
+
+Windows users can create, edit, disable or delete volume-only production rules
+directly inside the LAN remote UI without switching into the simulation. The
+native store is separate from virtual rules and persists only the condition,
+volume, name, enabled flag and priority. It never persists IP addresses, a device
+binding, or any event. Event listeners can be configured in that same panel,
+do not send changes, and do not start automatically from a rule. Only a native
+recent event can yield a plan. Highest priority wins, then name for ties; saving
+a rule or changing listeners invalidates stale evidence. The target and small
+volume operation still require explicit confirmation and native readback. Old
+virtual-group rules remain available separately, not imported automatically.
+
+A planned production rule now carries a single-use in-memory ticket tied to
+the explicitly selected LAN device, starting volume and target value. Native
+validation consumes it before any network keys. A newer Windows event, edit,
+expired event, system power-state change, altered target, or replay invalidates the plan. Manual adjustments
+still use the independent explicit-confirmation path.
+
+The LAN volume path is also exercised against an in-process TCP fixture:
+the real HTTP client sends the allowlisted keys and checks each device response;
+a truncated post-key read produces an uncertain stop, with no further key.
+An expired or cancelled request does not open a socket. The eight-second
+sequence budget now also caps each individual connect/read/write deadline;
+passing this fixture still does not count as physical-panel validation.
+
+### Two-minute recovery gate for changes that can blank the picture
+
+The Rust core includes a fail-closed trial protocol. It requires a current
+device/input binding, complete applied-state observation, and acknowledgement
+from a separate 120-second watchdog before one write. No successful readback
+counts as consent. Missing/late confirmation leaves restoration scheduled;
+failed or uncertain application stops without a retry. Restoration is only
+reported as verified when the original binding and full state read back.
+
+There is **no production watchdog adapter** for the 2025 monitor yet. Lab
+fixtures validate the protocol only. Do not enable VRR/320 Hz/source trial
+buttons from this alone: qualify a recovery path that survives a blank video
+link and app exit, and obtain permission before touching hardware.
+
+### 2025 color-space preset ordering
+
+The picture transaction now rejects a preset that requests a color space
+while retaining precision local dimming. The adapter must prove the actual
+firmware value for "off"; no magic constant or saved preference counts. A
+preset may explicitly include disabling dimming, which is read back before
+color space can be changed. The transaction does not insert that change on
+its own and stops if dimming reactivates. This is tested behavior of the
+Rust transaction, not an enabled panel backend. Generic VRR picture writes
+are disallowed; they must use an independently recoverable transaction.
+
+[Microsoft's Windows display configuration API](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setdisplayconfig)
+can validate and temporarily apply a host configuration without persisting
+it. Reapplying the saved configuration is not necessarily restoring the
+original live configuration, and neither operation resets monitor firmware.
+A host-only watchdog is not proof that it can undo a Xiaomi OSD change.
+
+### Manual OEM menu access without ADB
+
+[MiTVRoteForPC's button mapping](https://github.com/ocx00/MiTVRoteForPC/blob/a8ab84cef60a9d0c27a73540b89ef0a87d3f3a22/windows/MiTVRoteForPC/MainForm.cs#L628-L668)
+and [stock key client](https://github.com/ocx00/MiTVRoteForPC/blob/a8ab84cef60a9d0c27a73540b89ef0a87d3f3a22/windows/MiTVRoteForPC/MiTvClient.cs#L123-L126)
+provide independent evidence for ordinary menu/direction/select/back buttons.
+The desktop now offers these as explicit individual remote presses on the
+selected private-LAN endpoint, with fresh name/input-list checks before any
+key. This is a compatibility check, not authenticated device identity.
+No power/source buttons, shortcut macro, background actions, or retries.
+Seeing a successful HTTP response is not seeing the original menu state.
+This can help the person reach real picture controls; it does not turn
+firmware settings into program-controlled presets. Real 2025 menu behavior
+remains unverified. The 2026 blind 320 Hz sequence is not used.
+
+The Windows HDR confirmation and LAN menu receipt are scoped to the host's
+observed power epoch. After suspend/resume, the user must refresh the target.
+The HDR path separately rechecks the selected output before submission and
+during readback; if the power epoch changes after submission, the result is
+unverified and never replayed. The LAN receipt binds only the observed
+address, name, and input list; it does not authenticate the device.
+
+### Stock LAN volume snapshots
+
+The real remote panel can save a volume reported by the stock service locally
+under a user-selected name. It saves no target, IP, credential or rule. Loading
+the value stages it for the currently read target; selecting a preset neither
+contacts the device nor applies it. The ordinary explicit confirmation and
+bounded short-range, per-step readback path is still used. This adds a real
+audio option, not a full firmware picture preset.
