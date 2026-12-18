@@ -227,3 +227,7 @@ class LiveReadStackTests(unittest.TestCase):
         self.assertEqual([page.values[key] for key in ("eq_band500", "eq_band1500", "eq_band4500")],
                          [-10, 0, 10])
         self.assertIn("sound_effect", page.unavailable)
+        bridge.request("audio")
+        recovered = self.reply(bridge).state.page
+        self.assertEqual(recovered.values["dap_dialogue_enhance"], 1)
+        self.assertNotIn("sound_effect", recovered.unavailable)

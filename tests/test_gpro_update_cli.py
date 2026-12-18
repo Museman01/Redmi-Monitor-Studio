@@ -47,6 +47,25 @@ class LocalUpdateCheckTests(TestCase):
         self.assertEqual(self.check().returncode, 2)
         self.assertFalse(self.path.exists())
 
+    def test_metadata_without_digest_and_equal_or_old_version(self):
+        del self.payload["sha256"]
+        self.path.write_text(json.dumps(self.payload), encoding="utf-8")
+        available = json.loads(self.check().stdout)
+        self.assertEqual(available["status"], "available")
+        self.assertFalse(available["asset_has_eligible_metadata"])
+        for installed in ("2.0.0", "3.0.0"):
+            with self.subTest(installed=installed):
+                result = self.check("--current-version", installed)
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual(json.loads(result.stdout)["status"], "up_to_date")
+
+    def test_nonfinite_clock_is_rejected_even_when_disabled_or_manual(self):
+        for extra in (("--now", "nan"), ("--last-checked-at", "inf"),
+                      ("--rate-limit-until", "nan", "--automatic", "--auto-disabled")):
+            with self.subTest(extra=extra):
+                result = self.check(*extra)
+                self.assertEqual((result.returncode, result.stdout), (2, b""))
+
     def test_prerelease_corrupt_and_unsafe_inputs(self):
         self.payload.update(version="2.0-beta1", tag_name="v2.0-beta1")
         self.path.write_text(json.dumps(self.payload), encoding="utf-8")

@@ -158,6 +158,8 @@ gpro-copilot update-check --manifest latest.json --current-version 1.0.6
 ```
 
 This checks local metadata only. It does not fetch, authenticate or install a
-release, and the upstream manifest is not a Windows release channel. Pick a
-manifest on a local drive. Use `update-check --help` for automatic-policy
+release, and the upstream manifest is not a Windows release channel. The OS
+can still access remote storage through a mapped drive or a linked parent
+folder; use a manifest stored on a local drive if you need to avoid network
+file I/O. Use `update-check --help` for automatic-policy
 preview options; an automatic skip does not open the manifest.
