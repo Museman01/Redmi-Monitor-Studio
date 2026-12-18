@@ -17,7 +17,7 @@ import tempfile
 from typing import Mapping, Sequence
 
 from .gpro_local_path import local_path, require_regular_or_missing
-from .gpro_profile_store import ProfileStoreError, validate_config
+from .gpro_profile_store import ProfileStoreError, _read_existing, validate_config
 
 _FORMAT = "redmi-monitor-studio.profile-library"
 _VERSION = 1
@@ -161,14 +161,29 @@ def inspect(source: Path) -> dict[str, object]:
     return _result("inspect", _unpack(_read(source)))
 
 
+class _NonportableMergeBase(ProfileStoreError):
+    """Merging would discard saved fields other than documented runtime state."""
+
+
+def _read_merge_input(path: Path) -> object:
+    return json.loads(_read_existing(path), object_pairs_hook=_unique,
+                      parse_constant=_invalid_constant)
+
+
 def merge_profile(base_path: Path, archive_path: Path, destination: Path,
                   profile_id: str, *, priority: str) -> dict[str, object]:
     """Copy one archived profile and its rules into a new portable library."""
     _shape(destination)
     if priority not in ("higher", "lower"):
         raise ProfileStoreError("expected higher or lower rule priority")
-    base = _portable(_read(base_path), strict=False)
-    incoming = _unpack(_read(archive_path))
+    raw = validate_config(_read_merge_input(base_path))
+    base = _portable(raw, strict=False)
+    runtime_fields = {"activeProfileID", "activeDeviceIdentity", "baseline", "session"}
+    expected_base = {key: value for key, value in raw.items() if key not in runtime_fields}
+    expected_base["applicationIncomplete"] = False
+    if base != expected_base:
+        raise _NonportableMergeBase("merge base contains nonportable saved data")
+    incoming = _unpack(_read_merge_input(archive_path))
     selected = [row for row in incoming["profiles"] if row["id"] == profile_id]
     if len(selected) != 1:
         raise ProfileStoreError("selected profile not found in archive")
@@ -209,6 +224,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                                    priority=args.priority)
         else:
             result = actions[args.action](args.source, args.destination)
+    except _NonportableMergeBase:
+        print("Base library has unsupported saved data. Neither input was changed.", file=sys.stderr)
+        return 2
     except (OSError, ValueError, TypeError, OverflowError, RecursionError):
         print("No destination was written. Check the source format and use a new local destination.", file=sys.stderr)
         return 2

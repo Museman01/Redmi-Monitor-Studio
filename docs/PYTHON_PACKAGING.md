@@ -196,6 +196,7 @@ gpro-copilot profile-backup merge-profile active-library.json archive.json PROFI
 
 Use `higher` to place the imported rules after the base library's rules, or
 `lower` to place them before. The saved order within each group is unchanged.
-Conflicting IDs or profile names are rejected before writing. The new file is
+Conflicting IDs, profile names, or unsupported saved fields in the base are
+rejected before writing. The new file is
 a portable copy, not live session state; no device binding or active preset
 is transferred.
