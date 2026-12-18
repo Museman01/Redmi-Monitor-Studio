@@ -1,7 +1,7 @@
 """Authenticated GProCopilot Agent v3 read client (Python parity milestone).
 
 Ported from GProCopilot v1.0.6, copyright (c) 2026 silenceLee (MIT).
-See third_party/gprocopilot/LICENSE and README.md for provenance.
+See third_party/gprocopilot/LICENSE and UPSTREAM.md for provenance.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import hmac
 import json
 import re
 import time
-from typing import Any
+from typing import Any, Awaitable, Protocol
 
 MAX_LINE_BYTES = 1024 * 1024
 _READ_COMMANDS = frozenset({
@@ -97,17 +97,26 @@ class SoundEffectState:
     output_device: int
 
 
+class AgentConnector(Protocol):
+    """Injected line transport for deterministic offline acceptance."""
+    def __call__(self, host: str, port: int, *, limit: int) -> Awaitable[
+        tuple[asyncio.StreamReader, asyncio.StreamWriter]
+    ]: ...
+
+
 class AgentClient:
     """Explicit authorized paired endpoint only. No scanning or writes.
 
     Reconnect is explicit. Create a new client to change endpoint or device.
     """
-    def __init__(self, host: str, port: int, credentials: Credentials):
+    def __init__(self, host: str, port: int, credentials: Credentials,
+                 *, connector: AgentConnector | None = None):
         if not isinstance(host, str) or not host.strip() or host != host.strip():
             raise ValueError("invalid agent host")
         if type(port) is not int or not 0 < port <= 65535:
             raise ValueError("invalid agent port")
         self._host, self._port, self._credentials = host, port, credentials
+        self._connector = connector
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._reader_task: asyncio.Task[None] | None = None
@@ -180,7 +189,8 @@ class AgentClient:
             if self.connected:
                 return
             reader, writer = await asyncio.wait_for(
-                asyncio.open_connection(self._host, self._port, limit=MAX_LINE_BYTES + 1), 5.0)
+                (self._connector or asyncio.open_connection)(
+                    self._host, self._port, limit=MAX_LINE_BYTES + 1), 5.0)
             try:
                 hello = await asyncio.wait_for(self._read_object(reader), 5.0)
                 if hello.get("error") == "unpaired":

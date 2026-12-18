@@ -1,0 +1,19 @@
+# GProCopilot parity acceptance
+
+Baseline: upstream v1.0.6 at `6786a876f9ee5fbd31fbb037bb026ab93da6ca9d`. See [the full inventory](GPROCOPILOT_PARITY.md) for source anchors.
+
+Evidence tags: F = deterministic fixture; H = supported physical display; M = macOS reference behavior; W = native Windows after Python parity; Wine = process smoke only. Capture candidate SHA, test ID, model, EDID, firmware, input and true signal domain, baseline, stimulus, independent observation, readback, restore and result. A fixture, cache hit or Wine launch is not physical evidence.
+
+| Scope | Required evidence and cases |
+| --- | --- |
+| Connection and setup | F/H: selected device, verify device identity before proof, capability gating, replacement, timeout, subscription, warm reconnect, signed Agent install/upgrade with consent, restore ADB state. |
+| Picture, video and inputs | F/H: per-mode and per-input mapping, valid ranges, capability gates, EOTF separate from host HDR, source switch, 320 Hz and VRR active link; verify actual OSD or signal and restore. |
+| Audio, gaming and lighting | F/H: audio routes, volume/mute, presets, every EQ band, visible overlays and timers, each lighting mode and applicable controls. Confirm sound or visible state independently. |
+| Presets and automation | F/H/M where appropriate: capture/apply/restore, stable input/domain, write order, readback and mismatch behavior, overnight schedules and priority, brightness curves/follow, HDR and FreeSync state. |
+| Desktop and updates | F/M first, W after gate: windows and close/exit, tray controls, shortcuts and media routing, HUD, opt-in login behavior, themes/preferences, fake updater transport and checksums, native equivalence later. |
+
+## Supported hardware procedure
+
+No scans or writes occur in background runs. Arrange an explicit test with a compatible 2026 27U, EDID XMI3009, and upstream-known firmware 1.0.1.33. Check identity and capabilities; record the baseline with independent controls. Run read-only checks first, then one authorized reversible operation at a time. Use a local remote or independent input before changing input, HDR or VRR. Observe effect plus readback, then restore and check baseline. Stop a case on identity or signal drift, inconsistent reads or loss of recovery. REDMI G Pro 27U 2025 / XMI27B3 is an independent identification and read-only row, never a substitute for 2026 write verification. Unknown models stay outside hardware write coverage.
+
+Do not mark Python parity complete or start Rust/native Windows until all required behavior and physical checks pass.
