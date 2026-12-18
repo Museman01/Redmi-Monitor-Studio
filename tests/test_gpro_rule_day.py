@@ -1,0 +1,60 @@
+from datetime import date
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+
+from redmi_monitor.gpro_rule_day import evaluate_day
+
+SETTINGS = dict(pictureMode=0, lightSensor=False, brightness=13, contrast=51,
+                saturation=52, hue=53, sharpness=54, colorTemp=1, localDimming=1,
+                dynamicDefinition=2, responseTime=3, colorSpace=2)
+
+
+def config():
+    return {"applicationIncomplete": False,
+            "profiles": [dict(id="p", name="电影", updatedAt=0, settings=SETTINGS)],
+            "rules": [
+                dict(id="overnight", profileID="p", enabled=True, window=dict(startMinute=1380, endMinute=30)),
+                dict(id="overlap", profileID="p", enabled=True, window=dict(startMinute=15, endMinute=45)),
+                dict(id="disabled", profileID="p", enabled=False, window=dict(startMinute=0, endMinute=60)),
+            ]}
+
+
+class RuleDayTests(TestCase):
+    def test_wall_clock_priority_and_gaps(self):
+        result = evaluate_day(config(), date(2026, 12, 19))
+        self.assertEqual(result["matched_minutes"], 105)
+        self.assertEqual(result["unmatched_minutes"], 1335)
+        spans = result["segments"]
+        self.assertEqual([(s["start"], s["end"], s["winner"]) for s in spans],
+                         [("00:00", "00:15", "overnight"), ("00:15", "00:30", "overlap"),
+                          ("00:30", "00:45", "overlap"), ("00:45", "23:00", None),
+                          ("23:00", "24:00", "overnight")])
+        self.assertEqual(spans[1]["enabled_matches_in_saved_order"], ["overnight", "overlap"])
+
+    def test_empty_and_invalid_reference(self):
+        empty = config()
+        empty["rules"] = []
+        self.assertEqual(evaluate_day(empty, date(2026, 12, 19))["segments"][0]["end"], "24:00")
+        invalid = config()
+        invalid["rules"][0]["profileID"] = "missing"
+        with self.assertRaises(ValueError):
+            evaluate_day(invalid, date(2026, 12, 19))
+
+    def test_actual_cli_does_not_change_file(self):
+        with TemporaryDirectory() as root:
+            path = Path(root, "p.json")
+            payload = json.dumps(config()).encode()
+            path.write_bytes(payload)
+            cmd = [sys.executable, "-m", "redmi_monitor.gpro_rule_day", "--file", str(path),
+                   "--day", "2026-12-19"]
+            result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+            self.assertTrue(json.loads(result.stdout)["dry_run"])
+            self.assertEqual(path.read_bytes(), payload)
+            path.write_text("broken")
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(path.read_text(), "broken")
