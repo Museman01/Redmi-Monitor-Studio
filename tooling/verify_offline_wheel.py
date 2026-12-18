@@ -74,6 +74,10 @@ def local_command(args):
 preview = local_command(["demo", "--headless", "--scenario", "paired", "--page", "game"])
 if preview.get("simulation_only") is not True or preview.get("page") != "game":
     raise SystemExit("installed headless preview was not explicitly labeled")
+exercise = local_command(["exercise", "all"])
+if (exercise.get("simulation_only") is not True or len(exercise["cases"]) != 7
+        or not all(case.get("simulation_only") is True and case.get("rows") for case in exercise["cases"])):
+    raise SystemExit("installed exercise did not produce labeled fixture results")
 profile_file = Path.cwd() / "verified-profile.json"
 preferences_file = Path.cwd() / "verified-preferences.json"
 source = Path.cwd() / "fixture-settings.json"
@@ -125,6 +129,13 @@ before_compare = restored.read_bytes()
 if (local_command(restored_header + ["compare", "p1", "p2"]) != {"differences": {}}
         or restored.read_bytes() != before_compare):
     raise SystemExit("installed compare did not confirm identical saved settings without writing")
+exported = Path.cwd() / "one-profile-settings.json"
+local_command(restored_header + ["export", "p2", str(exported)])
+settings = json.loads(exported.read_text(encoding="utf-8"))
+if settings.get("brightness") != 40 or set(settings) & {"id", "rules", "baseline", "activeProfileID"}:
+    raise SystemExit("installed one-profile export was not settings-only")
+if not local_command(restored_header + ["import", "p3", "Imported", str(exported)])["saved"]:
+    raise SystemExit("installed exported profile did not reimport")
 if local_command(pref_header + ["set", "--theme", "dark"])["theme"] != "dark":
     raise SystemExit("failed saving an installed preference")
 if local_command(pref_header + ["show"])["theme"] != "dark":
@@ -133,7 +144,8 @@ print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": 
                   "installed_offline_check": evidence, "installed_local_profiles": True,
                   "installed_local_preferences": True, "installed_profile_backup_restore": True,
                   "installed_whole_day_preview": True, "installed_profile_clone": True,
-                  "installed_headless_demo": True, "installed_profile_compare": True}))
+                  "installed_headless_demo": True, "installed_profile_compare": True,
+                  "installed_fixture_exercises": True, "installed_profile_export_import": True}))
 """
 
 

@@ -76,3 +76,14 @@ class ReadEvidenceTests(TestCase):
                        convert(replace(reply, state=replace(state, connection=Connection.DISCONNECTED)))):
             self.assertEqual(unsafe.to_dict()["comparison"], "unknown")
             self.assertTrue(all(row["observed"] is None for row in unsafe.to_dict()["fields"]))
+
+    def test_connect_ack_with_matching_values_is_never_acceptance_evidence(self):
+        page = ReadOnlyPage(PageView("audio", ()), {"volume": 0, "muted": False})
+        state = ReadControllerState(Connection.CONNECTED, "audio", page)
+        for action, expected in (("connect", "unknown"), ("page", "pass")):
+            evidence = from_reply(Reply(7, 2, action, state), Scope.AUDIO, observed_at=_TIME,
+                                  expected={"volume": 0, "muted": False}, current_revision=(7, 2))
+            self.assertEqual(evidence.to_dict()["comparison"], expected)
+            if action == "connect":
+                self.assertTrue(all(row["observed"] is None for row in evidence.to_dict()["fields"]))
+
