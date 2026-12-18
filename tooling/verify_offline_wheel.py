@@ -136,6 +136,17 @@ if settings.get("brightness") != 40 or set(settings) & {"id", "rules", "baseline
     raise SystemExit("installed one-profile export was not settings-only")
 if not local_command(restored_header + ["import", "p3", "Imported", str(exported)])["saved"]:
     raise SystemExit("installed exported profile did not reimport")
+local_view = local_command(["local-view", "--file", str(restored), "--headless"])
+if (local_view.get("local_only") is not True or len(local_view["profiles"]) != 3
+        or local_view["rules"][0]["profile_id"] != "p1"):
+    raise SystemExit("installed local library view did not reflect the restored file")
+if not local_command(restored_header + ["save-rule", "r2", "p2", "01:00", "04:00"])["saved"]:
+    raise SystemExit("installed overlapping rule could not be saved")
+if local_command(restored_header + ["rule-at", "03:00"])["rule_id"] != "r2":
+    raise SystemExit("installed overlap did not choose the later rule")
+local_command(restored_header + ["move-rule", "r1", "higher"])
+if local_command(restored_header + ["rule-at", "03:00"])["rule_id"] != "r1":
+    raise SystemExit("installed rule priority did not persist")
 if local_command(pref_header + ["set", "--theme", "dark"])["theme"] != "dark":
     raise SystemExit("failed saving an installed preference")
 if local_command(pref_header + ["show"])["theme"] != "dark":
@@ -145,7 +156,8 @@ print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": 
                   "installed_local_preferences": True, "installed_profile_backup_restore": True,
                   "installed_whole_day_preview": True, "installed_profile_clone": True,
                   "installed_headless_demo": True, "installed_profile_compare": True,
-                  "installed_fixture_exercises": True, "installed_profile_export_import": True}))
+                  "installed_fixture_exercises": True, "installed_profile_export_import": True,
+                  "installed_local_view": True, "installed_rule_priority": True}))
 """
 
 

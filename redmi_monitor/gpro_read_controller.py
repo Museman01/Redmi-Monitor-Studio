@@ -123,6 +123,8 @@ class ReadController:
                     # Do not adopt a transport generation that the view did not open.
                     if self._refresher.connected:
                         await self._refresher.close()
+                        if generation != self._generation:
+                            return None
                     await self._refresher.connect()
                 except (AgentError, OSError, asyncio.TimeoutError):
                     if generation != self._generation:
@@ -212,3 +214,4 @@ class ReadController:
         finally:
             if current():
                 self._refreshing = False
+

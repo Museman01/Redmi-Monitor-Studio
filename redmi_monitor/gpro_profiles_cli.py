@@ -118,6 +118,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         opt.add_argument("rule_id")
         if command == "remove-rule":
             opt.add_argument("--yes", action="store_true", required=True)
+    move = sub.add_parser("move-rule", help="move a saved rule without running it; later matching rules win")
+    move.add_argument("rule_id")
+    move.add_argument("direction", choices=("higher", "lower"),
+                      help="higher moves later in saved order; lower moves earlier")
     winner = sub.add_parser("rule-at", help="inspect which saved rule would win; never execute it")
     winner.add_argument("time", help="HH:MM")
     args = parser.parse_args(argv)
@@ -181,6 +185,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "save-rule":
             editor.save_rule(args.rule_id, args.profile_id, args.start, args.end, enabled=not args.disabled)
             result = {"saved": True, "rule_id": args.rule_id}
+        elif args.command == "move-rule":
+            matches = [rule for rule in store.config["rules"] if rule["id"] == args.rule_id]
+            if len(matches) != 1:
+                print("Could not move: rule ID must match exactly one saved rule.", file=sys.stderr)
+                return 2
+            offset = 1 if args.direction == "higher" else -1
+            result = {"saved": editor.move_rule(args.rule_id, offset)}
         elif args.command == "remove-rule":
             result = {"saved": editor.remove_rule(args.rule_id)}
         else:

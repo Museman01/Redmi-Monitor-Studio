@@ -162,6 +162,32 @@ class LocalProfilesTests(unittest.TestCase):
         self.assertEqual(json.loads(destination.read_bytes()), _SETTINGS)
         self.assertEqual(self.cli("import", "p3", "Imported", str(destination))[0], 0)
 
+    def test_move_rule_actual_cli_changes_winner_but_keeps_runtime_state(self):
+        import subprocess
+        import sys
+        self.assertEqual(self.cli("import", "p1", "One", str(self.source))[0], 0)
+        self.assertEqual(self.cli("import", "p2", "Two", str(self.source))[0], 0)
+        self.assertEqual(self.cli("save-rule", "r1", "p1", "22:00", "06:00")[0], 0)
+        self.assertEqual(self.cli("save-rule", "r2", "p2", "22:00", "06:00")[0], 0)
+        self.assertEqual(self.cli("rule-at", "23:00")[1]["rule_id"], "r2")
+        before = json.loads(self.path.read_bytes())
+        before.update(activeProfileID="p2", activeDeviceIdentity="fixture",
+                      session=dict(ruleID="r2", appliedTargetID="p2", startedAt=0),
+                      applicationIncomplete=True)
+        self.path.write_text(json.dumps(before), encoding="utf-8")
+        command = [sys.executable, "-m", "redmi_monitor.gpro_start", "profiles", "--file", str(self.path)]
+        result = subprocess.run([*command, "move-rule", "r1", "higher"], capture_output=True, check=True)
+        self.assertEqual(json.loads(result.stdout), {"saved": True})
+        readback = subprocess.run([*command, "rule-at", "23:00"], capture_output=True, check=True)
+        self.assertEqual(json.loads(readback.stdout)["rule_id"], "r1")
+        self.assertEqual(json.loads(self.path.read_bytes()), {**before, "rules": before["rules"][::-1]})
+        unchanged = self.path.read_bytes()
+        self.assertEqual(self.cli("move-rule", "r1", "higher"), (1, {"saved": False}))
+        self.assertEqual(self.cli("move-rule", "missing", "lower")[0], 2)
+        self.assertEqual(self.path.read_bytes(), unchanged)
+        self.assertEqual(self.cli("move-rule", "r1", "lower"), (0, {"saved": True}))
+        self.assertEqual(json.loads(self.path.read_bytes()), before)
+
     def test_existing_symlink_is_refused_before_opening_target(self):
         self.path.symlink_to(self.source)
         before = self.source.read_bytes()

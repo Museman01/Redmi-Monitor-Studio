@@ -297,3 +297,24 @@ class ReadControllerTests(unittest.IsolatedAsyncioTestCase):
         await self.controller.connect()
         self.assertEqual(self.fake.calls, ["connect", "close", "connect"])
         self.assertEqual((await self.controller.request("audio")).page.values["volume"], 3)
+
+    async def test_disconnect_during_stale_transport_close_does_not_reopen(self):
+        await self.controller.connect()
+        self.fake.generation += 1
+        started, release = asyncio.Event(), asyncio.Event()
+        close = self.fake.close
+        async def delayed_close():
+            started.set()
+            await release.wait()
+            await close()
+        self.fake.close = delayed_close
+        reopen = asyncio.create_task(self.controller.connect())
+        await started.wait()
+        closing = asyncio.create_task(self.controller.disconnect())
+        await asyncio.sleep(0)
+        release.set()
+        self.assertIsNone(await reopen)
+        self.assertIs((await closing).connection, Connection.DISCONNECTED)
+        self.assertEqual(self.fake.calls.count("connect"), 1)
+        self.assertFalse(self.fake.connected)
+
