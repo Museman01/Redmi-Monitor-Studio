@@ -54,9 +54,10 @@ def project_page(
         return ReadOnlyPage(view=view, values={})
     result = observation[1]
     fields = _FIELDS[resolved]
-    if resolved in ("overview", "game") and result.snapshot.is_desktop_source is True:
-        # The stored external source is merely the last connector on desktop.
-        fields = ("is_desktop_source", *(field for field in fields if field not in {"input_source", "mode320hz", "freesync"}))
+    desktop = result.snapshot.is_desktop_source
+    source_scope = resolved in ("overview", "game")
+    if source_scope and desktop is not False:
+        fields = tuple(field for field in fields if field not in {"input_source", "mode320hz", "freesync"})
     if resolved == "light":
         # AmbientLightView uses mode-specific controls. Global settings mirror
         # inactive options too, so they do not describe the current output.
@@ -69,4 +70,9 @@ def project_page(
             fields = ("light_mode",)
     values = {field: value for field in fields
               if (value := getattr(result.snapshot, field)) is not None}
+    if source_scope and desktop is True:
+        values = {"is_desktop_source": True, **values}
+    elif source_scope and desktop is None and result.snapshot.input_source is not None:
+        # This is a separate projection label, not proof of the active source.
+        values = {"last_external_source": result.snapshot.input_source, **values}
     return ReadOnlyPage(view, values, result.unavailable)

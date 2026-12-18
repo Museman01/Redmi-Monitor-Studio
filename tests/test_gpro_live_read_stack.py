@@ -362,13 +362,19 @@ class LiveReadStackTests(unittest.TestCase):
 
         for desktop, intended in ((True, {"is_desktop_source": True}),
                                   (False, {"input_source": 29}),
-                                  (None, {"input_source": 29})):
+                                  (None, {"last_external_source": 29})):
             with patch("redmi_monitor.gpro_demo._STATE", {**_STATE, "desktopActive": desktop}):
                 bridge.request("overview")
                 values = self.reply(bridge).state.page.values
-                self.assertEqual({k: values[k] for k in ("input_source", "is_desktop_source")
+                self.assertEqual({k: values[k] for k in ("input_source", "is_desktop_source", "last_external_source")
                                   if k in values}, intended)
+        with patch("redmi_monitor.gpro_demo._STATE", {**_STATE, "desktopActive": None}):
+            for _ in range(2):
+                bridge.request("game")
+                values = self.reply(bridge).state.page.values
+                self.assertEqual(values["last_external_source"], 29)
+                self.assertFalse(set(values) & {"input_source", "mode320hz", "freesync"})
         bridge.request("audio")
         self.assertEqual(self.reply(bridge).state.selected, "audio")
-        self.assertEqual(peers[0].state_params, [{"desktop": True}] * 3 + [{}])
+        self.assertEqual(peers[0].state_params, [{"desktop": True}] * 5 + [{}])
         self.assertEqual(len(peers), 1)

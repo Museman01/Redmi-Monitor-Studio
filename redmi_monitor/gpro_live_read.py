@@ -74,12 +74,12 @@ def display_observation(field: str, value: object) -> tuple[str, str]:
     """Format verified values for the UI, never for evidence or state updates."""
     if field == "is_desktop_source" and value is True:
         return "当前输入源", "桌面"
-    if field == "input_source" and type(value) is int:
+    if field in ("input_source", "last_external_source") and type(value) is int:
         try:
             name = InputSource(value).label
         except ValueError:
             name = f"未知输入源（{value}）"
-        return "当前输入源", name
+        return ("当前输入源" if field == "input_source" else "上次外部输入"), name
     if field == "signal_is_hdr" and type(value) is bool:
         return "输入信号（Agent 回读）", "HDR" if value else "SDR"
     if field == "mode320hz" and type(value) is bool:

@@ -24,7 +24,7 @@ class RecordingSession:
         self.global_raw = {}
         self.system = {}
         self.jni = {}
-        self.state = DeviceState(volume=40, muted=False, backlight=60)
+        self.state = DeviceState(volume=40, muted=False, backlight=60, desktop_active=False)
         self.sound = SoundEffectState(4, 0, 5, 0, (-5, -3, 2, 2, -2), 8)
         self.video = VideoSignalInfo(0, False)
         self.scanned_sources = deque()
@@ -211,6 +211,14 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((game.mode320hz, game.freesync), (None, None))
         self.assertEqual([call for call in s.calls if call[0] == "jni"][-1], ("jni", (PRESET,)))
 
+        s.fail = {"state"}
+        for scope in (RefreshScope.GAME, RefreshScope.GAME, RefreshScope.OVERVIEW):
+            result = await self.refresh.refresh(scope)
+            self.assertIsNone(result.snapshot.is_desktop_source)
+            self.assertEqual((result.snapshot.mode320hz, result.snapshot.freesync), (None, None))
+            self.assertEqual(result.snapshot.input_source, 23)  # connector history only
+            self.assertIn("desktop_state" if scope is RefreshScope.GAME else "device_state", result.unavailable)
+        s.fail.clear()
         s.state = DeviceState(desktop_active=False)
         game = (await self.refresh.refresh(RefreshScope.GAME)).snapshot
         self.assertFalse(game.is_desktop_source)

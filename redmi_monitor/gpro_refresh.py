@@ -272,11 +272,9 @@ class MonitorRefresher:
                 updates[F.IS_DESKTOP_SOURCE] = MonitorCodec.decode_state(state).get(F.IS_DESKTOP_SOURCE)
 
         if scope is RefreshScope.GAME and caps.jni_read and source is not None:
-            # On Desktop the external id is only a history field. If a previously
-            # verified Desktop state cannot be refreshed, don't attach its port
-            # settings to an unverified active source.
-            desktop = updates[F.IS_DESKTOP_SOURCE]
-            port = None if (desktop is True or (desktop is None and before.is_desktop_source is True)) else source
+            # Use per-connector settings only if this read confirms the monitor
+            # is not on Desktop. An absent/failed Desktop observation is unknown.
+            port = source if updates[F.IS_DESKTOP_SOURCE] is False else None
             channel_keys = input_read_keys(port) if port is not None else ()
             raw_jni = await optional("game_jni", lambda: session.read_jni_settings(
                 [*channel_keys, _SOURCE_PRESET_KEY]))
@@ -313,9 +311,7 @@ class MonitorRefresher:
 
         if scope in (RefreshScope.OVERVIEW, RefreshScope.GAME, RefreshScope.SOURCE):
             desktop_now = updates[F.IS_DESKTOP_SOURCE]
-            if desktop_now is not before.is_desktop_source and (
-                desktop_now is True or before.is_desktop_source is True
-            ):
+            if desktop_now is not before.is_desktop_source:
                 # Desktop can change without a change to the stored last connector.
                 # Never carry over old source-specific fields; preserve actual reads
                 # for this scope, subject to the subsequent connector recheck.
