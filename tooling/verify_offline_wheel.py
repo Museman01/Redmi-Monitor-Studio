@@ -247,6 +247,21 @@ if (merged_result.get("added_profiles") != 1 or merged_result.get("added_rules")
         or local_command(merged_header + ["rule-at", "03:00"])["rule_id"] != "r1"
         or restored.read_bytes() != before_merge or merge_archive.read_bytes() != archive_before):
     raise SystemExit("installed profile merge did not preserve priority or source")
+from datetime import datetime, timezone
+from redmi_monitor.gpro_read_evidence import Scope, capture
+recorded = Path.cwd() / "fixture-read-evidence.json"
+manual = Path.cwd() / "fixture-manual-observations.json"
+recorded_raw = capture(Scope.OVERVIEW, {"volume": 40, "muted": False},
+                       observed_at=datetime(2001, 1, 1, tzinfo=timezone.utc)).to_json().encode()
+manual_raw = b'{"volume":41,"muted":false,"backlight":20}'
+recorded.write_bytes(recorded_raw)
+manual.write_bytes(manual_raw)
+audit = local_command(["compare-read", "--report", str(recorded), "--expected", str(manual)])
+if (audit["comparison"] != "mismatch" or audit["physical_acceptance_verified"] is not False
+        or {row["field"]: row["comparison"] for row in audit["fields"]} !=
+        {"volume": "mismatch", "muted": "pass", "backlight": "unknown"}
+        or recorded.read_bytes() != recorded_raw or manual.read_bytes() != manual_raw):
+    raise SystemExit("installed evidence comparison misreported values or changed its inputs")
 if local_command(pref_header + ["set", "--theme", "dark"])["theme"] != "dark":
     raise SystemExit("failed saving an installed preference")
 if local_command(pref_header + ["show"])["theme"] != "dark":
@@ -263,7 +278,7 @@ print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": 
                   "installed_saved_profile_plan": True, "installed_remove_preview": True,
                   "installed_rule_explanation": True, "installed_local_update_check": True,
                   "installed_local_curve_reset": True, "installed_local_curve_sample": True,
-                  "installed_local_profile_merge": True}))
+                  "installed_local_profile_merge": True, "installed_evidence_comparison": True}))
 """
 
 
