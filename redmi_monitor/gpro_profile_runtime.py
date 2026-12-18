@@ -133,7 +133,7 @@ class ProfileRuntime:
                                       attempted, verified)
             except ValueError:
                 return ProfileOutcome("context_changed", attempted)
-            except (AgentError, OSError, TimeoutError):
+            except (AgentError, OSError, asyncio.TimeoutError):
                 return ProfileOutcome("transport_unconfirmed", attempted)
             finally:
                 lease.revoke()

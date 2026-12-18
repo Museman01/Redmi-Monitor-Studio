@@ -236,7 +236,7 @@ class MonitorRefresher:
         async def optional(name: str, read: Callable[[], Awaitable[_TYPE]]) -> _TYPE | None:
             try:
                 return await read()
-            except (AgentError, OSError, TimeoutError):
+            except (AgentError, OSError, asyncio.TimeoutError):
                 self._require_connected()
                 unavailable.append(name)
                 return None

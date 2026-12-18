@@ -68,13 +68,18 @@ def offline_check() -> dict[str, object]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    actual = list(sys.argv[1:] if argv is None else argv)
+    if actual and actual[0] == "profiles":
+        from .gpro_profiles_cli import main as profiles_main
+        return profiles_main(actual[1:])
     parser = argparse.ArgumentParser(
+        epilog="Use gpro-copilot profiles --help to edit a deliberately selected local profile file.",
         description="Redmi Monitor Studio | portable Python GProCopilot checkpoint (no automatic discovery or writes).")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--demo", action="store_true", help="open the clearly labeled offline desktop demo")
     mode.add_argument("--read-only", action="store_true", help="open the manually selected already-paired monitor reader")
     mode.add_argument("--offline-check", action="store_true", help="check the installed read-only stack without a monitor")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(actual)
     if args.offline_check:
         try:
             result = offline_check()

@@ -124,7 +124,7 @@ class ReadController:
                     if self._refresher.connected:
                         await self._refresher.close()
                     await self._refresher.connect()
-                except (AgentError, OSError, TimeoutError):
+                except (AgentError, OSError, asyncio.TimeoutError):
                     if generation != self._generation:
                         return None
                     self._invalidate()
@@ -162,7 +162,7 @@ class ReadController:
         async with self._gate:
             try:
                 await self._refresher.close()
-            except (AgentError, OSError, TimeoutError):
+            except (AgentError, OSError, asyncio.TimeoutError):
                 if generation != self._generation:
                     return None
                 self._invalidate()
@@ -199,7 +199,7 @@ class ReadController:
                     return self.state
                 try:
                     result = await self._refresher.refresh(scope)
-                except (AgentError, OSError, TimeoutError):
+                except (AgentError, OSError, asyncio.TimeoutError):
                     if not current():
                         return None
                     self._error = "refresh_failed"
