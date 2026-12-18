@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 import sys
 import time
@@ -11,6 +12,7 @@ from typing import Sequence
 def offline_check() -> dict[str, object]:
     """Run the installed client with a strictly in-memory peer and no Tk."""
     from .gpro_live_read import reply_view
+    from .gpro_read_evidence import Scope, from_reply
     from .gpro_live_read_fixture import (
         _FIXTURE_ADDRESS, _FIXTURE_CREDENTIALS, _FIXTURE_PORT, fixture_bridge,
     )
@@ -37,13 +39,20 @@ def offline_check() -> dict[str, object]:
             ("audio", "volume", 42), ("game", "signal_is_hdr", False),
             ("light", "light_mode", 2),
         ):
-            bridge.request(page)
+            revision = bridge.request(page)
             response = get_reply()
             _, ok, values, _ = reply_view(response)
             observed = values.get(field)
             if (not ok or response.state is None or response.state.selected != page
                     or type(observed) is not type(expected) or observed != expected):
                 raise RuntimeError("offline scoped page check failed")
+            evidence = from_reply(response, Scope(page), observed_at=datetime.now(timezone.utc),
+                                  current_revision=revision)
+            safe = evidence.to_dict()
+            if safe["scope"] != page or not any(row["observed"] is not None for row in safe["fields"]):
+                raise RuntimeError("offline scoped evidence was not usable")
+            if set(safe) != {"format_version", "scope", "observed_at_utc", "comparison", "fields"}:
+                raise RuntimeError("offline evidence schema changed")
             scope_results.append(page)
         bridge.disconnect()
         response = get_reply()

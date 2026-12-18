@@ -20,7 +20,7 @@ _SETTINGS = {
     "demo_picture_mode": "standard", "demo_low_latency": True, "picture_mode": 7,
     "mitv.tvplayer.hdmi.last.source": 29, "picture_backlight": 31, "picture_brightness": 46,
     "g_video__preset_picture_mode": 64, "atmosphere_light_switcher_pm2": 2,
-    "atmosphere_light_color_value": 3,
+    "atmosphere_light_color_value": 3, "atmosphere_light_illumination": 9,
 }
 _SOUND = {"activeModeId": 1, "dapSurround": 0, "dapDialogueEnhance": 1,
           "dapBassEnhance": 2, "eqLevels": [0, 1, 0, -1, 0], "outputDevice": 0}

@@ -9,7 +9,7 @@ This is a separate acceptance checkpoint for the Python port, not a write trial.
 
 ## Record
 
-Save only the tested commit, model identifier, firmware, current input/signal, compared fields with pass/unknown/mismatch, and whether disconnect was observed. No serial number, pairing data, local endpoint, or raw logs. Matching Agent ID and an accepted session aren't independent evidence of the physical model.
+The read screen offers **导出脱敏读数** after a successful scoped read. Clicking it lets you pick a new local JSON file; disconnects and page changes clear the available export. It does not send a report or overwrite files. To complete an operator comparison, save only the tested commit, model identifier, firmware, current input/signal, compared fields with pass/unknown/mismatch, and whether disconnect was observed. No serial number, pairing data, local endpoint, or raw logs. Matching Agent ID and an accepted session aren't independent evidence of the physical model.
 
 - **XMI27B3 (2025):** record read-only results for the tested unit and firmware. Do not infer write compatibility.
 - **XMI3009 (2026), firmware 1.0.1.33:** upstream reference for a later separately authorized write trial. This checkpoint is read-only on this model too.
