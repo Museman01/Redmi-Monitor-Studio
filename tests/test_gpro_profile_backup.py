@@ -1,0 +1,123 @@
+import json
+import os
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+
+from redmi_monitor.gpro_profile_backup import backup, import_config, inspect, main, restore
+from redmi_monitor.gpro_profile_store import ProfileStore, ProfileStoreError
+from redmi_monitor.gpro_automation_view import AutomationPreferencesModel
+
+_SETTINGS = dict(pictureMode=0, lightSensor=False, brightness=13, contrast=51,
+                 saturation=52, hue=53, sharpness=54, colorTemp=1, localDimming=1,
+                 dynamicDefinition=2, responseTime=3, colorSpace=2)
+
+
+class ProfileBackupTests(TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.original = self.root / "source.json"
+        self.archive = self.root / "library.json"
+        self.destination = self.root / "restore.json"
+        data = {
+            "profiles": [
+                {"id": "screen", "name": "电影", "updatedAt": 123, "settings": _SETTINGS},
+                {"id": "late", "name": "夜间", "updatedAt": 456, "settings": _SETTINGS},
+            ],
+            "rules": [
+                {"id": "day", "profileID": "screen", "enabled": True,
+                 "window": {"startMinute": 1200, "endMinute": 1400}},
+                {"id": "night", "profileID": "late", "enabled": True,
+                 "window": {"startMinute": 1350, "endMinute": 90}},
+            ],
+            "applicationIncomplete": True,
+            "activeProfileID": "late",
+            "activeDeviceIdentity": "sensitive-fixture",
+            "baseline": {"deviceIdentity": "sensitive-fixture", "capturedAt": 123, "settings": _SETTINGS},
+            "session": {"ruleID": "night", "appliedTargetID": "late", "startedAt": 456},
+        }
+        self.original.write_text(json.dumps(data), encoding="utf-8")
+
+    def test_backup_restore_roundtrip_preserves_order_not_live_state(self):
+        raw = self.original.read_bytes()
+        self.assertEqual(backup(self.original, self.archive)["rules"], 2)
+        self.assertNotIn("sensitive-fixture", self.archive.read_text(encoding="utf-8"))
+        self.assertEqual(inspect(self.archive)["profiles"], 2)
+        restore(self.archive, self.destination)
+        editor = AutomationPreferencesModel(ProfileStore(self.destination))
+        self.assertEqual([row.name for row in editor.view().profiles], ["电影", "夜间"])
+        self.assertEqual(editor.winning_rule(1370).id, "night")
+        self.assertFalse(editor.store.config["applicationIncomplete"])
+        self.assertNotIn("baseline", editor.store.config)
+        self.assertNotIn("session", editor.store.config)
+        self.assertEqual(self.original.read_bytes(), raw)
+
+    def test_raw_import_scrubs_unknown_fields(self):
+        data = json.loads(self.original.read_text(encoding="utf-8"))
+        data["profiles"][0]["settings"]["endpoint"] = "secret"
+        data["profiles"][0]["device"] = "secret"
+        data["rules"][0]["path"] = "secret"
+        self.original.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(import_config(self.original, self.destination)["profiles"], 2)
+        self.assertNotIn("secret", self.destination.read_text(encoding="utf-8"))
+
+    def test_destination_never_clobbered_even_same_file_or_link(self):
+        before = self.original.read_bytes()
+        self.destination.write_text("leave untouched", encoding="utf-8")
+        with self.assertRaisesRegex(ProfileStoreError, "already exists"):
+            backup(self.original, self.destination)
+        with self.assertRaisesRegex(ProfileStoreError, "already exists"):
+            backup(self.original, self.original)
+        link = self.root / "existing-hardlink"
+        os.link(self.original, link)
+        with self.assertRaisesRegex(ProfileStoreError, "already exists"):
+            backup(self.original, link)
+        self.assertEqual(self.original.read_bytes(), before)
+        self.assertEqual(self.destination.read_text(encoding="utf-8"), "leave untouched")
+
+    def test_malformed_duplicate_ids_and_orphan_rule_rejected_without_write(self):
+        good = json.loads(self.original.read_text(encoding="utf-8"))
+        for scenario in ("duplicate-key", "duplicate-id", "orphan", "oversize"):
+            with self.subTest(scenario=scenario):
+                if scenario == "duplicate-key":
+                    raw = b'{"profiles":[],"profiles":[],"rules":[],"applicationIncomplete":false}'
+                elif scenario == "duplicate-id":
+                    cloned = {**good, "profiles": good["profiles"] + good["profiles"][:1]}
+                    raw = json.dumps(cloned).encode()
+                elif scenario == "orphan":
+                    cloned = {**good, "rules": [{**good["rules"][0], "profileID": "gone"}]}
+                    raw = json.dumps(cloned).encode()
+                else:
+                    raw = b" " * (1024 * 1024 + 1)
+                self.original.write_bytes(raw)
+                with self.assertRaises(ProfileStoreError):
+                    backup(self.original, self.archive)
+                self.assertFalse(self.archive.exists())
+
+    def test_reject_tampered_archive_version_payload_and_symlink(self):
+        backup(self.original, self.archive)
+        valid = json.loads(self.archive.read_text(encoding="utf-8"))
+        tainted = {**valid, "library": {**valid["library"], "activeDeviceIdentity": "fixture"}}
+        for raw in ({**valid, "version": True}, {**valid, "version": 2}, tainted):
+            self.archive.write_text(json.dumps(raw), encoding="utf-8")
+            with self.assertRaises(ProfileStoreError):
+                restore(self.archive, self.destination)
+            self.assertFalse(self.destination.exists())
+        symlink = self.root / "pointer"
+        symlink.symlink_to(self.original)
+        with self.assertRaises(ValueError):
+            import_config(symlink, self.destination)
+        self.assertFalse(self.destination.exists())
+
+    def test_cli_backup_and_inspect_dont_emit_source_data(self):
+        out, error = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(error):
+            self.assertEqual(main(["backup", str(self.original), str(self.archive)]), 0)
+        result = json.loads(out.getvalue())
+        self.assertEqual(result, {"action": "backup", "profiles": 2, "rules": 2,
+                                  "device_state_transferred": False})
+        self.assertEqual(error.getvalue(), "")
