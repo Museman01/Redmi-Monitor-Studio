@@ -1,0 +1,85 @@
+"""One explicitly selected paired LAN device; read-only preview CLI.
+
+No discovery, provisioning, persistence, background polling, or device writes.
+The paired credential is entered interactively and is not present in argv.
+"""
+from __future__ import annotations
+import argparse
+import asyncio
+from dataclasses import asdict
+import getpass
+import ipaddress
+import json
+import sys
+import warnings
+from typing import Callable
+
+from .gpro_refresh import MonitorRefresher, RefreshScope
+from .gprocopilot import AgentError, Credentials
+
+_LOCAL_V4 = tuple(ipaddress.ip_network(net) for net in
+                  ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"))
+
+def paired_lan_address(value: str) -> str:
+    try:
+        ip = ipaddress.IPv4Address(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("enter a literal LAN IPv4 address") from exc
+    if not any(ip in net for net in _LOCAL_V4):
+        raise argparse.ArgumentTypeError("only a directly selected private LAN address is supported")
+    if ip == ipaddress.IPv4Address("10.0.0.0"):
+        raise argparse.ArgumentTypeError("enter the paired device address")
+    return str(ip)
+
+def port_number(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("port must be an integer") from exc
+    if not 1 <= number <= 65535:
+        raise argparse.ArgumentTypeError("port must be in 1–65535")
+    return number
+
+async def inspect_once(host: str, port: int, credentials: Credentials, scope: RefreshScope,
+                       make_refresher=MonitorRefresher.for_target) -> dict[str, object]:
+    host = paired_lan_address(host)
+    port = port_number(str(port))
+    reader = make_refresher(host,port,credentials)
+    try:
+        await reader.connect()
+        result = await reader.refresh(scope)
+        return {"scope":scope.value, "read_only":True,
+                "snapshot":asdict(result.snapshot), "unavailable":list(result.unavailable)}
+    finally:
+        await reader.close()
+
+def hidden_token(prompt: str) -> str:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error",getpass.GetPassWarning)
+        return getpass.getpass(prompt)
+
+def main(argv: list[str] | None = None, *,
+         prompt_token: Callable[[str],str] = hidden_token,
+         make_refresher=MonitorRefresher.for_target) -> int:
+    parser=argparse.ArgumentParser(description="Read one deliberately selected, already paired GProCopilot LAN device.")
+    parser.add_argument("--host",required=True,type=paired_lan_address,help="paired monitor's private IPv4 address")
+    parser.add_argument("--device-id",required=True,help="the saved non-secret pairing device ID")
+    parser.add_argument("--port",type=port_number,default=39876)
+    parser.add_argument("--scope",choices=[s.value for s in RefreshScope],default="overview")
+    args=parser.parse_args(argv)
+    try:
+        credentials=Credentials(args.device_id,prompt_token("Paired Agent token: "))
+        result=asyncio.run(inspect_once(args.host,args.port,credentials,RefreshScope(args.scope),
+                                       make_refresher=make_refresher))
+    except (ValueError, AgentError, OSError, TimeoutError, EOFError, getpass.GetPassWarning,
+            argparse.ArgumentTypeError):
+        print("Read-only inspection failed. Check the pairing, input and connection.",file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+    print(json.dumps(result,ensure_ascii=False,sort_keys=True))
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+

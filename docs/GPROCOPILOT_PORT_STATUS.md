@@ -1,13 +1,23 @@
 # GProCopilot Python parity branch
 
-Pin: upstream [v1.0.6](https://github.com/silence1422/GProCopilot/tree/6786a876f9ee5fbd31fbb037bb026ab93da6ca9d), device Agent v2.0. The [behavior inventory](GPROCOPILOT_PARITY.md) and [acceptance gates](GPROCOPILOT_ACCEPTANCE.md) track full parity.
+Baseline: upstream [v1.0.6](https://github.com/silence1422/GProCopilot/tree/6786a876f9ee5fbd31fbb037bb026ab93da6ca9d), Agent v2.0. This code is being integrated into Redmi Monitor Studio, not a separate product. See [behavior-by-behavior inventory](GPROCOPILOT_PARITY.md) and [acceptance gates](GPROCOPILOT_ACCEPTANCE.md).
 
-- **Read-only Python demo:** run `python -m redmi_monitor.gpro_demo status` (add `--json` for structured output). It replays all current read commands against synthetic data without a socket or monitor. The typed refresh coordinator is tested against an explicitly selected synthetic target.
-- **Implemented offline behavior:** authentication and read protocol, capability-aware state and input matching, picture/audio/lighting value decoding, profile validation and time windows, artifact checks and provisioning decisions, default/calibrated brightness curves and sync decisions. These are individually tested building blocks; they do not imply feature-complete operation.
-- **Verification:** cloud Python suite passed 67 tests after adding the refresh, brightness policy, and demo. The previous 47-test snapshot passed on cloud and on native Windows 11 / Python 3.12.14 with matching archive SHA-256 `d549768518021440c7587da711ae163772969b4919900c12c4d72bdcd10c6ebf`. The 67-test snapshot has not yet been run on Windows.
-- **Wine:** the isolated Wine 10.0 installation reports its version. The cloud runtime denies the local Unix sockets that wineserver and Xvfb require; no Windows console/GUI result is counted. Use the Windows PC to run the portable Python suite instead.
-- **Offline planning added:** preset scheduling/restoration, full picture-profile ordering, lighting, game overlays/presets, and audio command/coalescing policies. These are pure plans; actual execution and physical verification remain pending. 
-- **Model identity and persistence:** synthetic tests distinguish XMI3009 (2026), XMI27B3 (2025 candidate), unknown and unavailable EDIDs. Profile persistence validates upstream JSON and preserves original bytes on a failed load. Total cloud regression: 120 offline tests; no live monitor evidence.
-- **Current cross-platform run:** the 120-test snapshot passed on both cloud and the user's Windows 11 / Python 3.12.14; Windows also ran the synthetic status CLI. Snapshot SHA-256: `c12ac4b309ff7bbe74b0813809a0cf30531305af8a85ad11ddaf96f2a2206fea`.
-- **New offline coverage:** source/VRR planning and readback, USB-C choices, real-signal HDR dimming decisions, and fresh independent picture-profile readback verification. Cloud workspace regression at this checkpoint: 142 tests passed. No physical confirmation yet.
-- **Pending:** full pairing and write integration, feature UI and live validation. No monitor has been contacted. Upstream physical baseline is 27U 2026 / firmware 1.0.1.33; 2025 is separate read-only identification. Rust and Windows native work are still gated on complete Python parity.
+## Run the current checkpoint
+
+- `python -m unittest discover -s tests` runs offline tests without a monitor.
+- `python -m redmi_monitor.gpro_demo status --json` uses only an in-memory mock Agent. Output is synthetic.
+- `python -m redmi_monitor.gpro_inspect --help` documents the read-only one-shot inspection for an explicitly supplied, already paired LAN endpoint. It does not discover, provision, poll or write. No real endpoint has been tried in this migration.
+
+## Implemented and observed
+
+| Surface | Verified milestone |
+| --- | --- |
+| Agent and device identity | Offline v3 authenticated reads, capability gating, optional field handling, stale-session isolation, model identification and artifact/pairing decisions. |
+| Display and sound | Offline input/VRR, USB-C, picture/HDR, gaming, audio/EQ and lighting plans; read-only refresh and typed decode. Picture and audio transactions exercised with in-memory acknowledgments and independent readback, including stale/mismatched/incomplete cases. |
+| Profiles and host behavior | Offline profile storage and timed restore decisions, brightness curves and sync policy, HDR dimming memory, shortcut configuration/routing, update availability policy and log formatting. |
+| Cross-platform | Cloud suite passed 176 tests for the snapshot reviewed at this checkpoint. The earlier identical 120-test snapshot passed on cloud and native Windows 11 / Python 3.12.14, as did its simulated CLI launch. Archive SHA-256 `c12ac4b309ff7bbe74b0813809a0cf30531305af8a85ad11ddaf96f2a2206fea`. |
+| Wine | Wine 10.0 installed to a private cloud workspace; local socket restrictions prevented actual Windows console/GUI execution. |
+
+## Remaining gates
+
+Real device pairing/application, full interface and host-service integration, and compatible physical readback/visible-effects verification remain incomplete. Upstream hardware baseline is 27U 2026 / firmware 1.0.1.33. Model recognition of 27U 2025 is read-only and is not an acceptance substitute. Rust and native Windows integration remain on hold until complete Python parity.
