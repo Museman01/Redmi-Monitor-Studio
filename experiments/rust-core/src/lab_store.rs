@@ -1,9 +1,13 @@
 //! Durable virtual rules only; no physical endpoints, journal or execution state.
 use crate::lab::{Lab, Request, Trigger, MAX_RULE_DOCUMENT_BYTES};
 use serde_json::Value;
-use std::{fs::{self, File}, io::{Read, Write}, path::{Path, PathBuf}};
+use std::{fs::{self, File}, io::{Read, Write}, path::{Path, PathBuf}, time::{Duration, Instant}};
 
-pub struct LabStore { lab: Lab, path: PathBuf, warning: Option<String> }
+pub struct LabStore {
+    lab: Lab, path: PathBuf, warning: Option<String>,
+    host_event: Option<(Trigger, Instant)>,
+}
+const HOST_EVENT_LIFETIME: Duration=Duration::from_secs(45);
 
 fn load(path: &Path) -> Result<Option<String>, String> {
     let file = match File::open(path) {
@@ -34,11 +38,22 @@ impl LabStore {
             Ok(None) => None,
             Err(e) => Some(e),
         };
-        Self { lab, path, warning }
+        Self { lab, path, warning, host_event: None }
     }
     /// No configuration write and no full snapshot allocation.
     pub fn dispatch_event(&mut self, event: Trigger) -> Result<usize, String> {
-        self.lab.dispatch_event(event)
+        let dispatched = self.lab.dispatch_event(event.clone())?;
+        // Only direct calls by native Windows observers enter this path.
+        // IPC Request::Dispatch executes inside Lab, not here.
+        self.host_event = Some((event, Instant::now()));
+        Ok(dispatched)
+    }
+    pub fn clear_host_event(&mut self) { self.host_event = None; }
+    pub fn host_actions(&self, target: &str) -> Result<Value, String> {
+        let (event, at) = self.host_event.as_ref().ok_or("还没有近期的 Windows 触发事件。")?;
+        if at.elapsed() >= HOST_EVENT_LIFETIME { return Err("Windows 触发事件已过期。".into()); }
+        let actions = self.lab.selected_actions(event, target)?;
+        Ok(serde_json::json!({"trigger":event,"actions":actions}))
     }
     pub fn execute(&mut self, request: Request) -> Result<Value, String> {
         let changes_rules = matches!(&request, Request::PutRule { .. } | Request::DeleteRule { .. } |
@@ -50,6 +65,7 @@ impl LabStore {
             staged.execute(request.clone())?;
             save(&self.path, &staged.rules_document()?)?;
             self.warning = None;
+            self.clear_host_event();
         }
         let mut snapshot = self.lab.execute(request)?;
         snapshot["storageWarning"] = serde_json::json!(self.warning);
@@ -66,6 +82,34 @@ mod tests {
     fn put() -> Value {
         json!({"op":"put_rule","rule":{"id":"hdr","target":"virtual-2025","enabled":true,"priority":10,
             "trigger":{"kind":"hdr","value":true},"action":{"kind":"backlight","value":85}}})
+    }
+    #[test]
+    fn recent_real_event_plans_winning_rules_only_and_never_replays_virtual_injections() {
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = LabStore::open(dir.path().join("rules.json"));
+        run(&mut s, put()).unwrap();
+        let mut tie = put();
+        tie["rule"]["id"] = json!("late");
+        tie["rule"]["action"]["value"] = json!(72);
+        run(&mut s,tie).unwrap();
+        let mut other = put();
+        other["rule"]["id"] = json!("other");
+        other["rule"]["target"] = json!("virtual-2026");
+        other["rule"]["priority"] = json!(100);
+        run(&mut s,other).unwrap();
+        run(&mut s,json!({"op":"dispatch","event":{"kind":"hdr","value":true}})).unwrap();
+        assert!(s.host_actions("virtual-2025").is_err());
+        s.dispatch_event(Trigger::Hdr(true)).unwrap();
+        assert_eq!(s.host_actions("virtual-2025").unwrap()["actions"],
+            json!([{"id":"hdr","action":{"kind":"backlight","value":85}}]));
+        assert_eq!(s.host_actions("virtual-2026").unwrap()["actions"][0]["id"],"other");
+        assert!(s.host_actions("unknown").is_err());
+        s.host_event.as_mut().unwrap().1 -= Duration::from_secs(46);
+        assert!(s.host_actions("virtual-2025").is_err());
+        s.dispatch_event(Trigger::Hdr(true)).unwrap();
+        run(&mut s,put()).unwrap();
+        assert!(s.host_actions("virtual-2025").is_err());
     }
     #[test]
     fn restart_restores_rules_without_replay() {

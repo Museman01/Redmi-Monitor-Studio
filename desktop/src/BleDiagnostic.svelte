@@ -6,6 +6,8 @@
   import type {BleObservation as State,ControlRange as Range,BleChange as Change} from './control'
   import {captureLivePreset, livePresetKey, planLivePreset, readLivePresets} from './live-presets'
   import type {LivePreset} from './live-presets'
+  import {stageHostPlan} from './live-rules'
+  import type {HostPlan} from './live-rules'
   let {disabled=false}: {disabled?:boolean}=$props()
   let candidates=$state<Candidate[]|null>(null)
   let selected=$state('')
@@ -22,6 +24,37 @@
   const sources=$derived(result?availableBleSources(result):[])
   let controlConfirmed=$state(false)
   let notice=$state('')
+  let ruleGroup=$state('')
+  let ruleStatus=$state('')
+  let ruleSummary=$state('')
+  function formatTrigger(t:HostPlan['trigger']):string{
+    if(t.kind==='hdr')return t.value?'Windows HDR 开启':'Windows HDR 关闭'
+    if(t.kind==='foreground_app')return '前台应用 '+t.value
+    return '本地时间 '+String(Math.floor(t.value/60)).padStart(2,'0')+':'+String(t.value%60).padStart(2,'0')
+  }
+  async function loadRules(){
+    if(!result||!experimental||busy||disabled||!ruleGroup)return
+    const target=ruleGroup
+    const prior=result
+    controlConfirmed=false;busy=true;ruleStatus='';ruleSummary=''
+    try{
+      const plan=await invoke<HostPlan>('plan_current_rule_event',{target})
+      if(result!==prior||target!==ruleGroup||!experimental||disabled)return
+      const planned=stageHostPlan(plan,prior)
+      syncValues()
+      for(const c of planned){
+        if(c.kind==='backlight')backlight=c.value
+        if(c.kind==='volume')volume=c.value
+        if(c.kind==='source')source=c.value
+      }
+      ruleSummary=formatTrigger(plan.trigger)+(plan.actions.length?' · '+plan.actions.map(r=>r.id).join('、'):'')
+      ruleStatus=planned.length?'已载入待确认的更改，未写入设备。':
+        plan.actions.length?'设备已经是规则要求的状态。':'此次 Windows 事件没有匹配此规则组。'
+    }catch(e){
+      if(result===prior)syncValues()
+      ruleStatus=e instanceof Error?e.message:String(e)
+    }finally{busy=false}
+  }
   function loadPresets(): {presets:LivePreset[]; error:string} {
     try{return {presets:readLivePresets(localStorage.getItem(livePresetKey)),error:''}}
     catch{return {presets:[],error:'真机预设无法读取，未覆盖原文件。'}}
@@ -66,7 +99,7 @@
   const mixedMute=$derived(changes.length>1&&changes.some(c=>c.kind==='mute'))
   const validChange=$derived(result!==null&&changes.length>0&&!mixedSource&&!mixedMute&&(result.capabilities.backlight===null||valid(backlight,result.capabilities.backlight))&&(result.capabilities.volume===null||valid(volume,result.capabilities.volume)))
   function syncValues(){backlight=result?.backlight??undefined;volume=result?.volume??undefined;muted=result?.muted??undefined;source=result?.source??undefined;controlConfirmed=false}
-  function resetControl(){experimental=false;backlight=undefined;volume=undefined;muted=undefined;source=undefined;controlConfirmed=false;notice=''}
+  function resetControl(){ruleGroup='';ruleStatus='';ruleSummary='';experimental=false;backlight=undefined;volume=undefined;muted=undefined;source=undefined;controlConfirmed=false;notice=''}
   async function scan(){
     if(!native||busy||disabled)return
     busy=true;error='';result=null;selected='';token='';authorized=false;candidates=null;resetControl()
@@ -137,6 +170,19 @@
     {#if result.capabilities.backlight!==null||result.capabilities.volume!==null||result.capabilities.mute===true||sources.length>0}
       <label class="mode-switch"><input type="checkbox" class="toggle" bind:checked={experimental} disabled={busy||disabled} onchange={syncValues}/> 允许控制</label>
       {#if experimental}
+        <details class="extra">
+          <summary>使用最近的 Windows 规则触发</summary>
+          <p class="hint">先在模拟模式的自动化页编辑规则、开启 Windows 监听。这里的规则组不是设备；请选择要应用到当前已确认蓝牙设备的规则组。模拟触发不会出现在这里。</p>
+          <label for="ble-live-rule-group">规则组</label>
+          <select id="ble-live-rule-group" bind:value={ruleGroup} disabled={busy||disabled} onchange={()=>{ruleStatus='';ruleSummary='';syncValues()}}>
+            <option value="">请选择规则组</option>
+            <option value="virtual-2025">模拟显示器 1 的规则</option>
+            <option value="virtual-2026">模拟显示器 2 的规则</option>
+          </select>
+          <button disabled={!ruleGroup||busy||disabled} onclick={loadRules}>载入触发规则</button>
+          {#if ruleSummary}<p class="hint">{ruleSummary}</p>{/if}
+          {#if ruleStatus}<p class="hint" aria-live="polite">{ruleStatus}</p>{/if}
+        </details>
         <form class="connect" onsubmit={e=>{e.preventDefault();void apply()}}>
           {#if result.capabilities.backlight!==null}
             <div class="control-row"><label for="ble-backlight">背光</label><input id="ble-backlight" type="range" min={result.capabilities.backlight.min} max={result.capabilities.backlight.max} step={result.capabilities.backlight.step} bind:value={backlight} style:--progress={progress(backlight,result.capabilities.backlight)} disabled={busy||disabled} oninput={()=>controlConfirmed=false}/><output for="ble-backlight">{backlight}%</output></div>
