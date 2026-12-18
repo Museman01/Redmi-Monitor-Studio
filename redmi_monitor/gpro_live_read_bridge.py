@@ -122,13 +122,18 @@ class LiveReadBridge:
             except RuntimeError:
                 pass  # Worker already finished.
 
+    def _superseded(self, req: _Request) -> bool:
+        return req.generation != self._generation or (
+            req.action == "page" and req.revision != self._revision
+        )
+
     def _notify(self) -> None:
         if self._wake is not None:
             self._wake.set()
         current = self._active_request
         if self._active is not None and (
             self._closing.is_set() or (
-                current is not None and current.generation != self._generation
+                current is not None and self._superseded(current)
                 and current.action != "disconnect" and not self._retiring_owner
             )
         ):
@@ -176,7 +181,7 @@ class LiveReadBridge:
                 try:
                     await self._active
                 except asyncio.CancelledError:
-                    if not self._closing.is_set() and req.generation == self._generation:
+                    if not self._closing.is_set() and not self._superseded(req):
                         raise
                 finally:
                     self._active = None

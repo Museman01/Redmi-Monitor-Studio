@@ -231,3 +231,19 @@ class LiveReadStackTests(unittest.TestCase):
         recovered = self.reply(bridge).state.page
         self.assertEqual(recovered.values["dap_dialogue_enhance"], 1)
         self.assertNotIn("sound_effect", recovered.unavailable)
+
+    def test_new_page_does_not_wait_for_superseded_read_on_same_session(self):
+        peers = []
+        bridge = self.bridge(**{A: self.peer_factory(peers, block=True)})
+        generation, _ = bridge.connect(A, 39876, PAIR)
+        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
+        bridge.request("picture")
+        self.assertTrue(peers[0].started.wait(2))
+        stamp = bridge.request("audio")
+        result = self.reply(bridge)
+        self.assertEqual((result.generation, result.revision), stamp)
+        self.assertEqual(result.generation, generation)
+        self.assertEqual(result.state.selected, "audio")
+        self.assertEqual(result.state.page.values["volume"], 42)
+        self.assertEqual(len(peers), 1)
+        self.assertFalse(peers[0].closed.is_set())

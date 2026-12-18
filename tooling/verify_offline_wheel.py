@@ -177,6 +177,35 @@ removal = local_command(restored_header + ["preview-remove", "p1"])
 if (removal.get("dry_run") is not True or removal["remove_rule_ids"] != ["r1"]
         or restored.read_bytes() != before_remove_preview):
     raise SystemExit("installed removal preview did not preserve the selected local file")
+before_rule_explanation = restored.read_bytes()
+explanation = local_command(restored_header + ["rule-at", "03:00", "--profile", "p2"])
+if (explanation.get("dry_run") is not True or explanation.get("winning_rule_id") != "r1"
+        or explanation.get("selected_profile_wins") is not False
+        or explanation.get("selected_profile_rules") != [
+            {"rule_id": "r2", "priority": 1, "status": "shadowed_by_later_rule"}]
+        or restored.read_bytes() != before_rule_explanation):
+    raise SystemExit("installed rule explanation did not report override without mutating data")
+
+release_path = Path.cwd() / "fixture-latest.json"
+release_bytes = json.dumps({
+    "schema_version": 1, "version": "2.0.0", "tag_name": "v2.0.0", "title": "Fixture release",
+    "body": "Local synthetic manifest",
+    "html_url": "https://github.com/silence1422/GProCopilot/releases/tag/v2.0.0",
+    "download_url": "https://github.com/silence1422/GProCopilot/releases/download/v2.0.0/fixture.dmg",
+}).encode("ascii")
+release_path.write_bytes(release_bytes)
+manual_release = local_command(["update-check", "--manifest", str(release_path),
+                                "--current-version", "1.0.6", "--now", "100000"])
+absent_manifest = Path.cwd() / "nonexistent-fixture-manifest.json"
+skipped_release = local_command(["update-check", "--manifest", str(absent_manifest),
+                                 "--current-version", "1.0.6", "--automatic",
+                                 "--rate-limit-until", "100001", "--now", "100000"])
+if (manual_release.get("channel") != "upstream_macos_metadata"
+        or manual_release.get("status") != "available" or manual_release.get("offline") is not True
+        or manual_release.get("asset_has_eligible_metadata") is not False
+        or skipped_release.get("reason") != "rate_limit" or skipped_release.get("checked") is not False
+        or absent_manifest.exists() or release_path.read_bytes() != release_bytes):
+    raise SystemExit("installed update preview did not honor offline policy and read-only inputs")
 if local_command(pref_header + ["set", "--theme", "dark"])["theme"] != "dark":
     raise SystemExit("failed saving an installed preference")
 if local_command(pref_header + ["show"])["theme"] != "dark":
@@ -190,7 +219,8 @@ print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": 
                   "installed_local_view": True, "installed_rule_priority": True,
                   "installed_profile_setting_edit": True,
                   "installed_profile_batch_edit": True, "installed_shortcut_draft": True,
-                  "installed_saved_profile_plan": True, "installed_remove_preview": True}))
+                  "installed_saved_profile_plan": True, "installed_remove_preview": True,
+                  "installed_rule_explanation": True, "installed_local_update_check": True}))
 """
 
 
