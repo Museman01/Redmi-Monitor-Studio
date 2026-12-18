@@ -32,7 +32,7 @@ The installed launcher includes `gpro-copilot profiles` for durable local profil
 
 | Task | Installed command | Verified result |
 | --- | --- | --- |
-| Verify or install the preview ZIP | `python install_offline_preview.py --verify-only` or `python install_offline_preview.py --target gpro-env` | Checks the included wheel, installs into a new environment without an index, and runs an in-memory self-check. Verified on Linux cloud only. |
+| Verify or install the preview ZIP | `python install_offline_preview.py --verify-only` or `python install_offline_preview.py --target gpro-env` | Verify-only checks the checksum without running the wheel. Install mode checks it, installs without an index, and runs an in-memory self-check. Verified on Linux cloud only. |
 | Review sample behavior without a monitor | `gpro-copilot demo --headless`, `gpro-copilot exercise all` | User-facing fixture outputs. The seven scripted cases cover both success and observable rejection; none are device runs. |
 | Edit saved picture settings | `gpro-copilot profiles --file FILE set-setting PROFILE_ID brightness 0` | Records only the selected setting; installed comparison rechecks the result and confirms rule priority is unchanged. |
 | Inspect local schedules | `gpro-copilot local-view --file FILE --headless`, `gpro-copilot rule-day --file FILE --day YYYY-MM-DD` | Reads explicitly selected local data. Priority can be changed and rechecked locally. Add `--assume-starting-profile ID` to preview one nominal day's apply/restore intents without running them. |
