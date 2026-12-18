@@ -42,3 +42,42 @@ class LocalViewTests(unittest.TestCase):
             path.write_bytes(b"broken")
             self.assertEqual(main(args), 2)
             self.assertEqual(path.read_bytes(), b"broken")
+
+    def test_selected_file_removed_or_replaced_during_open_is_rejected(self):
+        import os
+        from redmi_monitor.gpro_local_view import inspect_local
+        original_open = os.open
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp, "profiles.json")
+            other = Path(tmp, "other.json")
+            payload = b'{"profiles":[],"rules":[],"applicationIncomplete":false}'
+            other.write_bytes(payload)
+            for kind in ("removed", "symlink", "replaced"):
+                with self.subTest(kind=kind):
+                    path.unlink(missing_ok=True)
+                    path.write_bytes(payload)
+                    replacement = Path(tmp, "replacement.json")
+                    replacement.write_bytes(payload)
+
+                    def change(selected, flags):
+                        if kind == "removed":
+                            path.unlink()
+                        elif kind == "symlink":
+                            path.unlink()
+                            path.symlink_to(other)
+                        else:
+                            replacement.replace(path)
+                        return original_open(selected, flags)
+
+                    with patch("redmi_monitor.gpro_profile_store.os.open", side_effect=change):
+                        with self.assertRaises(ValueError):
+                            inspect_local(path)
+            self.assertEqual(other.read_bytes(), payload)
+
+    def test_mixed_separator_unc_is_rejected_before_open(self):
+        import argparse
+        from redmi_monitor.gpro_local_path import local_path
+        for value in (r"/\server\share\profiles.json", r"\/server/share/profiles.json",
+                      r"\\server\share\profiles.json", "//server/share/profiles.json"):
+            with self.subTest(value=value), self.assertRaises(argparse.ArgumentTypeError):
+                local_path(value)

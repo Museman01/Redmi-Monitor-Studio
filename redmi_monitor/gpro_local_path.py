@@ -5,7 +5,7 @@ import stat
 
 
 def local_path(value: str) -> Path:
-    if value.startswith(("//", "\\\\")) or "://" in value:
+    if value.replace(chr(92), "/").startswith("//") or "://" in value:
         raise argparse.ArgumentTypeError("an explicit local file path is required")
     return Path(value)
 
