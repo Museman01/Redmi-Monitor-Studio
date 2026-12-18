@@ -35,16 +35,23 @@ def reply_view(reply: Reply) -> tuple[str, bool, dict[str, object], tuple[str, .
             dict(state.page.values), state.page.unavailable)
 
 
-def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False) -> None:
+def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke: bool = False) -> None:
     import tkinter as tk
     from tkinter import ttk
 
     root = tk.Tk()
-    if smoke:
+    if smoke or fixture_smoke:
         root.withdraw()
     root.title("Redmi Monitor Studio · 已配对显示器只读")
     root.minsize(720, 470)
+    if fixture_smoke:
+        from .gpro_live_read_fixture import (
+            _FIXTURE_ADDRESS, _FIXTURE_CREDENTIALS, _FIXTURE_PORT, fixture_bridge,
+        )
+        bridge_factory = fixture_bridge
     bridge = bridge_factory()
+    smoke_stage = "connect"
+    smoke_error: str | None = None
     closing = False
     connected = False
     target_input = ttk.Frame(root, padding=12)
@@ -122,6 +129,7 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False) -> None:
     refresh.pack(side="left", padx=8)
 
     def poll() -> None:
+        nonlocal smoke_stage, smoke_error
         if closing:
             if bridge.stopped:
                 root.destroy()
@@ -144,6 +152,28 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False) -> None:
                 if ready and reply.action == "connect":
                     page.set(PAGES["overview"])
                     request()
+                if fixture_smoke:
+                    if reply.error or (reply.state and reply.state.error):
+                        smoke_error = "synthetic workflow returned an error"
+                        shutdown()
+                    elif reply.action == "page" and smoke_stage == "connect":
+                        if values.get("input_source") != 29:
+                            smoke_error = "synthetic overview did not reach the form"
+                            shutdown()
+                        else:
+                            smoke_stage = "audio"
+                            page.set(PAGES["audio"])
+                            request()
+                    elif reply.action == "page" and smoke_stage == "audio":
+                        if values.get("volume") != 42 or values.get("muted") is not False:
+                            smoke_error = "synthetic audio did not reach the form"
+                            shutdown()
+                        else:
+                            smoke_stage = "disconnect"
+                            disconnect()
+                    elif reply.action == "disconnect" and smoke_stage == "disconnect":
+                        smoke_stage = "done"
+                        shutdown()
         root.after(30, poll)
 
     def shutdown() -> None:
@@ -163,9 +193,27 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False) -> None:
 
     root.protocol("WM_DELETE_WINDOW", shutdown)
     root.after(0, poll)
-    if smoke:
+    if fixture_smoke:
+        address.set(_FIXTURE_ADDRESS)
+        port.set(str(_FIXTURE_PORT))
+        identity.set(_FIXTURE_CREDENTIALS.device_id)
+        token.set(_FIXTURE_CREDENTIALS.token)
+        root.after(0, open_pairing)
+
+        def fixture_deadline() -> None:
+            nonlocal smoke_error
+            if smoke_stage != "done":
+                smoke_error = "synthetic workflow timed out"
+                shutdown()
+
+        root.after(5000, fixture_deadline)
+    elif smoke:
         root.after(0, shutdown)
     root.mainloop()
+    if fixture_smoke:
+        if smoke_error or smoke_stage != "done" or not bridge.stopped:
+            raise RuntimeError(smoke_error or "synthetic workflow did not finish")
+        print("Tk live-read form fixture passed: pair, overview, audio, disconnect (no network)")
     if smoke:
         if not bridge.stopped:
             raise RuntimeError("offline live-read form did not close the idle worker")
@@ -174,9 +222,11 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--smoke", action="store_true", help="open hidden and close with no connection")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--smoke", action="store_true", help="open hidden and close with no connection")
+    mode.add_argument("--smoke-fixture", action="store_true", help="run hidden with a strictly in-memory Agent")
     args = parser.parse_args(argv)
-    run_tk(smoke=args.smoke)
+    run_tk(smoke=args.smoke, fixture_smoke=args.smoke_fixture)
     return 0
 
 

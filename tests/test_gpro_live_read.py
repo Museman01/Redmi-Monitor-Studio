@@ -26,3 +26,35 @@ class LiveReadPresenterTests(unittest.TestCase):
             desc, _, values, _ = reply_view(Reply(2, 9, "page", state, error))
             self.assertEqual(values, {})
             self.assertNotIn("SECRET", desc)
+
+
+class LiveReadIntegratedFixtureTests(unittest.TestCase):
+    def test_real_agent_stack_on_injected_fixture_without_socket(self):
+        import time
+        from unittest.mock import patch
+        from redmi_monitor.gpro_live_read_fixture import (
+            _FIXTURE_ADDRESS, _FIXTURE_CREDENTIALS, _FIXTURE_PORT, fixture_bridge,
+        )
+
+        def wait(bridge):
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                if replies := bridge.poll():
+                    return replies[-1]
+                time.sleep(.005)
+            self.fail("fixture bridge did not respond")
+
+        with patch("asyncio.open_connection", side_effect=AssertionError("no live transport")):
+            bridge = fixture_bridge()
+            try:
+                bridge.connect(_FIXTURE_ADDRESS, _FIXTURE_PORT, _FIXTURE_CREDENTIALS)
+                self.assertTrue(reply_view(wait(bridge))[1])
+                bridge.request("overview")
+                self.assertEqual(reply_view(wait(bridge))[2]["input_source"], 29)
+                bridge.request("audio")
+                self.assertEqual(reply_view(wait(bridge))[2]["volume"], 42)
+                bridge.disconnect()
+                self.assertEqual(reply_view(wait(bridge))[1:3], (False, {}))
+            finally:
+                bridge.close()
+                self.assertTrue(bridge.wait_closed(2))
