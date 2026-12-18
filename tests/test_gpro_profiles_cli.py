@@ -289,6 +289,68 @@ class LocalProfilesTests(unittest.TestCase):
         self.assertNotIn("previousProfileID", after["session"])
         self.assertEqual([row["id"] for row in after["rules"]], ["r2"])
 
+    def test_rule_at_selected_profile_explains_overlap_and_never_writes(self):
+        import subprocess
+        import sys
+        self.assertEqual(self.cli("import", "p1", "One", str(self.source))[0], 0)
+        self.assertEqual(self.cli("import", "p2", "Two", str(self.source))[0], 0)
+        for rule, target, start, end in (("night", "p1", "22:00", "06:00"),
+                                         ("morning", "p1", "07:00", "08:00"),
+                                         ("off", "p1", "22:00", "06:00"),
+                                         ("later", "p2", "23:00", "01:00")):
+            self.assertEqual(self.cli("save-rule", rule, target, start, end)[0], 0)
+        self.assertEqual(self.cli("disable-rule", "off")[0], 0)
+        original = self.path.read_bytes()
+        result = subprocess.run([sys.executable, "-m", "redmi_monitor.gpro_start", "profiles",
+                                 "--file", str(self.path), "rule-at", "00:30", "--profile", "p1"],
+                                capture_output=True, check=True)
+        data = json.loads(result.stdout)
+        self.assertFalse(data["selected_profile_wins"])
+        self.assertEqual(data["winning_rule_id"], "later")
+        self.assertEqual(data["selected_profile_rules"], [
+            {"rule_id": "night", "priority": 1, "status": "shadowed_by_later_rule"},
+            {"rule_id": "morning", "priority": 2, "status": "outside_window"},
+            {"rule_id": "off", "priority": 3, "status": "disabled"}])
+        self.assertTrue(self.cli("rule-at", "05:00", "--profile", "p1")[1]["selected_profile_wins"])
+        unmatched = self.cli("rule-at", "09:00", "--profile", "p1")[1]
+        self.assertIsNone(unmatched["winning_rule_id"])
+        self.assertIsNone(unmatched["winning_profile_id"])
+        self.assertFalse(unmatched["selected_profile_wins"])
+        self.assertEqual(self.cli("rule-at", "05:00", "--profile", "missing"), (2, None))
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_rule_explanation_rejects_duplicate_rules_or_orphan_winner(self):
+        self.assertEqual(self.cli("import", "p1", "One", str(self.source))[0], 0)
+        self.assertEqual(self.cli("save-rule", "r1", "p1", "22:00", "06:00")[0], 0)
+        original = self.path.read_bytes()
+        for invalid in ("duplicate_rule", "orphan_winner"):
+            with self.subTest(invalid=invalid):
+                config = json.loads(original)
+                if invalid == "duplicate_rule":
+                    config["rules"].append(config["rules"][0].copy())
+                else:
+                    config["rules"][0]["profileID"] = "unknown"
+                self.path.write_text(json.dumps(config), encoding="utf-8")
+                before = self.path.read_bytes()
+                self.assertEqual(self.cli("rule-at", "00:30", "--profile", "p1"), (2, None))
+                self.assertEqual(self.path.read_bytes(), before)
+
+    def test_rule_explanation_bounds_ascii_json_with_windows_line_ending(self):
+        from redmi_monitor.gpro_automation_view import ProfileError
+        from redmi_monitor.gpro_profiles_cli import _explain_profile_at
+
+        rule = {"id": "夜", "profileID": "p1", "enabled": False,
+                "window": {"startMinute": 1, "endMinute": 2}}
+        config = {"profiles": [{"id": "p1"}], "rules": [rule]}
+        short = _explain_profile_at(config, None, "p1", 0)
+        self.assertIn(r"\u591c", short)
+        rule["id"] += "a" * (64 * 1024 - len("\r\n") - len(short))
+        exact = _explain_profile_at(config, None, "p1", 0)
+        self.assertEqual(len((exact + "\r\n").encode("ascii")), 64 * 1024)
+        rule["id"] += "a"
+        with self.assertRaisesRegex(ProfileError, "exceeds 64 KiB"):
+            _explain_profile_at(config, None, "p1", 0)
+
     def test_existing_symlink_is_refused_before_opening_target(self):
         self.path.symlink_to(self.source)
         before = self.source.read_bytes()

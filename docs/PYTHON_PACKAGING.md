@@ -139,3 +139,14 @@ To see which local rules and session markers a profile removal would affect with
 `gpro-copilot profiles --file profiles.json preview-remove PROFILE_ID`.
 
 Both preview and deletion reject ambiguous duplicate profile IDs rather than choosing or deleting multiple rows.
+
+To explain whether a saved profile's rules would win at a clock time, without
+running them or modifying the profile file:
+
+```sh
+gpro-copilot profiles --file profiles.json rule-at 00:30 --profile PROFILE_ID
+```
+
+Priority follows saved order: a later matching rule wins. The explanation
+distinguishes disabled rules, rules outside the window, and rules shadowed by
+a higher-priority match.

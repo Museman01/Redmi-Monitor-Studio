@@ -121,6 +121,15 @@ class CodecTests(unittest.TestCase):
         self.assertEqual(snapshot.eq_levels, (-5, -3, 2, 2, -2))
         self.assertEqual(snapshot.audio_output_device, AudioOutputDevice.HDMI_EARC)
 
+    def test_basic_state_admits_real_endpoints_and_rejects_wrong_types(self):
+        for volume, backlight in ((0, 1), (100, 100)):
+            self.assertEqual(
+                Codec.decode_state(DeviceState(volume, False, backlight, True)),
+                {F.VOLUME: volume, F.BACKLIGHT: backlight, F.MUTED: False,
+                 F.IS_DESKTOP_SOURCE: True})
+        self.assertEqual(Codec.decode_state(DeviceState(-1, 1, 101, "true")), {})
+        self.assertEqual(Codec.decode_state(DeviceState(True, "false", True, 0)), {})
+
     def test_capabilities_match_wire_flags_and_never_do_io(self):
         calls = []
 

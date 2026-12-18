@@ -191,3 +191,15 @@ class LiveReadStackTests(unittest.TestCase):
         self.assertFalse(any(control.enabled for control in page.view.controls))
         self.assertEqual([cmd for kind, cmd, _ in peers[0].frames if kind == "req"],
                          ["state", "soundEffectGet"])
+
+    def test_invalid_basic_state_cannot_override_valid_overview_mirror(self):
+        peers = []
+        bridge = self.bridge(**{A: self.peer_factory(peers)})
+        bridge.connect(A, 39876, PAIR)
+        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
+        with patch("redmi_monitor.gpro_demo._STATE", {"volume": 999, "muted": False, "backlight": 0}):
+            bridge.request("overview")
+            page = self.reply(bridge).state.page
+            self.assertEqual(page.values["backlight"], 31)
+            self.assertNotIn("volume", page.values)
+            self.assertIs(page.values["muted"], False)
