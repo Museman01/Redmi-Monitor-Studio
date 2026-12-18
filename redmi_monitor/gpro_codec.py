@@ -453,14 +453,20 @@ class MonitorCodec:
 
     @staticmethod
     def decode_audio(state: SoundEffectState) -> Updates:
-        values = {
+        # DAP sliders use 0–10; EQ gains use -10–10 in v1.0.6. Unknown
+        # readings are omitted, not clamped into apparently verified values.
+        values: Updates = {
             F.SOUND_MODE: state.active_mode_id,
             F.AUDIO_OUTPUT_DEVICE: state.output_device,
-            F.DAP_SURROUND: state.surround,
-            F.DAP_DIALOGUE_ENHANCE: state.dialogue_enhance,
-            F.DAP_BASS_ENHANCE: state.bass_enhance,
         }
-        values.update(zip(_EQ_FIELDS, state.eq_levels))
+        values.update({field: value for field, value in (
+            (F.DAP_SURROUND, state.surround),
+            (F.DAP_DIALOGUE_ENHANCE, state.dialogue_enhance),
+            (F.DAP_BASS_ENHANCE, state.bass_enhance),
+        ) if type(value) is int and 0 <= value <= 10})
+        if len(state.eq_levels) == len(_EQ_FIELDS):
+            values.update({field: value for field, value in zip(_EQ_FIELDS, state.eq_levels)
+                           if type(value) is int and -10 <= value <= 10})
         return values
 
     @staticmethod
