@@ -79,6 +79,17 @@ async fn step_lan_volume(ip: String, name: String, expected: u64, up: bool, conf
 }
 
 #[tauri::command]
+async fn target_lan_volume(ip:String,name:String,expected:u64,target:u64,confirmed:bool,
+  busy:tauri::State<'_,DeviceBusy>)->Result<redmi_wire_core::lan_remote::VolumeTarget,String>{
+    if !confirmed{return Err("请确认目标设备和音量。".into());}
+    let _guard=device_guard(busy.inner())?;
+    let epoch=lifecycle::epoch();
+    tauri::async_runtime::spawn_blocking(move||{
+        redmi_wire_core::lan_remote::set_volume_target(&ip,&name,expected,target,||lifecycle::unchanged(epoch))
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
 async fn discover_adb(busy:tauri::State<'_,DeviceBusy>) -> Result<Value, String> {
     let _guard=device_guard(busy.inner())?;
     tauri::async_runtime::spawn_blocking(|| {
@@ -367,7 +378,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, plan_current_rule_event, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
+        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, target_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, plan_current_rule_event, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }
