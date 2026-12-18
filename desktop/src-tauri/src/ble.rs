@@ -24,7 +24,7 @@ mod platform {
         platform::{Manager, Adapter, Peripheral}};
     use futures_util::{Stream, StreamExt, FutureExt};
     use redmi_wire_core::{encode, Command, MAX_COMMAND, SERVICE_UUID, COMMAND_UUID, RESPONSE_UUID,
-        control::{Backend, State}, gatt::{ReplyFrame,apply_numeric_batch,NumericError,BLE_SOURCE_TARGETS}, session::{Exchange, Session}};
+        control::{Backend, State}, gatt::{ReplyFrame,apply_numeric_batch,NumericError,BLE_SOURCE_TARGETS,readback_origins}, session::{Exchange, Session}};
     use serde_json::json;
     use std::{future::Future, pin::Pin, sync::{Mutex,OnceLock}, time::{Duration,Instant}};
     use tokio::time::{sleep,timeout};
@@ -255,7 +255,7 @@ mod platform {
 
     fn state_json(state:State)->Value {
         json!({"source":state.source.map(|s|s as u8),"volume":state.volume,
-            "backlight":state.backlight,"muted":state.muted,
+            "backlight":state.backlight,"muted":state.muted,"evidence":readback_origins(state),
             "capabilities":{
                 "backlight":state.backlight.map(|_|json!({"min":1,"max":100,"step":1,"unit":"percent"})),
                 "volume":state.volume.map(|_|json!({"min":0,"max":100,"step":1,"unit":"percent"})),
@@ -306,7 +306,7 @@ mod platform {
                             NumericError::NotConfirmed=>"回读不一致".into(),
                             NumericError::Session(_)=>"通信失败".into(),
                         };
-                        format!("{parameter}：{reason}；此前确认 {} 项，请重新读取。",e.completed)
+                        format!("{parameter}：{reason}；此前有 {} 项设备回报匹配，不代表面板已生效；请重新读取。",e.completed)
                     })?,
                 };
                 Ok::<Value,String>(state_json(state))

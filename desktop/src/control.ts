@@ -10,6 +10,7 @@ export type BleObservation = {
   backlight: number | null
   muted: boolean | null
   capabilities: Record<NumericControl, ControlRange | null> & {mute?: boolean;sourceTargets?: number[]}
+  evidence?: Partial<Record<BleChange['kind'], 'firmware_saved' | 'android_audio' | null>>
   receipt: string
   receiptTtlSeconds: number
 }

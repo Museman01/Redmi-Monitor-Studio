@@ -244,7 +244,7 @@
       evidence=null
       const id = await applyControl({ transport: 'adb', connection: current, source: requestedSource, authorized: controlAuthorized })
       current.report = { ...current.report, source: { value: String(id) } }
-      message = '已切换到 '+sourceName(id)+'。'
+      message = '设备记录为 '+sourceName(id)+'，实际画面待确认。'
     } catch (e) {
       invalidate()
       error = String(e) + '。请重新连接。'

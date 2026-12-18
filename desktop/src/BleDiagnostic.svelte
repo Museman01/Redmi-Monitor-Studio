@@ -8,6 +8,7 @@
   import type {LivePreset} from './live-presets'
   import {stageHostPlan} from './live-rules'
   import type {HostPlan} from './live-rules'
+  import {bleBasis,bleReadback,bleUncertain,type BleEntry} from './ble-evidence'
   let {disabled=false}: {disabled?:boolean}=$props()
   let candidates=$state<Candidate[]|null>(null)
   let selected=$state('')
@@ -23,7 +24,12 @@
   let source=$state<number|undefined>(undefined)
   const sources=$derived(result?availableBleSources(result):[])
   let controlConfirmed=$state(false)
-  let notice=$state('')
+  let notice=$state.raw<BleEntry[]>([])
+  let liveJournal=$state.raw<Array<{id:number;entries:BleEntry[]}>>([])
+  let journalId=0
+  function log(entries:BleEntry[]){
+    liveJournal=[{id:++journalId,entries},...liveJournal].slice(0,16)
+  }
   let ruleGroup=$state('')
   let ruleStatus=$state('')
   let ruleSummary=$state('')
@@ -49,7 +55,7 @@
       }
       ruleSummary=formatTrigger(plan.trigger)+(plan.actions.length?' · '+plan.actions.map(r=>r.id).join('、'):'')
       ruleStatus=planned.length?'已载入待确认的更改，未写入设备。':
-        plan.actions.length?'设备已经是规则要求的状态。':'此次 Windows 事件没有匹配此规则组。'
+        plan.actions.length?'本次设备回报已与规则一致。':'此次 Windows 事件没有匹配此规则组。'
     }catch(e){
       if(result===prior)syncValues()
       ruleStatus=e instanceof Error?e.message:String(e)
@@ -72,7 +78,7 @@
       if(livePresets.length>=20)throw new Error('最多保存 20 个真机预设。')
       const next=[...livePresets,preset]
       localStorage.setItem(livePresetKey,JSON.stringify(next))
-      livePresets=next;livePresetName='';presetStatus='已保存设备读回的数值。'
+      livePresets=next;livePresetName='';presetStatus='已保存设备回报的数值。'
     }catch(e){presetStatus=e instanceof Error?e.message:'无法保存真机预设。'}
   }
   function stagePreset(preset:LivePreset){
@@ -82,7 +88,7 @@
       const planned=planLivePreset(preset,result)
       syncValues()
       for(const c of planned){if(c.kind==='backlight')backlight=c.value;else volume=c.value}
-      presetStatus=planned.length?'已载入待确认的更改，尚未写入。':'设备当前值已与预设一致。'
+      presetStatus=planned.length?'已载入待确认的更改，尚未写入。':'本次设备回报已与预设一致。'
     }catch(e){presetStatus=e instanceof Error?e.message:'无法载入真机预设。'}
   }
   function progress(value:number|undefined,range:Range):string{return ((value??range.min)-range.min)/Math.max(1,range.max-range.min)*100+'%'}
@@ -99,10 +105,10 @@
   const mixedMute=$derived(changes.length>1&&changes.some(c=>c.kind==='mute'))
   const validChange=$derived(result!==null&&changes.length>0&&!mixedSource&&!mixedMute&&(result.capabilities.backlight===null||valid(backlight,result.capabilities.backlight))&&(result.capabilities.volume===null||valid(volume,result.capabilities.volume)))
   function syncValues(){backlight=result?.backlight??undefined;volume=result?.volume??undefined;muted=result?.muted??undefined;source=result?.source??undefined;controlConfirmed=false}
-  function resetControl(){ruleGroup='';ruleStatus='';ruleSummary='';experimental=false;backlight=undefined;volume=undefined;muted=undefined;source=undefined;controlConfirmed=false;notice=''}
+  function resetControl(){ruleGroup='';ruleStatus='';ruleSummary='';experimental=false;backlight=undefined;volume=undefined;muted=undefined;source=undefined;controlConfirmed=false;notice=[]}
   async function scan(){
     if(!native||busy||disabled)return
-    busy=true;error='';result=null;selected='';token='';authorized=false;candidates=null;resetControl()
+    busy=true;error='';result=null;selected='';liveJournal=[];token='';authorized=false;candidates=null;resetControl()
     try{candidates=await invoke<Candidate[]>('scan_ble')}
     catch(e){error=String(e)}
     finally{busy=false}
@@ -121,13 +127,16 @@
     const observation=result
     const confirmed=controlConfirmed
     const secret=token
-    busy=true;error='';notice='';token='';authorized=false;controlConfirmed=false;result=null
+    busy=true;error='';notice=[];token='';authorized=false;controlConfirmed=false;result=null
     try{
-      result=await applyControl({transport:'ble',address:selected,token:secret,observation,changes:batch,confirmed})
+      const after=await applyControl({transport:'ble',address:selected,token:secret,observation,changes:batch,confirmed})
+      const entries=bleReadback(batch,after)
+      result=after
       syncValues()
-      notice=batch[0]?.kind==='source'?'设备已回报所选信号源，请确认画面。':'已应用。'
+      notice=entries
+      log(entries)
     }
-    catch(e){error=String(e);resetControl()}
+    catch(e){error=String(e);resetControl();log(bleUncertain(batch))}
     finally{busy=false}
   }
 </script>
@@ -140,7 +149,7 @@
     {:else}
       <form class="connect" onsubmit={e=>{e.preventDefault();void probe()}}>
         <label for="ble-target">设备</label>
-        <select id="ble-target" bind:value={selected} disabled={busy||disabled} onchange={()=>{token='';authorized=false;result=null;resetControl()}}><option value="">请选择</option>{#each candidates as c (c.address)}<option value={c.address}>{c.name} · {c.address}</option>{/each}</select>
+        <select id="ble-target" bind:value={selected} disabled={busy||disabled} onchange={()=>{token='';authorized=false;result=null;liveJournal=[];resetControl()}}><option value="">请选择</option>{#each candidates as c (c.address)}<option value={c.address}>{c.name} · {c.address}</option>{/each}</select>
         <label for="ble-token">连接令牌</label>
         <input id="ble-token" type="password" autocomplete="off" maxlength="113" required bind:value={token} disabled={busy||disabled}/>
         <label class="mode-switch"><input type="checkbox" class="toggle" bind:checked={authorized} disabled={busy||disabled}/> 确认设备</label>
@@ -150,12 +159,13 @@
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if result}
-    <dl class="diagnostics"><div><dt>设备记录的输入源</dt><dd>{result.source===null?'未知':sourceName(result.source)}</dd></div><div><dt>背光</dt><dd>{result.backlight??'未知'}{result.backlight===null?'':'%'}</dd></div><div><dt>音量</dt><dd>{result.volume??'未知'}{result.volume===null?'':'%'}</dd></div><div><dt>静音</dt><dd>{result.muted===null?'未知':result.muted?'是':'否'}</dd></div></dl>
+    <dl class="diagnostics"><div><dt>保存的输入源</dt><dd>{result.source===null?'未知':sourceName(result.source)}</dd></div><div><dt>保存的背光</dt><dd>{result.backlight??'未知'}{result.backlight===null?'':'%'}</dd></div><div><dt>音量</dt><dd>{result.volume??'未知'}{result.volume===null?'':'%'}</dd></div><div><dt>静音</dt><dd>{result.muted===null?'未知':result.muted?'是':'否'}</dd></div></dl>
+    <p class="hint">状态来自蓝牙设备回报。背光和输入源的记录不等于面板已经生效。{bleBasis('volume',result)==='android_audio'||bleBasis('mute',result)==='android_audio'?'音量／静音来自系统音频。':''}</p>
     <p class="hint">已断开</p>
     {#if result.capabilities.backlight!==null||result.capabilities.volume!==null||livePresets.length>0}
       <details class="extra">
         <summary>真机背光与音量预设</summary>
-        <p class="hint">仅保存刚读到的背光和音量。不包含模拟画质、HDR、输入源或静音。</p>
+        <p class="hint">保存蓝牙设备回报的背光和音量。不包含模拟画质、HDR、输入源或静音。</p>
         <form class="connect" onsubmit={e=>{e.preventDefault();savePreset()}}>
           <label for="live-preset-name">真机预设名称</label>
           <input id="live-preset-name" maxlength="24" bind:value={livePresetName} disabled={busy||disabled||presetStorageBlocked}/>
@@ -208,6 +218,17 @@
         </form>
       {/if}
     {/if}
-    {#if notice}<p class="hint" role="status">{notice}</p>{/if}
+    {#if notice.length}<p class="hint" role="status">{notice.map(entry=>entry.text).join(' ')}</p>{/if}
+  {/if}
+  {#if liveJournal.length}
+    <details class="extra" aria-label="本次蓝牙操作记录">
+      <summary>本次蓝牙操作记录</summary>
+      <p class="hint">只保留当前设备本次会话的最近 16 次操作，不保存令牌。</p>
+      <ol>
+        {#each liveJournal as row (row.id)}
+          <li>{row.entries.map(entry=>entry.text).join(' ')}</li>
+        {/each}
+      </ol>
+    </details>
   {/if}
 </section>
