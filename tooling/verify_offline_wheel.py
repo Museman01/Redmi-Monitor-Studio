@@ -93,6 +93,13 @@ if local_command(profile_header + ["rule-at", "03:00"]) != {
     "matched": True, "rule_id": "r1", "profile_id": "p1"
 }:
     raise SystemExit("installed local schedule preview disagreed after reloading")
+before = profile_file.read_bytes()
+day = local_command(["rule-day", "--file", str(profile_file), "--day", "2026-12-19"])
+if (day["dry_run"] is not True or day["matched_minutes"] != 450
+        or [(row["start"], row["end"], row["winner"]) for row in day["segments"]] != [
+            ("00:00", "06:00", "r1"), ("06:00", "22:30", None), ("22:30", "24:00", "r1")]
+        or before != profile_file.read_bytes()):
+    raise SystemExit("installed whole-day preview disagreed or modified the file")
 archive = Path.cwd() / "backup-profile.json"
 restored = Path.cwd() / "restored-profile.json"
 if local_command(["profile-backup", "backup", str(profile_file), str(archive)])["device_state_transferred"]:
@@ -109,7 +116,8 @@ if local_command(pref_header + ["show"])["theme"] != "dark":
     raise SystemExit("saved preference was not read back")
 print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": True,
                   "installed_offline_check": evidence, "installed_local_profiles": True,
-                  "installed_local_preferences": True, "installed_profile_backup_restore": True}))
+                  "installed_local_preferences": True, "installed_profile_backup_restore": True,
+                  "installed_whole_day_preview": True}))
 """
 
 

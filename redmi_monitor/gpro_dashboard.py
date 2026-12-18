@@ -19,6 +19,7 @@ _FIELDS = {
     "picture": ("picture_mode", "backlight", "brightness", "contrast", "saturation",
                 "color_temp", "hdr_tone_mapping", "local_dimming", "usb_c_type", "usb_power_supply"),
     "audio": ("volume", "muted", "sound_mode", "audio_output_device", "dap_surround",
+              "dap_dialogue_enhance", "dap_bass_enhance",
               "eq_band120", "eq_band500", "eq_band1500", "eq_band4500", "eq_band10000"),
     "game": ("input_source", "game_preset_raw", "freesync", "response_time", "signal_is_hdr"),
     "light": ("light_mode", "light_illumination", "light_color_temp", "light_color_value"),

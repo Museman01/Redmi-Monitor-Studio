@@ -176,3 +176,18 @@ class LiveReadStackTests(unittest.TestCase):
             self.assertFalse(bridge.stopped)
             bridge.close()
             self.assertTrue(bridge.wait_closed(2))
+
+    def test_audio_page_projects_all_dap_values_from_paired_fixture(self):
+        peers = []
+        bridge = self.bridge(**{A: self.peer_factory(peers, caps={"soundEffect": True})})
+        bridge.connect(A, 39876, PAIR)
+        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
+        bridge.request("audio")
+        page = self.reply(bridge).state.page
+        self.assertEqual({key: value for key, value in page.values.items()
+                          if key.startswith("dap_")}, {
+            "dap_surround": 0, "dap_dialogue_enhance": 1, "dap_bass_enhance": 2,
+        })
+        self.assertFalse(any(control.enabled for control in page.view.controls))
+        self.assertEqual([cmd for kind, cmd, _ in peers[0].frames if kind == "req"],
+                         ["state", "soundEffectGet"])
