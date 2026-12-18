@@ -257,7 +257,7 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke:
                         checks = (
                             values.get("is_desktop_source") is True, values.get("brightness") == 46,
                             values.get("volume") == 42 and values.get("muted") is False,
-                            values.get("input_source") == 29 and values.get("signal_is_hdr") is False,
+                            values.get("is_desktop_source") is True and values.get("signal_is_hdr") is False,
                             values.get("light_mode") == 2,
                         )
                         shown = {} if reply.state is None else reply.state.page.values

@@ -113,7 +113,7 @@ _SCOPE_FIELDS = {
     RefreshScope.OVERVIEW: (*_PICTURE_FIELDS, *_DEVICE_STATE_FIELDS, F.SIGNAL_IS_HDR,
                             F.IS_DESKTOP_SOURCE),
     RefreshScope.PICTURE: (*_PICTURE_FIELDS, F.SIGNAL_IS_HDR, F.USB_C_TYPE, F.USB_POWER_SUPPLY),
-    RefreshScope.GAME: (*_GAME_FIELDS, F.SIGNAL_IS_HDR),
+    RefreshScope.GAME: (*_GAME_FIELDS, F.SIGNAL_IS_HDR, F.IS_DESKTOP_SOURCE),
     RefreshScope.SOURCE: (F.USB_C_TYPE, F.USB_POWER_SUPPLY, F.IS_DESKTOP_SOURCE),
     RefreshScope.LIGHT: _LIGHT_FIELDS,
     RefreshScope.AUDIO: (*_DEVICE_STATE_FIELDS, *_AUDIO_FIELDS),
@@ -266,13 +266,22 @@ class MonitorRefresher:
             if jni_raw is not None:
                 updates.update(MonitorCodec.decode_jni(requested(jni_raw, PICTURE_JNI_KEYS)))
 
+        if scope in (RefreshScope.GAME, RefreshScope.SOURCE):
+            state = await optional("desktop_state", lambda: session.read_state(include_desktop=True))
+            if state is not None:
+                updates[F.IS_DESKTOP_SOURCE] = MonitorCodec.decode_state(state).get(F.IS_DESKTOP_SOURCE)
+
         if scope is RefreshScope.GAME and caps.jni_read and source is not None:
-            # Never select port-specific reads using a source from an earlier refresh.
-            channel_keys = input_read_keys(source)
+            # On Desktop the external id is only a history field. If a previously
+            # verified Desktop state cannot be refreshed, don't attach its port
+            # settings to an unverified active source.
+            desktop = updates[F.IS_DESKTOP_SOURCE]
+            port = None if (desktop is True or (desktop is None and before.is_desktop_source is True)) else source
+            channel_keys = input_read_keys(port) if port is not None else ()
             raw_jni = await optional("game_jni", lambda: session.read_jni_settings(
                 [*channel_keys, _SOURCE_PRESET_KEY]))
             if raw_jni is not None:
-                updates.update(MonitorCodec.decode_jni(requested(raw_jni, (*channel_keys, _SOURCE_PRESET_KEY)), source))
+                updates.update(MonitorCodec.decode_jni(requested(raw_jni, (*channel_keys, _SOURCE_PRESET_KEY)), port))
 
         if scope in (RefreshScope.PICTURE, RefreshScope.SOURCE) and caps.system_settings:
             system_raw = await optional("system_settings", lambda: session.read_settings(
@@ -289,16 +298,6 @@ class MonitorRefresher:
                     decoded_state.pop(F.IS_DESKTOP_SOURCE, None)
                 updates.update(decoded_state)
 
-        if scope is RefreshScope.SOURCE:
-            state = await optional("desktop_state", lambda: session.read_state(include_desktop=True))
-            if state is not None:
-                desktop = state.desktop_active
-                if desktop != before.is_desktop_source and (
-                    desktop is True or before.is_desktop_source is True
-                ):
-                    updates.update(dict.fromkeys(_SOURCE_FIELDS))
-                updates[F.IS_DESKTOP_SOURCE] = desktop
-
         if scope is RefreshScope.AUDIO and caps.sound_effect:
             sound = await optional("sound_effect", session.read_sound_effect)
             if sound is not None:
@@ -311,6 +310,17 @@ class MonitorRefresher:
             video = await optional("video_signal", session.video_signal_info)
             if video is not None:
                 updates.update(MonitorCodec.decode_video_signal(video))
+
+        if scope in (RefreshScope.OVERVIEW, RefreshScope.GAME, RefreshScope.SOURCE):
+            desktop_now = updates[F.IS_DESKTOP_SOURCE]
+            if desktop_now is not before.is_desktop_source and (
+                desktop_now is True or before.is_desktop_source is True
+            ):
+                # Desktop can change without a change to the stored last connector.
+                # Never carry over old source-specific fields; preserve actual reads
+                # for this scope, subject to the subsequent connector recheck.
+                for field in _SOURCE_FIELDS:
+                    updates.setdefault(field, None)
 
         if anchored:
             # Read after the last source-dependent operation, including video.info.

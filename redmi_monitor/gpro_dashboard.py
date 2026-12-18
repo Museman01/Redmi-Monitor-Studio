@@ -54,9 +54,9 @@ def project_page(
         return ReadOnlyPage(view=view, values={})
     result = observation[1]
     fields = _FIELDS[resolved]
-    if resolved == "overview" and result.snapshot.is_desktop_source is True:
+    if resolved in ("overview", "game") and result.snapshot.is_desktop_source is True:
         # The stored external source is merely the last connector on desktop.
-        fields = ("is_desktop_source", *(field for field in fields if field != "input_source"))
+        fields = ("is_desktop_source", *(field for field in fields if field not in {"input_source", "mode320hz", "freesync"}))
     if resolved == "light":
         # AmbientLightView uses mode-specific controls. Global settings mirror
         # inactive options too, so they do not describe the current output.
