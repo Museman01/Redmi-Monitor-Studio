@@ -49,17 +49,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise ValueError("selected curve not present")
         curve = store[args.display][args.bucket]
         positions = (0, 25, 50, 75, 100)
-        comparison = [
-            {"internal_percent": pct, "saved": calibrated_backlight(curve, pct / 100, args.bucket),
-             "default": calibrated_backlight((), pct / 100, args.bucket)}
-            for pct in positions
-        ]
-        result = {"bucket": args.bucket, "saved_sample_count": len(curve), "comparison": comparison}
+        result = {"bucket": args.bucket, "saved_sample_count": len(curve)}
+        defaults = [{"internal_percent": pct,
+                     "default": calibrated_backlight((), pct / 100, args.bucket)}
+                    for pct in positions]
         if args.action == "reset":
+            # Reset can recover a structurally valid curve that cannot be
+            # interpolated reliably, without evaluating its saved samples.
             updated = set_curve(store, args.display, args.bucket, ())
             _write_new(args.destination, json.loads(encode_store(updated)))
-            result.update(reset_copy_saved=True, new_sample_count=0)
-    except (OSError, ValueError, TypeError, RecursionError, OverflowError):
+            result.update(reset_copy_saved=True, new_sample_count=0, default_curve=defaults)
+        else:
+            result["comparison"] = [
+                {**row, "saved": calibrated_backlight(curve, pct / 100, args.bucket)}
+                for pct, row in zip(positions, defaults)
+            ]
+    except (OSError, ValueError, TypeError, RecursionError, ArithmeticError):
         print("Could not review or reset the selected local curve. No existing file was changed.", file=sys.stderr)
         return 2
     print(json.dumps(result, ensure_ascii=True, sort_keys=True))

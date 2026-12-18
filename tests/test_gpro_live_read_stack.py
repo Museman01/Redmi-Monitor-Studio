@@ -247,3 +247,51 @@ class LiveReadStackTests(unittest.TestCase):
         self.assertEqual(result.state.page.values["volume"], 42)
         self.assertEqual(len(peers), 1)
         self.assertFalse(peers[0].closed.is_set())
+
+    def test_page_superseded_during_queued_frame_drain_keeps_one_session(self):
+        peers = []
+
+        class DrainFixture(RecordingAgent):
+            async def drain(self):
+                if self.frames[-1][1] == "setting.getBatch":
+                    self.started.set()
+                    await asyncio.Event().wait()
+
+        def create():
+            peer = DrainFixture()
+            peers.append(peer)
+            return peer
+
+        bridge = self.bridge(**{A: create})
+        bridge.connect(A, 39876, PAIR)
+        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
+        bridge.request("picture")
+        self.assertTrue(peers[0].started.wait(2))
+        stamp = bridge.request("audio")
+        result = self.reply(bridge)
+        self.assertEqual((result.generation, result.revision), stamp)
+        self.assertEqual(result.state.connection, Connection.CONNECTED)
+        self.assertEqual(result.state.page.values["volume"], 42)
+        self.assertEqual(len(peers), 1)
+        self.assertFalse(peers[0].closed.is_set())
+
+    def test_actual_drain_failure_still_drops_transport(self):
+        peers = []
+
+        class FailingDrain(RecordingAgent):
+            async def drain(self):
+                if self.frames[-1][1] == "setting.getBatch":
+                    raise OSError("offline simulated transport failure")
+
+        def create():
+            peer = FailingDrain()
+            peers.append(peer)
+            return peer
+
+        bridge = self.bridge(**{A: create})
+        bridge.connect(A, 39876, PAIR)
+        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
+        bridge.request("picture")
+        result = self.reply(bridge)
+        self.assertEqual(result.state.connection, Connection.DISCONNECTED)
+        self.assertTrue(peers[0].closed.wait(1))

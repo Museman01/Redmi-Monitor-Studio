@@ -38,6 +38,22 @@ class CurveCliTests(TestCase):
         self.assertEqual(self.cli("reset", str(self.target)).returncode, 2)
         self.assertEqual(self.cli("reset", str(self.source)).returncode, 2)
 
+    def test_reset_copy_can_clear_curve_with_unstable_interpolation(self):
+        fixture = json.loads(self.raw)
+        fixture["displays"]["fixture"]["sdr"] = [
+            {"internalBrightness": 0.0, "backlight": 30},
+            {"internalBrightness": 5e-324, "backlight": 60},
+        ]
+        original = json.dumps(fixture).encode()
+        self.source.write_bytes(original)
+        self.assertEqual(self.cli("show").returncode, 2)
+        result = self.cli("reset", str(self.target))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(json.loads(result.stdout)["default_curve"]), 5)
+        fixture["displays"]["fixture"]["sdr"] = []
+        self.assertEqual(json.loads(self.target.read_bytes()), fixture)
+        self.assertEqual(self.source.read_bytes(), original)
+
     def test_corrupt_or_unknown_curve_not_rewritten(self):
         self.source.write_text('{"displays":{"fixture":{"sdr":[{"internalBrightness":0.1,"backlight":0}]}}}')
         before = self.source.read_bytes()

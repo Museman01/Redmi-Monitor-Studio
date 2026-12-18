@@ -182,12 +182,16 @@ class AgentClient:
         return frame
 
     @staticmethod
-    async def _write_object(writer: asyncio.StreamWriter, obj: dict[str, Any]) -> None:
+    def _queue_object(writer: asyncio.StreamWriter, obj: dict[str, Any]) -> None:
         data = json.dumps(obj, ensure_ascii=False, allow_nan=False,
                           separators=(",", ":")).encode("utf-8")
         if len(data) > MAX_LINE_BYTES:
             raise AgentProtocolError("request exceeds line limit")
         writer.write(data + b"\n")
+
+    @classmethod
+    async def _write_object(cls, writer: asyncio.StreamWriter, obj: dict[str, Any]) -> None:
+        cls._queue_object(writer, obj)
         await asyncio.wait_for(writer.drain(), 5.0)
 
     async def connect(self) -> None:
@@ -310,15 +314,22 @@ class AgentClient:
             self._next_id += 1
             pending = asyncio.get_running_loop().create_future()
             self._pending[ident] = pending
+            queued = False
             try:
-                await self._write_object(writer, {"t": "req", "id": ident, "cmd": command, "p": params})
-            except BaseException:
+                self._queue_object(writer, {"t": "req", "id": ident, "cmd": command, "p": params})
+                queued = True
+                await asyncio.wait_for(writer.drain(), 5.0)
+            except BaseException as error:
                 self._pending.pop(ident, None)
                 if pending.done() and not pending.cancelled():
                     pending.exception()
                 else:
                     pending.cancel()
-                self._drop(writer, AgentError("agent write transport interrupted"))
+                # StreamWriter.write queued the whole delimited read frame
+                # synchronously; cancellation of the drain only retires its reply.
+                # Transport errors/timeouts still terminate the session.
+                if not (queued and isinstance(error, asyncio.CancelledError)):
+                    self._drop(writer, AgentError("agent write transport interrupted"))
                 raise
         try:
             return await asyncio.wait_for(pending, timeout)
