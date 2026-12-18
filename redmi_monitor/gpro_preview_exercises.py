@@ -5,6 +5,7 @@ from .gpro_agent_preview import AgentWorkflowPreview, FixtureProvision, FixtureT
 from .gpro_audio_preview import demo as audio_demo
 from .gpro_brightness_preview import preview as brightness_demo
 from .gpro_input_preview import run_case
+from .gpro_light_preview import run_case as light_demo
 
 
 @dataclass(frozen=True)
@@ -61,4 +62,11 @@ def brightness_exercise() -> Exercise:
     result = brightness_demo()
     return Exercise("亮度跟随与 HDR 控光演练", tuple(
         (step.event, step.result) for step in result.steps
+    ))
+
+
+def light_exercise(case: str) -> Exercise:
+    result = light_demo(case)
+    return Exercise("氛围灯模式与色温演练", tuple(
+        (step.event, step.evidence) for step in result.steps
     ))

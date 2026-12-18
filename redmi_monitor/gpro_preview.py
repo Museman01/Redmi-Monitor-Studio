@@ -16,10 +16,11 @@ from typing import Sequence
 from .gpro_automation_preview import FixtureAutomation, build_automation_panel
 from .gpro_codec import MonitorSnapshot
 from .gpro_input_preview import options as input_options
+from .gpro_light_preview import options as light_options
 from .gpro_dashboard import page_scope, project_page
 from .gpro_profile_preview import FIXTURE_LABEL, ProfileActionPreview
 from .gpro_preview_exercises import (
-    Exercise, agent_exercise, audio_exercise, brightness_exercise, input_exercise,
+    Exercise, agent_exercise, audio_exercise, brightness_exercise, input_exercise, light_exercise,
 )
 from .gpro_refresh import RefreshResult
 from .gpro_view_state import PAGES, Page, ViewInputs, sidebar_sections, sidebar_status
@@ -200,6 +201,8 @@ def run_tk(scenario: str, page: Page, *, smoke: bool = False) -> None:
             demo_result = input_exercise(exercise_choice.get())
         elif current_page == "picture":
             demo_result = brightness_exercise()
+        elif current_page == "light":
+            demo_result = light_exercise(exercise_choice.get())
         elif current_page == "settings":
             demo_result = agent_exercise(wrong_version=exercise_choice.get() == "wrong-version")
         else:
@@ -255,12 +258,16 @@ def run_tk(scenario: str, page: Page, *, smoke: bool = False) -> None:
             rows.grid()
             scrollbar.grid()
         choices.pack_forget()
-        if current_page in {"audio", "game", "picture", "settings"}:
+        if current_page in {"audio", "game", "picture", "light", "settings"}:
             exercise.grid()
-            if current_page in {"game", "settings"}:
-                choices.configure(values=(tuple(option.id for option in input_options())
-                                          if current_page == "game" else ("verified", "wrong-version")))
-                exercise_choice.set("hdmi-safe" if current_page == "game" else "verified")
+            variants = {
+                "game": tuple(option.id for option in input_options()),
+                "light": tuple(option.id for option in light_options()),
+                "settings": ("verified", "wrong-version"),
+            }.get(current_page)
+            if variants:
+                choices.configure(values=variants)
+                exercise_choice.set(variants[0])
                 choices.pack(side="left", padx=8)
         else:
             exercise.grid_remove()
@@ -328,14 +335,14 @@ def run_tk(scenario: str, page: Page, *, smoke: bool = False) -> None:
         if not created.ok or not automation_fixture.reload().ok:
             raise RuntimeError("automation editor did not persist its fixture profile")
         scenario_var.set(SCENARIOS["paired"][0])
-        for exercised_page in ("audio", "game", "picture", "settings"):
+        for exercised_page in ("audio", "game", "picture", "light", "settings"):
             render(exercised_page)
             exercise_button.invoke()
             if demo_result is None or not demo_result.simulation_only or not rows.get_children("exercise"):
                 raise RuntimeError("exercise did not create labeled fixture results")
     finally:
         root.destroy()
-    print("Tk smoke passed: 7 pages × 3 offline scenarios, plus profile reject/recover and 5 workflow panels")
+    print("Tk smoke passed: 7 pages × 3 offline scenarios, plus profile reject/recover and 6 workflow panels")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

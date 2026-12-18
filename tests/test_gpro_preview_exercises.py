@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from redmi_monitor.gpro_preview_exercises import (
-    agent_exercise, audio_exercise, brightness_exercise, input_exercise,
+    agent_exercise, audio_exercise, brightness_exercise, input_exercise, light_exercise,
 )
 
 
@@ -30,3 +30,9 @@ class PreviewExerciseTests(unittest.TestCase):
         self.assertEqual(accepted.rows[1:3], (("模拟输入源回读", "已确认"), ("模拟寄存器回读", "已确认")))
         self.assertNotEqual(accepted.rows[-1], no_readback.rows[-1])
         self.assertTrue(any("unverified" in result for _, result in hdr.rows))
+
+    def test_lighting_ack_only_has_no_verified_result(self):
+        result = light_exercise("ack-only")
+        self.assertTrue(result.simulation_only)
+        self.assertTrue(all(value == "acknowledged_only" for _, value in result.rows))
+        self.assertTrue(any(value == "verified_offline" for _, value in light_exercise("mode-switch").rows))

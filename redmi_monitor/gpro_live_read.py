@@ -1,0 +1,184 @@
+"""Opt-in Tk panel for an already-paired monitor. Read-only; nothing is saved."""
+from __future__ import annotations
+
+import argparse
+from typing import Sequence
+
+from .gpro_live_read_bridge import LiveReadBridge, Reply
+from .gpro_read_controller import Connection
+from .gprocopilot import Credentials
+
+PAGES = {
+    "overview": "概览", "picture": "显示", "audio": "声音", "game": "游戏", "light": "氛围灯",
+}
+_ERRORS = {
+    "connect_failed": "连接未建立。请核对已配对的地址和配对信息。",
+    "connection_lost": "连接已断开，已清除旧数据。",
+    "disconnect_failed": "连接关闭未确认，可再次点断开。",
+    "refresh_failed": "该页面没有取得新的有效读数。",
+    "read_failed": "读取失败，已清除旧数据。",
+    "not_connected": "未连接。",
+}
+
+
+def reply_view(reply: Reply) -> tuple[str, bool, dict[str, object], tuple[str, ...]]:
+    """Keep failure details/values from any non-current or unverified read out of the panel."""
+    state = reply.state
+    error = reply.error or (state.error if state else None)
+    connected = state is not None and state.connection is Connection.CONNECTED
+    if error:
+        return _ERRORS.get(error, "操作未完成。"), connected, {}, ()
+    if not connected:
+        return "未连接。", False, {}, ()
+    assert state is not None
+    return ("Agent 已接受配对认证。物理显示器型号未独立确认。", True,
+            dict(state.page.values), state.page.unavailable)
+
+
+def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False) -> None:
+    import tkinter as tk
+    from tkinter import ttk
+
+    root = tk.Tk()
+    if smoke:
+        root.withdraw()
+    root.title("Redmi Monitor Studio · 已配对显示器只读")
+    root.minsize(720, 470)
+    bridge = bridge_factory()
+    closing = False
+    connected = False
+    target_input = ttk.Frame(root, padding=12)
+    target_input.pack(fill="x")
+    ttk.Label(target_input, text="只读模式。仅手动连接已知、已配对的局域网显示器。").grid(
+        column=0, row=0, columnspan=4, sticky="w", pady=(0, 8))
+    address, port = tk.StringVar(), tk.StringVar(value="39876")
+    identity, token = tk.StringVar(), tk.StringVar()
+    for index, (label, value) in enumerate((("局域网 IPv4", address), ("端口", port),
+                                            ("配对设备 ID", identity), ("配对令牌", token)), start=1):
+        ttk.Label(target_input, text=label).grid(column=0, row=index, sticky="w", pady=2)
+        ttk.Entry(target_input, textvariable=value, width=43, show="*" if value is token else "").grid(
+            column=1, row=index, sticky="ew", padx=8)
+    target_input.columnconfigure(1, weight=1)
+    controls = ttk.Frame(root, padding=(12, 4))
+    controls.pack(fill="x")
+    page = tk.StringVar(value=PAGES["overview"])
+    status = tk.StringVar(value="未连接。配对令牌仅在本会话使用，不写入磁盘。")
+    ttk.Label(root, textvariable=status, padding=12).pack(fill="x")
+    table = ttk.Treeview(root, columns=("value",), show="tree headings", selectmode="none")
+    table.heading("#0", text="只读字段")
+    table.heading("value", text="本次回读")
+    table.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+
+    def wipe_table() -> None:
+        for item in table.get_children():
+            table.delete(item)
+
+    def set_connected(value: bool) -> None:
+        nonlocal connected
+        connected = value
+        refresh.state(["!disabled"] if value else ["disabled"])
+        selector.configure(state="readonly" if value else "disabled")
+
+    def open_pairing() -> None:
+        if closing:
+            return
+        trying = token.get().strip()
+        token.set("")
+        try:
+            credentials = Credentials(identity.get().strip(), trying)
+            bridge.connect(address.get().strip(), int(port.get().strip()), credentials)
+        except (ValueError, argparse.ArgumentTypeError):
+            status.set("请填写有效的私有 IPv4、端口、配对设备 ID 和令牌。")
+            return
+        wipe_table()
+        set_connected(False)
+        connect_button.state(["disabled"])
+        disconnect_button.state(["!disabled"])
+        status.set("正在连接已选的配对地址……")
+
+    def request() -> None:
+        if connected and not closing:
+            chosen = next(key for key, label in PAGES.items() if label == page.get())
+            wipe_table()
+            bridge.request(chosen)
+            status.set("正在读取所选页面……")
+
+    def disconnect() -> None:
+        if not closing:
+            wipe_table()
+            set_connected(False)
+            connect_button.state(["disabled"])
+            bridge.disconnect()
+            status.set("正在关闭连接……")
+
+    connect_button = ttk.Button(target_input, text="连接（只读）", command=open_pairing)
+    connect_button.grid(column=2, row=1, padx=5)
+    disconnect_button = ttk.Button(target_input, text="断开", command=disconnect, state="disabled")
+    disconnect_button.grid(column=2, row=2, padx=5)
+    selector = ttk.Combobox(controls, state="disabled", textvariable=page, values=tuple(PAGES.values()))
+    selector.pack(side="left")
+    selector.bind("<<ComboboxSelected>>", lambda _event: request())
+    refresh = ttk.Button(controls, text="刷新当前页面", command=request, state="disabled")
+    refresh.pack(side="left", padx=8)
+
+    def poll() -> None:
+        if closing:
+            if bridge.stopped:
+                root.destroy()
+                return
+        else:
+            for reply in bridge.poll():
+                description, ready, values, unavailable = reply_view(reply)
+                set_connected(ready)
+                status.set(description)
+                wipe_table()
+                for name, value in values.items():
+                    formatted = ("开" if value else "关") if type(value) is bool else str(value)
+                    table.insert("", "end", text=name, values=(formatted,))
+                for name in unavailable:
+                    table.insert("", "end", text=name, values=("此次未取得读数",))
+                connect_button.state(["disabled"] if ready else ["!disabled"])
+                can_close = ready or reply.error == "disconnect_failed" or (
+                    reply.state is not None and reply.state.error == "disconnect_failed")
+                disconnect_button.state(["!disabled"] if can_close else ["disabled"])
+                if ready and reply.action == "connect":
+                    page.set(PAGES["overview"])
+                    request()
+        root.after(30, poll)
+
+    def shutdown() -> None:
+        nonlocal closing
+        if closing:
+            return
+        closing = True
+        token.set("")
+        address.set("")
+        identity.set("")
+        connect_button.state(["disabled"])
+        disconnect_button.state(["disabled"])
+        set_connected(False)
+        wipe_table()
+        status.set("正在关闭只读会话……")
+        bridge.close()
+
+    root.protocol("WM_DELETE_WINDOW", shutdown)
+    root.after(0, poll)
+    if smoke:
+        root.after(0, shutdown)
+    root.mainloop()
+    if smoke:
+        if not bridge.stopped:
+            raise RuntimeError("offline live-read form did not close the idle worker")
+        print("Tk live-read form smoke passed (idle; no connection attempted)")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--smoke", action="store_true", help="open hidden and close with no connection")
+    args = parser.parse_args(argv)
+    run_tk(smoke=args.smoke)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
