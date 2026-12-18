@@ -82,6 +82,36 @@ def _compare_json(config: dict, left_id: str, right_id: str) -> str:
     return "".join(chunks) + "}}"
 
 
+_EDITABLE_SETTINGS = (
+    "backlight", "brightness", "contrast", "saturation", "hue", "sharpness",
+    "localDimming", "dynamicDefinition", "responseTime", "colorSpace",
+    "lowBlueLight", "gamma", "gammaOffset", "blackStretch", "hdmiRgbRange",
+    "lightSensor",
+)
+
+
+def _edit_setting(store: ProfileStore, id: str, field: str, raw: str, *, now: float) -> dict:
+    config = store.config
+    rows = [row for row in config["profiles"] if row["id"] == id]
+    if len(rows) != 1:
+        raise ProfileError("profile ID must match exactly one saved profile")
+    if len(raw) > 16:
+        raise ProfileError("expected a JSON integer or Boolean")
+    value = json.loads(raw)
+    expected_type = bool if field == "lightSensor" else int
+    if type(value) is not expected_type:
+        raise ProfileError("value has the wrong JSON type for the selected setting")
+    row = rows[0]
+    settings = row["settings"]
+    changed = field not in settings or settings[field] != value
+    settings[field] = value
+    validate_profile_settings(settings, require_backlight=False)
+    if changed:
+        row["updatedAt"] = now
+        store.save(config)
+    return {"saved": True, "changed": changed, "field": field, "value": value}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="gpro-copilot profiles", description=__doc__)
     parser.add_argument("--file", type=local_path, required=True, help="explicit local profile JSON destination")
@@ -101,6 +131,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     export = sub.add_parser("export", help="export only one profile's settings to a new JSON file")
     export.add_argument("profile_id")
     export.add_argument("destination", type=local_path, help="explicit new settings JSON file")
+    setting = sub.add_parser("set-setting", help="change one validated saved picture value (does not apply it)")
+    setting.add_argument("profile_id")
+    setting.add_argument("field", choices=_EDITABLE_SETTINGS)
+    setting.add_argument("value", help="JSON integer, or true/false for lightSensor")
     rename = sub.add_parser("rename")
     rename.add_argument("profile_id")
     rename.add_argument("name")
@@ -178,6 +212,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             validate_profile_settings(settings, require_backlight=False)
             _write_new(args.destination, settings)
             result = {"exported": True}
+        elif args.command == "set-setting":
+            result = _edit_setting(store, args.profile_id, args.field, args.value, now=now)
         elif args.command == "rename":
             result = {"saved": editor.rename_profile(args.profile_id, args.name, updated_at=now)}
         elif args.command == "remove":

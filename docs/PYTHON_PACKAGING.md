@@ -102,3 +102,15 @@ To move a saved rule up one priority slot, use
 `gpro-copilot profiles --file profiles.json move-rule RULE_ID higher`.
 Use `lower` to move it down. When enabled rules overlap, the higher priority
 wins the local preview; neither command runs the rules.
+
+When using a trusted preview ZIP that includes `install_offline_preview.py`,
+extract the ZIP, then run `python install_offline_preview.py --target gpro-env`.
+The target must be a new directory. The installer verifies the included wheel
+against the bundle's checksum, installs with no index or dependencies into that
+directory, and runs the offline fixture check. The checksum checks integrity,
+not publisher authenticity. Use the Python installer only with a trusted bundle.
+
+To adjust one saved picture setting without applying it to a monitor, use
+`gpro-copilot profiles --file profiles.json set-setting PROFILE_ID brightness 0`.
+The setting name and value must match a supported type and range. Use
+`profiles compare` to review the saved result.

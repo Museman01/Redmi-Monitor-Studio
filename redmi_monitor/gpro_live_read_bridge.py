@@ -200,7 +200,7 @@ class LiveReadBridge:
         if (isinstance(state, ReadControllerState) and state.connection is Connection.DISCONNECTED
                 and state.error == "connection_lost"):
             self._reported_connected = False
-            self._outgoing.put(Reply(self._generation, self._revision, "lifecycle", state))
+            self._outgoing.put(Reply(self._worker_generation, self._revision, "lifecycle", state))
 
     async def _perform(self, req: _Request) -> None:
         state = None
@@ -234,3 +234,4 @@ class LiveReadBridge:
         ):
             state = replace(state, error="read_failed")
         self._outgoing.put(Reply(req.generation, req.revision, req.action, state, error))
+

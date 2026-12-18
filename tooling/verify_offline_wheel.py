@@ -147,6 +147,13 @@ if local_command(restored_header + ["rule-at", "03:00"])["rule_id"] != "r2":
 local_command(restored_header + ["move-rule", "r1", "higher"])
 if local_command(restored_header + ["rule-at", "03:00"])["rule_id"] != "r1":
     raise SystemExit("installed rule priority did not persist")
+local_command(restored_header + ["set-setting", "p2", "brightness", "0"])
+changed = local_command(restored_header + ["compare", "p1", "p2"])["differences"]
+if changed != {"brightness": {"left": {"present": True, "value": 40},
+                               "right": {"present": True, "value": 0}}}:
+    raise SystemExit("installed saved setting edit did not persist exactly one difference")
+if local_command(restored_header + ["rule-at", "03:00"])["rule_id"] != "r1":
+    raise SystemExit("installed saved setting edit changed schedule priority")
 if local_command(pref_header + ["set", "--theme", "dark"])["theme"] != "dark":
     raise SystemExit("failed saving an installed preference")
 if local_command(pref_header + ["show"])["theme"] != "dark":
@@ -157,7 +164,8 @@ print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": 
                   "installed_whole_day_preview": True, "installed_profile_clone": True,
                   "installed_headless_demo": True, "installed_profile_compare": True,
                   "installed_fixture_exercises": True, "installed_profile_export_import": True,
-                  "installed_local_view": True, "installed_rule_priority": True}))
+                  "installed_local_view": True, "installed_rule_priority": True,
+                  "installed_profile_setting_edit": True}))
 """
 
 

@@ -188,6 +188,44 @@ class LocalProfilesTests(unittest.TestCase):
         self.assertEqual(self.cli("move-rule", "r1", "lower"), (0, {"saved": True}))
         self.assertEqual(json.loads(self.path.read_bytes()), before)
 
+    def test_edit_setting_actual_cli_preserves_unknown_state_and_is_noop_same_value(self):
+        import subprocess
+        import sys
+        self.assertEqual(self.cli("import", "p1", "Movie", str(self.source))[0], 0)
+        self.assertEqual(self.cli("save-rule", "r1", "p1", "22:00", "06:00")[0], 0)
+        before = json.loads(self.path.read_bytes())
+        before.update(activeProfileID="p1", activeDeviceIdentity="fixture",
+                      session=dict(ruleID="r1", appliedTargetID="p1", startedAt=0))
+        before["profiles"][0]["settings"]["future"] = {"keep": [False, 0]}
+        self.path.write_text(json.dumps(before), encoding="utf-8")
+        command = [sys.executable, "-m", "redmi_monitor.gpro_start", "profiles", "--file",
+                   str(self.path), "set-setting", "p1", "brightness", "0"]
+        result = subprocess.run(command, capture_output=True, check=True)
+        self.assertEqual(json.loads(result.stdout),
+                         {"saved": True, "changed": True, "field": "brightness", "value": 0})
+        after = json.loads(self.path.read_bytes())
+        self.assertEqual({k: v for k, v in after.items() if k != "profiles"},
+                         {k: v for k, v in before.items() if k != "profiles"})
+        expected_profile = before["profiles"][0]
+        expected_profile["settings"]["brightness"] = 0
+        expected_profile["updatedAt"] = after["profiles"][0]["updatedAt"]
+        self.assertEqual(after["profiles"], [expected_profile])
+        unchanged = self.path.read_bytes()
+        duplicate = subprocess.run(command, capture_output=True, check=True)
+        self.assertFalse(json.loads(duplicate.stdout)["changed"])
+        self.assertEqual(self.path.read_bytes(), unchanged)
+
+    def test_edit_setting_rejects_bad_types_bounds_and_missing_profile(self):
+        self.assertEqual(self.cli("import", "p1", "Movie", str(self.source))[0], 0)
+        original = self.path.read_bytes()
+        for id, field, value in (("p1", "brightness", "true"), ("p1", "brightness", "10.0"),
+                                 ("p1", "brightness", "101"), ("p1", "backlight", "0"),
+                                 ("p1", "lightSensor", "0"), ("p1", "gamma", "null"),
+                                 ("missing", "brightness", "12")):
+            self.assertEqual(self.cli("set-setting", id, field, value)[0], 2)
+            self.assertEqual(self.path.read_bytes(), original)
+        self.assertIs(self.cli("set-setting", "p1", "lightSensor", "true")[1]["value"], True)
+
     def test_existing_symlink_is_refused_before_opening_target(self):
         self.path.symlink_to(self.source)
         before = self.source.read_bytes()
