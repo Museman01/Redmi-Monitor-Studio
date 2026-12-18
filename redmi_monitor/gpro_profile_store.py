@@ -151,7 +151,19 @@ class ProfileStore:
                 f.write(data)
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(temp_path,self.path)
+            if self._loaded is None:
+                # Publish only if the path is still unclaimed, even if another
+                # process created it while the complete draft was being synced.
+                try:
+                    os.link(temp_path, self.path)
+                except FileExistsError as exc:
+                    raise ProfileStoreError("profile file changed since it was loaded") from exc
+            else:
+                # Recheck after the expensive draft write/sync, just before replace.
+                # This narrows the race; it is not an OS compare-and-swap.
+                if _read(self.path) != self._loaded:
+                    raise ProfileStoreError("profile file changed since it was loaded")
+                os.replace(temp_path, self.path)
         finally:
             temp_path.unlink(missing_ok=True)
         self._loaded=data

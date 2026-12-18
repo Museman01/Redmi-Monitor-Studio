@@ -118,3 +118,11 @@ The setting name and value must match a supported type and range. Use
 To save multiple settings together, use
 `gpro-copilot profiles --file profiles.json set-settings PROFILE_ID --set brightness=31 --set lightSensor=true`.
 All values must validate before the profile file changes. This is not an apply command.
+
+Shortcut drafts can be saved without registering a system hotkey. For example:
+```sh
+gpro-copilot shortcuts add 8bbce4b7-67ec-4b50-8dfd-a9a536ef859b ambientLightToggle F2 --out shortcuts.json
+gpro-copilot shortcuts --file shortcuts.json list
+```
+Add or remove entries by writing a new output file; existing drafts are not
+overwritten. Native registration and shortcut-driven monitor control are not included.
