@@ -62,8 +62,44 @@ if (status != 0 or evidence.get("ok") is not True or evidence.get("simulation_on
         or evidence.get("disconnect") != "cleared"
         or evidence.get("read_scopes") != ["overview", "picture", "audio", "game", "light"]):
     raise SystemExit("installed offline application did not complete its read fixture")
+launcher = entry_points["gpro-copilot"].load()
+def local_command(args):
+    buffer = StringIO()
+    with redirect_stdout(buffer):
+        status = launcher(args)
+    if status != 0:
+        raise SystemExit("installed local command failed")
+    return json.loads(buffer.getvalue())
+
+profile_file = Path.cwd() / "verified-profile.json"
+preferences_file = Path.cwd() / "verified-preferences.json"
+source = Path.cwd() / "fixture-settings.json"
+profile_header = ["profiles", "--file", str(profile_file)]
+pref_header = ["preferences", "--path", str(preferences_file)]
+if local_command(profile_header + ["list"])["profiles"] or profile_file.exists():
+    raise SystemExit("listing profiles unexpectedly created a file")
+if local_command(pref_header + ["show"])["theme"] != "system" or preferences_file.exists():
+    raise SystemExit("reading defaults unexpectedly created a file")
+source.write_text(json.dumps(dict(
+    pictureMode=0,lightSensor=False,backlight=30,brightness=40,contrast=50,
+    saturation=60,hue=50,sharpness=50,colorTemp=1,localDimming=1,
+    dynamicDefinition=1,responseTime=2,colorSpace=0,
+)), encoding="utf-8")
+if not local_command(profile_header + ["import", "p1", "night", str(source)])["saved"]:
+    raise SystemExit("failed to create an installed local profile")
+if not local_command(profile_header + ["save-rule", "r1", "p1", "22:30", "06:00"])["saved"]:
+    raise SystemExit("failed to save an installed local rule")
+if local_command(profile_header + ["rule-at", "03:00"]) != {
+    "matched": True, "rule_id": "r1", "profile_id": "p1"
+}:
+    raise SystemExit("installed local schedule preview disagreed after reloading")
+if local_command(pref_header + ["set", "--theme", "dark"])["theme"] != "dark":
+    raise SystemExit("failed saving an installed preference")
+if local_command(pref_header + ["show"])["theme"] != "dark":
+    raise SystemExit("saved preference was not read back")
 print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": True,
-                  "installed_offline_check": evidence}))
+                  "installed_offline_check": evidence, "installed_local_profiles": True,
+                  "installed_local_preferences": True}))
 """
 
 
