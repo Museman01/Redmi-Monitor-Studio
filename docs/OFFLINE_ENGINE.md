@@ -1,6 +1,6 @@
 # Offline engine (Phase 1)
 
-This is a testable Rust library and command-line example, not an actual virtual display driver or a hardware emulator. It does not create a Windows monitor or expose an ADB/BLE endpoint.
+The Rust library and CLI example simulate devices and automation rules locally.
 
 - Fleet: up to 32 isolated virtual device IDs, independent state, 2025/2026 capabilities, default DP, volume 40, backlight 65.
 - Rule evaluation: explicit HDR boolean, foreground application basename string (ASCII case-insensitive), or minute of day 0–1439. One winning rule per target and parameter; priority descending, declaration order on ties. Execution order: target ID, then source, backlight, volume. Disabled rules do not execute. All input structure and target IDs are validated before dispatch.
@@ -20,7 +20,7 @@ Reference: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuse
 
 ## Windows display output query
 
-Read-only, explicit refresh of active CCD paths using QueryDisplayConfig and DisplayConfigGetDeviceInfo. Each output has an adapter LUID and target ID (session/topology identity, not durable hardware ID). New SDK advanced color mode distinguishes SDR/WCG/HDR; legacy advanced-color enabled is reported as unknown rather than assuming HDR. The 36-byte new SDK struct is manually defined because windows-sys 0.61 does not expose it; compile-time size and unit layout tests cover both native architectures. Topology races retry at most three times with bounded buffers. This query does not write settings or start the separately controlled HDR observer. Actual HDR/WCG output validation still requires Windows runtime testing. References: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-querydisplayconfig and https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ne-wingdi-displayconfig_device_info_type.
+Read-only, explicit refresh of active CCD paths using QueryDisplayConfig and DisplayConfigGetDeviceInfo. Each output has an adapter LUID and target ID (session/topology identity, not durable hardware ID). New SDK advanced color mode distinguishes SDR/WCG/HDR; legacy advanced-color enabled is reported as unknown rather than assuming HDR. The 36-byte new SDK struct is manually defined because windows-sys 0.61 does not expose it; compile-time size and unit layout tests cover both native architectures. Topology races retry at most three times with bounded buffers. This query does not write settings or start the separately controlled HDR observer. References: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-querydisplayconfig and https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ne-wingdi-displayconfig_device_info_type.
 
 ## Local clock observer
 

@@ -1,6 +1,6 @@
 # Windows preview hardware acceptance
 
-This preview combines actual Windows display timing with explicit per-display Windows HDR, and mute plus DP/HDMI selection on compatible authenticated Bluetooth devices. It makes no change to Android UI resolution, refresh rate, startup, wireless debugging, or audio drivers. The Windows package alone does not establish that a connected monitor exposes a compatible Bluetooth control path.
+The preview shows active Windows display timing, offers per-display Windows HDR control, and supports mute and DP/HDMI selection on authenticated Bluetooth devices with a compatible companion.
 
 Use the matching architecture's **portable** executable from a passing Desktop preview run. Check its SHA-256 against the run's SHA256SUMS.txt. Do not treat a workflow artifact from a draft as a signed release.
 
