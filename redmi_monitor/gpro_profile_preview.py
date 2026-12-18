@@ -15,7 +15,7 @@ from typing import Literal, Sequence
 from .gpro_codec import InputSource, MonitorSnapshot
 from .gpro_picture_plan import PictureCommand
 from .gpro_picture_verify import Readback
-from .gpro_profile_runtime import ProfileRuntime, prepare_profile
+from .gpro_profile_runtime import ProfileCapture, ProfileRuntime, prepare_profile
 from .gpro_write_context import WriteTarget, authorize
 
 Scenario = Literal["verified", "reject", "stale", "wrong_input", "reconnect"]
@@ -80,11 +80,12 @@ class ProfileActionPreview:
                 self._generation = target.session_generation
             return scenario != "reject"
 
-        async def readback() -> Readback:
+        async def readback() -> ProfileCapture:
             nonlocal read_count
             read_count += 1
             snapshot = replace(_OBSERVED, input_source=23) if scenario == "wrong_input" else _OBSERVED
-            return Readback(snapshot, 1 if scenario == "stale" else 2)
+            return ProfileCapture(target.device_id, target.session_generation,
+                                  Readback(snapshot, 1 if scenario == "stale" else 2))
 
         runtime = ProfileRuntime(current_target=lambda: target, dispatch=dispatch, readback=readback,
                                  revision=lambda: 1, now=lambda: 1)

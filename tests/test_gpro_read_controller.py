@@ -262,3 +262,38 @@ class ReadControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(invalidated.error, "connection_lost")
         self.assertIs(invalidated.connection, Connection.DISCONNECTED)
         self.assertEqual(invalidated.page.values, {})
+
+    async def test_explicit_close_after_generation_drift_clears_orphan_transport(self):
+        await self.controller.connect()
+        self.fake.generation += 1
+        self.assertEqual(self.controller.state.error, "connection_lost")
+        await self.controller.disconnect()
+        self.assertFalse(self.fake.connected)
+        self.assertEqual(self.fake.calls, ["connect", "close"])
+
+    async def test_failed_close_can_be_retried_in_disconnected_ui(self):
+        await self.controller.connect()
+        close = self.fake.close
+        calls = 0
+
+        async def flaky_close():
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise AgentError("close interrupted")
+            await close()
+
+        self.fake.close = flaky_close
+        self.assertEqual((await self.controller.disconnect()).error, "disconnect_failed")
+        self.assertTrue(self.fake.connected)
+        await self.controller.disconnect()
+        self.assertFalse(self.fake.connected)
+        self.assertEqual(calls, 2)
+
+    async def test_explicit_reconnect_replaces_alien_transport_generation(self):
+        await self.controller.connect()
+        self.fake.generation += 1
+        self.assertEqual(self.controller.state.error, "connection_lost")
+        await self.controller.connect()
+        self.assertEqual(self.fake.calls, ["connect", "close", "connect"])
+        self.assertEqual((await self.controller.request("audio")).page.values["volume"], 3)

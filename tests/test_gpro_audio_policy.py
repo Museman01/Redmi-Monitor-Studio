@@ -122,3 +122,38 @@ class PolicyTests(unittest.TestCase):
         p.confirm(newer, sound(surround=7))
         p.confirm(older, sound(surround=2))
         self.assertEqual(p.confirmed.dap_surround, 7)
+
+    def test_mode_cancels_pending_eq_and_dap_then_rebases_after_readback(self):
+        p = self.policy
+        p.queue_eq_band(2, 5, 0)
+        p.queue_dap(DapParameter.SURROUND, 10, 1)
+        p.queue_sound_mode(4, 2)
+        mode, = p.take_due(2)
+        with self.assertRaisesRegex(ValueError, "wait for the sound preset"):
+            p.queue_eq_band(4, 7, 3)
+        p.confirm(mode, SoundEffectState(4, 2, 3, 4, (-4, -3, 2, 1, 0), 8))
+        self.assertEqual(p.take_due(200), ())
+        p.queue_eq_band(4, 7, 201, debounce_ms=0)
+        new_eq, = p.take_due(201)
+        self.assertEqual(new_eq.command.parameter_map(), {"eqLevels": [-4, -3, 2, 1, 7]})
+
+    def test_direct_policy_confirmation_rejects_unbounded_readback(self):
+        p = self.policy
+        p.queue_volume(44, 0)
+        volume, = p.take_due(0)
+        for invalid in (DeviceState(volume=999, muted=True), DeviceState(volume=44, muted=1)):
+            self.assertFalse(p.confirm(volume, invalid))
+            self.assertEqual((p.confirmed.volume, p.confirmed.muted), (10, True))
+        self.assertTrue(p.confirm(volume, DeviceState(volume=44, muted=False)))
+        p.queue_audio_output(8, 1)
+        output, = p.take_due(1)
+        for invalid in (
+            SoundEffectState(0, 11, 0, 0, (0, 0, 0, 0, 0), 8),
+            SoundEffectState(0, 0, False, 0, (0, 0, 0, 0, 0), 8),
+            sound(levels=(0, 0, 0, 0)),
+            sound(levels=(0, 0, 0, 0, 11)),
+            sound(levels=(0, 0, False, 0, 0)),
+        ):
+            self.assertFalse(p.confirm(output, invalid))
+        self.assertIsNone(p.confirmed.audio_output_device)
+        self.assertTrue(p.confirm(output, sound()))

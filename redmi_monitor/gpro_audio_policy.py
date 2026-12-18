@@ -9,10 +9,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .gpro_audio_plan import (
-    AudioCapabilities, AudioCommand, DapParameter, plan_audio_output, plan_dap,
+    AudioCapabilities, AudioCommand, AudioPlanUnavailable, DapParameter, plan_audio_output, plan_dap,
     plan_equalizer, plan_equalizer_reset, plan_mute, plan_sound_mode, plan_volume,
 )
-from .gpro_codec import MonitorCodec, MonitorField as F, MonitorSnapshot
+from .gpro_codec import AudioOutputDevice, MonitorCodec, MonitorField as F, MonitorSnapshot, SoundMode
 from .gprocopilot import DeviceState, SoundEffectState
 
 _EQ = (F.EQ_BAND120, F.EQ_BAND500, F.EQ_BAND1500, F.EQ_BAND4500, F.EQ_BAND10000)
@@ -20,6 +20,27 @@ _DAP = {DapParameter.SURROUND: F.DAP_SURROUND,
         DapParameter.DIALOGUE_ENHANCE: F.DAP_DIALOGUE_ENHANCE,
         DapParameter.BASS_ENHANCE: F.DAP_BASS_ENHANCE}
 _BASIC = {F.VOLUME, F.MUTED}
+_SOUND_MODES = frozenset(mode.value for mode in SoundMode)
+_AUDIO_OUTPUTS = frozenset(device.value for device in AudioOutputDevice)
+
+
+def _bounded(value: object, low: int, high: int) -> bool:
+    return type(value) is int and low <= value <= high
+
+
+def valid_audio_readback(state: DeviceState | SoundEffectState) -> bool:
+    """Validate the entire audio readback before any part can be published."""
+    if isinstance(state, DeviceState):
+        return ((state.volume is None or _bounded(state.volume, 0, 100))
+                and (state.muted is None or type(state.muted) is bool))
+    if isinstance(state, SoundEffectState):
+        return (type(state.active_mode_id) is int and state.active_mode_id in _SOUND_MODES
+                and type(state.output_device) is int and state.output_device in _AUDIO_OUTPUTS
+                and all(_bounded(value, 0, 10) for value in (
+                    state.surround, state.dialogue_enhance, state.bass_enhance))
+                and type(state.eq_levels) is tuple and len(state.eq_levels) == len(_EQ)
+                and all(_bounded(level, -10, 10) for level in state.eq_levels))
+    return False
 
 
 @dataclass(frozen=True)
@@ -105,13 +126,32 @@ class AudioPolicy:
 
     def queue_dap(self, parameter: DapParameter, value: int, now_ms: int,
                   *, debounce_ms: int = 120) -> None:
+        self._require_settled_sound_mode()
         command = plan_dap(self._caps, parameter, value)
         key = _DAP[parameter]
         self._queue(key, command, (key,), self._advance(now_ms, debounce_ms))
 
     def queue_sound_mode(self, mode: int, now_ms: int) -> None:
         command = plan_sound_mode(self._caps, mode)
-        self._queue(F.SOUND_MODE, command, (F.SOUND_MODE,), self._advance(now_ms))
+        due = self._advance(now_ms)
+        self.cancel_sound_adjustments()
+        self._queue(F.SOUND_MODE, command, (F.SOUND_MODE,), due)
+
+    def cancel_sound_adjustments(self) -> None:
+        """Drop both debounced and issued EQ/DAP intents before a preset change."""
+        scoped = frozenset((*_EQ, *_DAP.values()))
+        for key in tuple(self._pending):
+            if key in scoped:
+                del self._pending[key]
+        for revision, flight in tuple(self._inflight.items()):
+            if not scoped.isdisjoint(flight.fields):
+                self._retire(revision)
+        self._eq_edits.clear()
+
+    def _require_settled_sound_mode(self) -> None:
+        if self._has_active(F.SOUND_MODE):
+            raise AudioPlanUnavailable("wait for the sound preset before editing EQ or DAP")
+
 
     def queue_audio_output(self, output: int, now_ms: int) -> None:
         command = plan_audio_output(self._caps, output)
@@ -120,6 +160,7 @@ class AudioPolicy:
 
     def queue_eq_band(self, index: int, value: int, now_ms: int,
                       *, debounce_ms: int = 150) -> None:
+        self._require_settled_sound_mode()
         edits = (*self._eq_edits.items(), (index, value))
         command = plan_equalizer(self._caps, self._confirmed.eq_levels, edits)
         due = self._advance(now_ms, debounce_ms)
@@ -127,6 +168,7 @@ class AudioPolicy:
         self._queue(_EQ[0], command, _EQ, due)
 
     def queue_eq_reset(self, now_ms: int) -> None:
+        self._require_settled_sound_mode()
         command = plan_equalizer_reset(self._caps)
         due = self._advance(now_ms)
         self._eq_edits = dict.fromkeys(range(len(_EQ)), 0)
@@ -165,10 +207,14 @@ class AudioPolicy:
         if is_sound:
             if not isinstance(state, SoundEffectState):
                 raise TypeError("expected sound effect readback")
+            if not valid_audio_readback(state):
+                return False
             updates = MonitorCodec.decode_audio(state)
         else:
             if not isinstance(state, DeviceState):
                 raise TypeError("expected device readback")
+            if not valid_audio_readback(state):
+                return False
             # A mute acknowledgement only confirms mute; a volume reply may confirm both.
             updates = {f: v for f, v in MonitorCodec.decode_state(state).items()
                        if f in flight.fields and f in _BASIC}

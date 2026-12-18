@@ -120,6 +120,9 @@ class ReadController:
                 if generation != self._generation:
                     return None
                 try:
+                    # Do not adopt a transport generation that the view did not open.
+                    if self._refresher.connected:
+                        await self._refresher.close()
                     await self._refresher.connect()
                 except (AgentError, OSError, TimeoutError):
                     if generation != self._generation:
@@ -142,7 +145,7 @@ class ReadController:
             ready.set()
 
     async def disconnect(self) -> ReadControllerState | None:
-        if self._connection is Connection.DISCONNECTED:
+        if self._connection is Connection.DISCONNECTED and not self._refresher.connected:
             return self.state
         if self._connection is Connection.DISCONNECTING:
             assert self._close_task is not None

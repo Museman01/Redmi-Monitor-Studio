@@ -13,6 +13,7 @@ from typing import Awaitable, Callable, Mapping
 from .gpro_picture_plan import PictureCommand, PicturePlan, plan_profile
 from .gpro_picture_verify import PictureVerification, Readback, verify_profile
 from .gpro_write_context import Authorization, WriteLease, WriteSelection, WriteTarget, eligibility
+from .gprocopilot import AgentError
 
 _OPERATION = "profile.apply"
 
@@ -57,11 +58,19 @@ class ProfileOutcome:
         return self.status == "verified"
 
 
+@dataclass(frozen=True)
+class ProfileCapture:
+    """Independent read result, stamped with its authenticated origin when it began."""
+    device_id: str
+    session_generation: int
+    observation: Readback
+
+
 class ProfileRuntime:
     def __init__(
         self, *, current_target: Callable[[], WriteTarget],
         dispatch: Callable[[PictureCommand], Awaitable[bool]],
-        readback: Callable[[], Awaitable[Readback | None]],
+        readback: Callable[[], Awaitable[ProfileCapture | None]],
         revision: Callable[[], int], now: Callable[[], float],
     ):
         self._current_target, self._dispatch, self._readback = current_target, dispatch, readback
@@ -105,10 +114,16 @@ class ProfileRuntime:
                 if type(barrier) is not int or barrier < 0:
                     return ProfileOutcome("invalid_readback_revision", attempted)
                 lease.recheck(self._current_selection(prepared), self._now())
-                observed = await self._readback()
+                captured = await self._readback()
                 lease.recheck(self._current_selection(prepared), self._now())
                 target = prepared.selection.target
-                if (observed is None or type(observed.revision) is not int
+                if (not isinstance(captured, ProfileCapture)
+                        or captured.device_id != target.device_id
+                        or type(captured.session_generation) is not int
+                        or captured.session_generation != target.session_generation):
+                    return ProfileOutcome("unconfirmed_readback_origin", attempted)
+                observed = captured.observation
+                if (not isinstance(observed, Readback) or type(observed.revision) is not int
                         or observed.snapshot.input_source != target.source.value
                         or observed.snapshot.signal_is_hdr is not target.signal_hdr):
                     return ProfileOutcome("unconfirmed_readback_context", attempted)
@@ -118,7 +133,7 @@ class ProfileRuntime:
                                       attempted, verified)
             except ValueError:
                 return ProfileOutcome("context_changed", attempted)
-            except (OSError, TimeoutError):
+            except (AgentError, OSError, TimeoutError):
                 return ProfileOutcome("transport_unconfirmed", attempted)
             finally:
                 lease.revoke()

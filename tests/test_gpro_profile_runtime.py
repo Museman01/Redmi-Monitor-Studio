@@ -4,8 +4,9 @@ import unittest
 
 from redmi_monitor.gpro_codec import InputSource, MonitorSnapshot
 from redmi_monitor.gpro_picture_verify import Readback
-from redmi_monitor.gpro_profile_runtime import ProfileRuntime, prepare_profile
+from redmi_monitor.gpro_profile_runtime import ProfileCapture, ProfileRuntime, prepare_profile
 from redmi_monitor.gpro_write_context import WriteTarget, authorize
+from redmi_monitor.gprocopilot import AgentError
 
 PROFILE = dict(pictureMode=0, lightSensor=False, brightness=13, contrast=51,
                saturation=52, hue=53, sharpness=54, colorTemp=1, localDimming=1,
@@ -40,7 +41,7 @@ class ProfileRuntimeTests(unittest.IsolatedAsyncioTestCase):
         return True
 
     async def read(self):
-        return self.capture
+        return ProfileCapture(TARGET.device_id, TARGET.session_generation, self.capture)
 
     async def test_concurrent_double_click_executes_only_one_verified_plan(self):
         one, two = await asyncio.gather(self.runtime.apply(self.plan, self.approval),
@@ -78,3 +79,28 @@ class ProfileRuntimeTests(unittest.IsolatedAsyncioTestCase):
             prepare_profile(PROFILE, replace(TARGET, signal_hdr=True), include_backlight=False)
         with self.assertRaisesRegex(ValueError, "read_only_target"):
             prepare_profile(PROFILE, replace(TARGET, edid="XMI27B3"), include_backlight=False)
+
+    async def test_other_target_or_generation_cannot_prove_application(self):
+        for number, origin in enumerate((("alien", 2), ("fixture", 3)), start=11):
+            async def misrouted():
+                return ProfileCapture(*origin, Readback(SNAP, 2))
+            self.runtime._readback = misrouted
+            result = await self.runtime.apply(self.plan, replace(self.approval, expires_at=number))
+            self.assertEqual(result.status, "unconfirmed_readback_origin")
+
+    async def test_transport_dispatch_error_is_structured_and_approval_not_replayed(self):
+        async def failed_dispatch(_):
+            raise AgentError("details must not appear in the outcome")
+        self.runtime._dispatch = failed_dispatch
+        outcome = await self.runtime.apply(self.plan, self.approval)
+        self.assertEqual((outcome.status, outcome.commands_attempted), ("transport_unconfirmed", 1))
+        self.assertEqual((await self.runtime.apply(self.plan, self.approval)).status,
+                         "authorization_already_used")
+
+    async def test_transport_read_error_is_structured(self):
+        async def failed_capture():
+            raise AgentError("gone")
+        self.runtime._readback = failed_capture
+        outcome = await self.runtime.apply(self.plan, self.approval)
+        self.assertEqual(outcome.status, "transport_unconfirmed")
+        self.assertGreater(outcome.commands_attempted, 1)
