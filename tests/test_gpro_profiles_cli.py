@@ -53,3 +53,17 @@ class LocalProfilesTests(unittest.TestCase):
         self.source.write_text('{"brightness": 40, "brightness": 50}', encoding="utf-8")
         self.assertEqual(self.cli("import", "p1", "夜间", str(self.source))[0], 2)
         self.assertFalse(self.path.exists())
+
+    def test_existing_symlink_is_refused_before_opening_target(self):
+        self.path.symlink_to(self.source)
+        before = self.source.read_bytes()
+        self.assertEqual(self.cli("list")[0], 2)
+        self.assertEqual(self.source.read_bytes(), before)
+
+    def test_preferences_entry_point_never_creates_a_file_on_show(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), patch(
+                "asyncio.open_connection", side_effect=AssertionError("preferences never contact a monitor")):
+            self.assertEqual(main(["preferences", "--path", str(self.path), "show"]), 0)
+        self.assertEqual(json.loads(out.getvalue())["theme"], "system")
+        self.assertFalse(self.path.exists())

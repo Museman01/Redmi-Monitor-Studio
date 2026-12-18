@@ -51,8 +51,12 @@ From the checked-out source on the cloud computer:
 python -B tooling/verify_offline_wheel.py
 ```
 
-The verifier builds twice in clean temporary directories, compares the complete archives, checks each RECORD digest, then runs the installed offline application from outside the source directory. It does not retain or publish the wheels. Within the verified Python 3.12.16 / setuptools 84.2.1 / wheel 0.48.0 / pip 26.3 / zlib 1.4 environment and fixed epoch 1797619200, the tested application wheel SHA-256 was `aedff4366713331f52b4c679401a4f305b5def26f446a729fb6e1ebc043cd03b`. Only use `--expect-sha256` against the same application content and toolchain.
+The verifier builds twice in clean temporary directories, compares the complete archives, checks each RECORD digest, then runs the installed offline application from outside the source directory. It does not retain or publish the wheels. Within the verified Python 3.12.16 / setuptools 84.2.1 / wheel 0.48.0 / pip 26.3 / zlib 1.4 environment and fixed epoch 1797619200, the tested application wheel SHA-256 was `33a2301e0fe4c8353d3346a901ba20fa751072d159d76d2783df1df9ab498363`. Only use `--expect-sha256` against the same application content and toolchain.
 
 ## Edit a local profile file
 
 Use `gpro-copilot profiles --help` for imports, rename, removal, and scheduled-rule editing. For example, `gpro-copilot profiles --file ./profiles.json list` reads the explicitly chosen local file; `rule-at 03:00` previews the matching rule. The command never connects to a monitor and does not execute any schedule.
+
+## Edit local preferences
+
+`gpro-copilot preferences --path ./preferences.json show` reads defaults or stored preferences without writing. `gpro-copilot preferences --path ./preferences.json set --theme dark` updates only that file. It never applies OS login settings, changes monitor settings, or auto-connects.

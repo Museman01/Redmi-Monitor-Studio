@@ -10,6 +10,7 @@ import sys
 from typing import Sequence
 
 from .gpro_automation_view import AutomationPreferencesModel, ProfileError
+from .gpro_local_path import local_path, require_regular_or_missing
 from .gpro_profile_store import ProfileStore
 from .gpro_profiles import parse_minute
 
@@ -26,6 +27,7 @@ def _load_settings(path: Path) -> dict[str, object]:
             obj[key] = value
         return obj
 
+    require_regular_or_missing(path, missing=False)
     with path.open("rb") as stream:
         data = stream.read(_MAX_BYTES + 1)
     if len(data) > _MAX_BYTES:
@@ -38,13 +40,13 @@ def _load_settings(path: Path) -> dict[str, object]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="gpro-copilot profiles", description=__doc__)
-    parser.add_argument("--file", type=Path, required=True, help="explicit local profile JSON destination")
+    parser.add_argument("--file", type=local_path, required=True, help="explicit local profile JSON destination")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list", help="list profiles and rules without editing")
     imp = sub.add_parser("import", help="add an existing local settings JSON as a profile")
     imp.add_argument("profile_id")
     imp.add_argument("name")
-    imp.add_argument("settings", type=Path)
+    imp.add_argument("settings", type=local_path)
     rename = sub.add_parser("rename")
     rename.add_argument("profile_id")
     rename.add_argument("name")
@@ -65,7 +67,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     winner = sub.add_parser("rule-at", help="inspect which saved rule would win; never execute it")
     winner.add_argument("time", help="HH:MM")
     args = parser.parse_args(argv)
-    store = ProfileStore(args.file)
+    try:
+        require_regular_or_missing(args.file)
+        store = ProfileStore(args.file)
+    except (OSError, ValueError):
+        print("The selected path is not a writable local profile file.", file=sys.stderr)
+        return 2
     editor = AutomationPreferencesModel(store)
     if store.load_error is not None:
         print("Could not load the selected profile file; it was left unchanged.", file=sys.stderr)
