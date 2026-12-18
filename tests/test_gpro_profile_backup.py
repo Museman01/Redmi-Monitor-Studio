@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from redmi_monitor.gpro_profile_backup import backup, import_config, inspect, main, restore
+from redmi_monitor.gpro_profile_backup import backup, import_config, inspect, main, merge_profile, restore
 from redmi_monitor.gpro_profile_store import ProfileStore, ProfileStoreError
 from redmi_monitor.gpro_automation_view import AutomationPreferencesModel
 
@@ -121,3 +121,79 @@ class ProfileBackupTests(TestCase):
         self.assertEqual(result, {"action": "backup", "profiles": 2, "rules": 2,
                                   "device_state_transferred": False})
         self.assertEqual(error.getvalue(), "")
+
+    def test_merge_one_profile_actual_launcher_preserves_inputs_and_rule_priority(self):
+        import subprocess
+        import sys
+        backup(self.original, self.archive)
+        base_path = self.root / "base.json"
+        saved = json.loads(self.original.read_bytes())
+        saved["profiles"] = saved["profiles"][:1]
+        saved["rules"] = saved["rules"][:1]
+        base_bytes = json.dumps(saved).encode()
+        base_path.write_bytes(base_bytes)
+        archive_bytes = self.archive.read_bytes()
+        command = [sys.executable, "-m", "redmi_monitor.gpro_start", "profile-backup",
+                   "merge-profile", str(base_path), str(self.archive)]
+        target = self.root / "higher.json"
+        for priority, output, expected in (("higher", target, "night"),
+                                           ("lower", self.root / "lower.json", "day")):
+            run = subprocess.run([*command, "late", str(output), "--priority", priority],
+                                 capture_output=True, check=True)
+            self.assertEqual(json.loads(run.stdout)["added_rules"], 1)
+            editor = AutomationPreferencesModel(ProfileStore(output))
+            self.assertEqual(editor.winning_rule(1370).id, expected)
+            library = editor.store.config
+            self.assertEqual([row["id"] for row in library["profiles"]], ["screen", "late"])
+            self.assertNotIn("session", library)
+            self.assertNotIn("activeDeviceIdentity", library)
+            self.assertFalse(library["applicationIncomplete"])
+        for selection, output in (("late", target), ("screen", self.destination), ("missing", self.destination)):
+            run = subprocess.run([*command, selection, str(output), "--priority", "higher"],
+                                 capture_output=True)
+            self.assertEqual((run.returncode, run.stdout), (2, b""))
+        self.assertFalse(self.destination.exists())
+        self.assertEqual(base_path.read_bytes(), base_bytes)
+        self.assertEqual(self.archive.read_bytes(), archive_bytes)
+
+
+    def test_merge_rejects_unknown_base_data_instead_of_silently_dropping_it(self):
+        import subprocess
+        import sys
+        backup(self.original, self.archive)
+        base = self.root / "base-extension.json"
+        config = json.loads(self.original.read_bytes())
+        config["profiles"] = config["profiles"][:1]
+        config["rules"] = config["rules"][:1]
+        config["profiles"][0]["settings"]["future_key"] = 123
+        before = json.dumps(config).encode()
+        base.write_bytes(before)
+        result = subprocess.run([sys.executable, "-m", "redmi_monitor.gpro_start", "profile-backup",
+                                 "merge-profile", str(base), str(self.archive), "late",
+                                 str(self.destination), "--priority", "higher"], capture_output=True)
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        self.assertIn(b"unsupported saved data", result.stderr)
+        self.assertFalse(self.destination.exists())
+        self.assertEqual(base.read_bytes(), before)
+
+    def test_merge_rejects_distinct_name_and_rule_collisions(self):
+        saved = json.loads(self.original.read_bytes())
+        saved["profiles"][1]["name"] = "Cinema"
+        self.original.write_text(json.dumps(saved), encoding="utf-8")
+        backup(self.original, self.archive)
+        base = self.root / "base-conflicts.json"
+        for collision in ("name", "rule"):
+            with self.subTest(collision=collision):
+                config = json.loads(self.original.read_bytes())
+                config["profiles"] = config["profiles"][:1]
+                config["rules"] = config["rules"][:1]
+                if collision == "name":
+                    config["profiles"][0]["name"] = "CINEMA"
+                else:
+                    config["rules"][0]["id"] = "night"
+                before = json.dumps(config).encode()
+                base.write_bytes(before)
+                with self.assertRaisesRegex(ProfileStoreError, "duplicate"):
+                    merge_profile(base, self.archive, self.destination, "late", priority="higher")
+                self.assertFalse(self.destination.exists())
+                self.assertEqual(base.read_bytes(), before)

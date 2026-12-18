@@ -308,3 +308,33 @@ class LiveReadStackTests(unittest.TestCase):
         self.assertFalse(peers[0].sent_while_busy)
         self.assertEqual([cmd for kind, cmd, _ in peers[0].frames if kind == "req"],
                          ["setting.getBatch", "setting.getBatch", "state"])
+
+    def test_lighting_page_shows_only_dependencies_of_current_observed_mode(self):
+        from datetime import datetime, timezone
+        from redmi_monitor.gpro_demo import _SETTINGS
+        from redmi_monitor.gpro_read_evidence import Scope, from_reply
+        peers = []
+        bridge = self.bridge(**{A: self.peer_factory(peers)})
+        bridge.connect(A, 39876, PAIR)
+        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
+        for mode, expected in (
+            (2, {"light_mode": 2, "light_illumination": 9, "light_color_value": 3}),
+            (0, {"light_mode": 0, "light_illumination": 9, "light_color_temp": 1}),
+            (1, {"light_mode": 1}),
+            (3, {"light_mode": 3}),
+            (4, {"light_mode": 4}),
+            ("N/A", {}),
+        ):
+            with self.subTest(mode=mode), patch("redmi_monitor.gpro_demo._SETTINGS", {
+                **_SETTINGS, "atmosphere_light_switcher_pm2": mode, "atmosphere_light_color_temp": 1,
+            }):
+                stamp = bridge.request("light")
+                reading = self.reply(bridge)
+                self.assertEqual(reading.state.page.values, expected)
+                evidence = from_reply(reading, Scope.LIGHT, current_revision=stamp,
+                                      observed_at=datetime(2001, 1, 1, tzinfo=timezone.utc),
+                                      expected={"light_illumination": 9}).to_dict()
+                self.assertEqual(evidence["comparison"], "pass" if mode in (0, 2) else "unknown")
+                self.assertEqual(evidence["fields"][0]["observed"], 9 if mode in (0, 2) else None)
+        self.assertEqual([cmd for kind, cmd, _ in peers[0].frames if kind == "req"],
+                         ["setting.getBatch"] * 6)

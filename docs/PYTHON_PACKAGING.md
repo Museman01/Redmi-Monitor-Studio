@@ -186,3 +186,17 @@ The command merges the selected sample using the same neighbor and monotonic
 rules as the portable curve policy, reports the previous and new value at that
 point, and never overwrites a saved file or applies to the monitor. The old
 value can be null if that curve could not be evaluated.
+
+To copy one profile and its associated rules from a portable archive into a
+new library, without overwriting either input:
+
+```sh
+gpro-copilot profile-backup merge-profile active-library.json archive.json PROFILE_ID merged-library.json --priority higher
+```
+
+Use `higher` to place the imported rules after the base library's rules, or
+`lower` to place them before. The saved order within each group is unchanged.
+Conflicting IDs, profile names, or unsupported saved fields in the base are
+rejected before writing. The new file is
+a portable copy, not live session state; no device binding or active preset
+is transferred.
