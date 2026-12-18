@@ -13,9 +13,9 @@ Baseline: upstream [v1.0.6](https://github.com/silence1422/GProCopilot/tree/6786
 | Surface | Verified milestone |
 | --- | --- |
 | Agent and device identity | Offline v3 authenticated reads, capability gating, optional field handling, stale-session isolation, model identification and artifact/pairing decisions. |
-| Display and sound | Offline input/VRR, USB-C, picture/HDR, gaming, audio/EQ and lighting plans; read-only refresh and typed decode. Picture and audio transactions exercised with in-memory acknowledgments and independent readback, including stale/mismatched/incomplete cases. |
-| Profiles and host behavior | Offline profile storage and timed restore decisions, brightness curves and sync policy, HDR dimming memory, shortcut configuration/routing, update availability policy and log formatting. |
-| Cross-platform | Cloud suite passed 176 tests for the snapshot reviewed at this checkpoint. The earlier identical 120-test snapshot passed on cloud and native Windows 11 / Python 3.12.14, as did its simulated CLI launch. Archive SHA-256 `c12ac4b309ff7bbe74b0813809a0cf30531305af8a85ad11ddaf96f2a2206fea`. |
+| Display and sound | Offline input/VRR, USB-C, picture/HDR, gaming, audio/EQ and lighting plans; read-only refresh and typed decode. Picture, audio and input/VRR transactions exercised with in-memory acknowledgments and independent readback, including stale/mismatched/incomplete cases. |
+| Profiles and host behavior | Offline profile storage and timed restore decisions, brightness curves and sync policy, HDR dimming memory, shortcut configuration/routing, portable media-key routing and shell lifecycle decisions, update manifest/digest validation and log formatting. Profile capture and a timed apply/restore journey have independent fixture evidence; the Agent upgrade and per-target write authorization are decision models, not execution. |
+| Cross-platform | Cloud suite passed 221 tests for the snapshot reviewed at this checkpoint. The earlier identical 120-test snapshot passed on cloud and native Windows 11 / Python 3.12.14, as did its simulated CLI launch. Archive SHA-256 `c12ac4b309ff7bbe74b0813809a0cf30531305af8a85ad11ddaf96f2a2206fea`. |
 | Wine | Wine 10.0 installed to a private cloud workspace; local socket restrictions prevented actual Windows console/GUI execution. |
 
 ## Remaining gates
