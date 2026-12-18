@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Sequence
 
 from .gpro_live_read_bridge import LiveReadBridge, Reply
 from .gpro_read_controller import Connection
+from .gpro_read_evidence import Scope, from_reply
 from .gprocopilot import Credentials
 
 PAGES = {
@@ -37,7 +40,7 @@ def reply_view(reply: Reply) -> tuple[str, bool, dict[str, object], tuple[str, .
 
 def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke: bool = False) -> None:
     import tkinter as tk
-    from tkinter import ttk
+    from tkinter import filedialog, ttk
 
     root = tk.Tk()
     if smoke or fixture_smoke:
@@ -56,6 +59,8 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke:
     smoke_error: str | None = None
     closing = False
     connected = False
+    current_revision: tuple[int, int] | None = None
+    evidence = None
     target_input = ttk.Frame(root, padding=12)
     target_input.pack(fill="x")
     ttk.Label(target_input, text="只读模式。仅手动连接已知、已配对的局域网显示器。").grid(
@@ -79,6 +84,9 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke:
     table.pack(fill="both", expand=True, padx=12, pady=(0, 12))
 
     def wipe_table() -> None:
+        nonlocal evidence
+        evidence = None
+        export.state(["disabled"])
         for item in table.get_children():
             table.delete(item)
 
@@ -89,13 +97,14 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke:
         selector.configure(state="readonly" if value else "disabled")
 
     def open_pairing() -> None:
+        nonlocal current_revision
         if closing:
             return
         trying = token.get().strip()
         token.set("")
         try:
             credentials = Credentials(identity.get().strip(), trying)
-            bridge.connect(address.get().strip(), int(port.get().strip()), credentials)
+            current_revision = bridge.connect(address.get().strip(), int(port.get().strip()), credentials)
         except (ValueError, argparse.ArgumentTypeError):
             status.set("请填写有效的私有 IPv4、端口、配对设备 ID 和令牌。")
             return
@@ -106,19 +115,45 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke:
         status.set("正在连接已选的配对地址……")
 
     def request() -> None:
+        nonlocal current_revision
         if connected and not closing:
             chosen = next(key for key, label in PAGES.items() if label == page.get())
             wipe_table()
-            bridge.request(chosen)
+            current_revision = bridge.request(chosen)
             status.set("正在读取所选页面……")
 
     def disconnect() -> None:
+        nonlocal current_revision
         if not closing:
             wipe_table()
             set_connected(False)
             connect_button.state(["disabled"])
-            bridge.disconnect()
+            current_revision = bridge.disconnect()
             status.set("正在关闭连接……")
+
+    def save_evidence() -> None:
+        if evidence is None or closing:
+            return
+        evidence_before_dialog = evidence
+        revision_before_dialog = current_revision
+        destination = filedialog.asksaveasfilename(
+            parent=root, title="导出脱敏 JSON", initialfile="gpro-read-evidence.json",
+            defaultextension=".json", filetypes=(("JSON", "*.json"),),
+        )
+        if not destination:
+            return
+        if evidence is not evidence_before_dialog or current_revision != revision_before_dialog:
+            status.set("页面已变化；请在重新读数后再导出。")
+            return
+        try:
+            with Path(destination).open("x", encoding="utf-8", newline="\n") as handle:
+                handle.write(evidence_before_dialog.to_json())
+        except FileExistsError:
+            status.set("文件已存在，未覆盖。请选择新的文件名。")
+        except OSError:
+            status.set("未能保存脱敏 JSON。")
+        else:
+            status.set("已保存脱敏读数，不包含配对信息或地址。")
 
     connect_button = ttk.Button(target_input, text="连接（只读）", command=open_pairing)
     connect_button.grid(column=2, row=1, padx=5)
@@ -129,9 +164,11 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke:
     selector.bind("<<ComboboxSelected>>", lambda _event: request())
     refresh = ttk.Button(controls, text="刷新当前页面", command=request, state="disabled")
     refresh.pack(side="left", padx=8)
+    export = ttk.Button(controls, text="导出脱敏读数", state="disabled", command=save_evidence)
+    export.pack(side="left", padx=5)
 
     def poll() -> None:
-        nonlocal smoke_stage, smoke_error, smoke_index
+        nonlocal smoke_stage, smoke_error, smoke_index, evidence
         if closing:
             if bridge.stopped:
                 root.destroy()
@@ -147,6 +184,15 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke:
                     table.insert("", "end", text=name, values=(formatted,))
                 for name in unavailable:
                     table.insert("", "end", text=name, values=("此次未取得读数",))
+                if (ready and reply.action == "page" and current_revision == (reply.generation, reply.revision)
+                        and reply.state is not None and reply.state.error is None):
+                    candidate = from_reply(
+                        reply, Scope(reply.state.selected), observed_at=datetime.now(timezone.utc),
+                        current_revision=current_revision,
+                    )
+                    if any(field.observed is not None for field in candidate.fields):
+                        evidence = candidate
+                        export.state(["!disabled"])
                 connect_button.state(["disabled"] if ready else ["!disabled"])
                 can_close = ready or reply.error == "disconnect_failed" or (
                     reply.state is not None and reply.state.error == "disconnect_failed")
@@ -166,7 +212,7 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke:
                             values.get("light_mode") == 2,
                         )
                         shown = {} if reply.state is None else reply.state.page.values
-                        if (not checks[smoke_index] or not shown
+                        if (not checks[smoke_index] or not shown or evidence is None
                                 or reply.state.selected != smoke_pages[smoke_index]):
                             smoke_error = "synthetic scoped page did not reach the form"
                             shutdown()
