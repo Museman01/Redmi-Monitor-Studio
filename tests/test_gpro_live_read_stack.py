@@ -146,3 +146,33 @@ class LiveReadStackTests(unittest.TestCase):
         self.assertEqual(reply.state.page.values, {})
         self.assertEqual(peer.frames, frames)
         self.assertEqual(len(peers), 1)
+
+    def test_idle_wait_continues_with_distinct_timeout_type_as_in_python_310(self):
+        class LegacyTimeout(Exception):
+            pass
+
+        original = asyncio.wait_for
+        tick = Event()
+
+        async def wait_for_with_legacy_idle_timeout(awaitable, timeout):
+            if timeout == .25:
+                try:
+                    return await original(awaitable, timeout=.03)
+                except TimeoutError as exc:
+                    tick.set()
+                    raise LegacyTimeout from exc
+            return await original(awaitable, timeout=timeout)
+
+        peers = []
+        with patch.object(asyncio, "TimeoutError", LegacyTimeout), patch.object(
+                asyncio, "wait_for", wait_for_with_legacy_idle_timeout):
+            bridge = self.bridge(**{A: self.peer_factory(peers)})
+            bridge.connect(A, 39876, PAIR)
+            self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
+            self.assertTrue(tick.wait(1))
+            bridge.request("audio")
+            state = self.reply(bridge).state
+            self.assertEqual(state.page.values["volume"], 42)
+            self.assertFalse(bridge.stopped)
+            bridge.close()
+            self.assertTrue(bridge.wait_closed(2))

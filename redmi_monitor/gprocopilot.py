@@ -255,7 +255,7 @@ class AgentClient:
             if writer is not None:
                 try:
                     await asyncio.wait_for(writer.wait_closed(), 1.0)
-                except (OSError, TimeoutError):
+                except (OSError, asyncio.TimeoutError):
                     pass
 
     async def _read_loop(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:

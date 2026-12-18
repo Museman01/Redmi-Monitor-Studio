@@ -85,7 +85,7 @@ def main(argv: list[str] | None = None, *,
         credentials=Credentials(args.device_id,prompt_token("Paired Agent token: "))
         result=asyncio.run(inspect_once(args.host,args.port,credentials,scope,
                                        make_refresher=make_refresher,page=args.page))
-    except (ValueError, AgentError, OSError, TimeoutError, EOFError, getpass.GetPassWarning,
+    except (ValueError, AgentError, OSError, asyncio.TimeoutError, EOFError, getpass.GetPassWarning,
             argparse.ArgumentTypeError):
         print("Read-only inspection failed. Check the pairing, input and connection.",file=sys.stderr)
         return 2

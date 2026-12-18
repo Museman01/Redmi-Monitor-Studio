@@ -162,7 +162,7 @@ class LiveReadBridge:
                     if self._reported_connected:
                         try:
                             await asyncio.wait_for(self._wake.wait(), timeout=0.25)
-                        except TimeoutError:
+                        except asyncio.TimeoutError:
                             self._publish_local_disconnect()
                     else:
                         await self._wake.wait()
