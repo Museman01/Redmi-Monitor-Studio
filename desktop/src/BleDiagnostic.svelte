@@ -4,6 +4,8 @@
   type Candidate={address:string;name:string;rssi:number|null}
   import {applyControl,availableBleSources,inControlRange as valid} from './control'
   import type {BleObservation as State,ControlRange as Range,BleChange as Change} from './control'
+  import {captureLivePreset, livePresetKey, planLivePreset, readLivePresets} from './live-presets'
+  import type {LivePreset} from './live-presets'
   let {disabled=false}: {disabled?:boolean}=$props()
   let candidates=$state<Candidate[]|null>(null)
   let selected=$state('')
@@ -20,6 +22,36 @@
   const sources=$derived(result?availableBleSources(result):[])
   let controlConfirmed=$state(false)
   let notice=$state('')
+  function loadPresets(): {presets:LivePreset[]; error:string} {
+    try{return {presets:readLivePresets(localStorage.getItem(livePresetKey)),error:''}}
+    catch{return {presets:[],error:'真机预设无法读取，未覆盖原文件。'}}
+  }
+  const stored=loadPresets()
+  let livePresets=$state<LivePreset[]>(stored.presets)
+  let presetStorageBlocked=Boolean(stored.error)
+  let livePresetName=$state('')
+  let presetStatus=$state(stored.error)
+  function savePreset(){
+    if(!result||busy||disabled||presetStorageBlocked)return
+    try{
+      const preset=captureLivePreset(livePresetName,result)
+      if(livePresets.some(p=>p.name===preset.name))throw new Error('真机预设名称已存在。')
+      if(livePresets.length>=20)throw new Error('最多保存 20 个真机预设。')
+      const next=[...livePresets,preset]
+      localStorage.setItem(livePresetKey,JSON.stringify(next))
+      livePresets=next;livePresetName='';presetStatus='已保存设备读回的数值。'
+    }catch(e){presetStatus=e instanceof Error?e.message:'无法保存真机预设。'}
+  }
+  function stagePreset(preset:LivePreset){
+    if(!result||!experimental||busy||disabled)return
+    controlConfirmed=false
+    try{
+      const planned=planLivePreset(preset,result)
+      syncValues()
+      for(const c of planned){if(c.kind==='backlight')backlight=c.value;else volume=c.value}
+      presetStatus=planned.length?'已载入待确认的更改，尚未写入。':'设备当前值已与预设一致。'
+    }catch(e){presetStatus=e instanceof Error?e.message:'无法载入真机预设。'}
+  }
   function progress(value:number|undefined,range:Range):string{return ((value??range.min)-range.min)/Math.max(1,range.max-range.min)*100+'%'}
   const changes=$derived.by(()=>{
     const out:Change[]=[]
@@ -87,6 +119,21 @@
   {#if result}
     <dl class="diagnostics"><div><dt>设备记录的输入源</dt><dd>{result.source===null?'未知':sourceName(result.source)}</dd></div><div><dt>背光</dt><dd>{result.backlight??'未知'}{result.backlight===null?'':'%'}</dd></div><div><dt>音量</dt><dd>{result.volume??'未知'}{result.volume===null?'':'%'}</dd></div><div><dt>静音</dt><dd>{result.muted===null?'未知':result.muted?'是':'否'}</dd></div></dl>
     <p class="hint">已断开</p>
+    {#if result.capabilities.backlight!==null||result.capabilities.volume!==null||livePresets.length>0}
+      <details class="extra">
+        <summary>真机背光与音量预设</summary>
+        <p class="hint">仅保存刚读到的背光和音量。不包含模拟画质、HDR、输入源或静音。</p>
+        <form class="connect" onsubmit={e=>{e.preventDefault();savePreset()}}>
+          <label for="live-preset-name">真机预设名称</label>
+          <input id="live-preset-name" maxlength="24" bind:value={livePresetName} disabled={busy||disabled||presetStorageBlocked}/>
+          <button type="submit" disabled={busy||disabled||presetStorageBlocked||!livePresetName.trim()}>保存读回值</button>
+        </form>
+        {#each livePresets as p (p.name)}
+          <button disabled={!experimental||busy||disabled} onclick={()=>stagePreset(p)}>载入 {p.name}</button>
+        {/each}
+        {#if presetStatus}<p class="hint" aria-live="polite">{presetStatus}</p>{/if}
+      </details>
+    {/if}
     {#if result.capabilities.backlight!==null||result.capabilities.volume!==null||result.capabilities.mute===true||sources.length>0}
       <label class="mode-switch"><input type="checkbox" class="toggle" bind:checked={experimental} disabled={busy||disabled} onchange={syncValues}/> 允许控制</label>
       {#if experimental}
