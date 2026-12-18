@@ -71,6 +71,9 @@ def offline_check() -> dict[str, object]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     actual = list(sys.argv[1:] if argv is None else argv)
+    if actual and actual[0] == "log-summary":
+        from .gpro_log_summary import main as log_main
+        return log_main(actual[1:])
     if actual and actual[0] == "compare-read":
         from .gpro_evidence_cli import main as compare_main
         return compare_main(actual[1:])
@@ -108,7 +111,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         from .gpro_preview import main as demo_main
         return demo_main(actual[1:])
     parser = argparse.ArgumentParser(
-        epilog="Commands: compare-read, brightness-curve, update-check, profiles, profile-backup, rule-day, preferences, demo, exercise, local-view, shortcuts, profile-plan. Use COMMAND --help for options.",
+        epilog="Commands: log-summary, compare-read, brightness-curve, update-check, profiles, profile-backup, rule-day, preferences, demo, exercise, local-view, shortcuts, profile-plan. Use COMMAND --help for options.",
         description="Redmi Monitor Studio | portable Python GProCopilot checkpoint (no automatic discovery or writes).")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--demo", action="store_true", help="open the clearly labeled offline desktop demo")

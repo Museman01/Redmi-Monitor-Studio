@@ -211,3 +211,10 @@ To preview a nominal day of preset transitions, run
 The starting preset is the assumed state at midnight, with no carried-over
 session. The report assumes the requested changes would succeed, models no DST
 or manually intervening actions, and never applies a preset or alters the file.
+
+For counts by severity in an existing upstream runtime log, run
+`gpro-copilot log-summary --file /local/path/runtime.log` (or select
+`runtime.1.log`). Reads at most the last 2 MiB; when trimmed, it skips the
+leading line fragment through its first newline. Only newline-terminated
+records with recognizable headers contribute to severity counts. Reports contain counts and truncation flags, not log text.
+It does not capture new events or change the selected log.
