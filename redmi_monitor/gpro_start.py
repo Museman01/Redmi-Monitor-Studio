@@ -35,7 +35,7 @@ def offline_check() -> dict[str, object]:
         if not reply_view(get_reply())[1]:
             raise RuntimeError("fixture authentication failed")
         for page, field, expected in (
-            ("overview", "input_source", 29), ("picture", "brightness", 46),
+            ("overview", "is_desktop_source", True), ("picture", "brightness", 46),
             ("audio", "volume", 42), ("game", "signal_is_hdr", False),
             ("light", "light_mode", 2),
         ):
@@ -46,6 +46,8 @@ def offline_check() -> dict[str, object]:
             if (not ok or response.state is None or response.state.selected != page
                     or type(observed) is not type(expected) or observed != expected):
                 raise RuntimeError("offline scoped page check failed")
+            if page == "overview" and "input_source" in values:
+                raise RuntimeError("offline Desktop fixture exposed a stale connector")
             evidence = from_reply(response, Scope(page), observed_at=datetime.now(timezone.utc),
                                   current_revision=revision)
             safe = evidence.to_dict()

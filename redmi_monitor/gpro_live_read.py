@@ -72,6 +72,8 @@ def reply_view(reply: Reply) -> tuple[str, bool, dict[str, object], tuple[str, .
 
 def display_observation(field: str, value: object) -> tuple[str, str]:
     """Format verified values for the UI, never for evidence or state updates."""
+    if field == "is_desktop_source" and value is True:
+        return "当前输入源", "桌面"
     if field == "input_source" and type(value) is int:
         try:
             name = InputSource(value).label
@@ -253,7 +255,7 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke:
                         shutdown()
                     elif reply.action == "page" and smoke_stage == "connect":
                         checks = (
-                            values.get("input_source") == 29, values.get("brightness") == 46,
+                            values.get("is_desktop_source") is True, values.get("brightness") == 46,
                             values.get("volume") == 42 and values.get("muted") is False,
                             values.get("input_source") == 29 and values.get("signal_is_hdr") is False,
                             values.get("light_mode") == 2,

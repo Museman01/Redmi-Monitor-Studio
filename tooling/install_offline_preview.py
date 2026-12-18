@@ -1,4 +1,4 @@
-"""Install the supplied Python preview in a new directory without an index."""
+"""Verify or install the supplied Python preview without an index."""
 from __future__ import annotations
 
 import argparse
@@ -36,15 +36,26 @@ def verify_bundle(folder: Path) -> tuple[str, bytes]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", required=True, type=Path,
-                        help="new directory for the preview virtual environment")
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--target", type=Path, help="new directory for the preview virtual environment")
+    action.add_argument("--verify-only", action="store_true",
+                        help="check the bundled wheel checksum without installing or running it")
     options = parser.parse_args(argv)
+    phase = "checking Python version"
+    created = False
     try:
         if sys.version_info < (3, 10):
             raise ValueError("Python 3.10 or newer is required")
+        phase = "verifying the bundle checksum"
         wheel_name, wheel_bytes = verify_bundle(Path(__file__).resolve().parent)
+        if options.verify_only:
+            print(json.dumps({"checksum_verified": True, "installed": False,
+                              "wheel": wheel_name, "sha256": sha256(wheel_bytes).hexdigest()}, ensure_ascii=True))
+            return 0
+        phase = "creating the target directory"
         target = options.target.absolute()
         target.mkdir(exist_ok=False)
+        created = True
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PYTHON", "PIP_"))}
         env.update(PIP_NO_INDEX="1", PIP_CONFIG_FILE=os.devnull, PIP_DISABLE_PIP_VERSION_CHECK="1")
 
@@ -52,20 +63,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             return subprocess.run(args, cwd=target, env=env, check=True, capture_output=True,
                                   text=True, encoding="utf-8", timeout=120).stdout
 
+        phase = "creating the Python virtual environment"
         run(sys.executable, "-I", "-m", "venv", str(target))
         bin_dir = target / ("Scripts" if os.name == "nt" else "bin")
         python = bin_dir / ("python.exe" if os.name == "nt" else "python")
         executable = bin_dir / ("gpro-copilot.exe" if os.name == "nt" else "gpro-copilot")
+        phase = "installing the verified wheel offline"
         with TemporaryDirectory(prefix="verified-preview-", dir=target) as scratch:
             wheel = Path(scratch) / wheel_name
             wheel.write_bytes(wheel_bytes)
             run(str(python), "-I", "-m", "pip", "install", "--no-index", "--no-deps", "--no-cache-dir", str(wheel))
+        phase = "running the installed offline fixture"
         check = json.loads(run(str(executable), "--offline-check"))
-        if check.get("ok") is not True or check.get("simulation_only") is not True:
+        if (not isinstance(check, dict) or check.get("ok") is not True
+                or check.get("simulation_only") is not True or check.get("authentication") != "fixture"
+                or check.get("read_scopes") != ["overview", "picture", "audio", "game", "light"]
+                or check.get("disconnect") != "cleared"):
             raise ValueError("installed preview did not produce the offline fixture result")
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        print(f"Preview setup failed ({type(exc).__name__}); the installer never overwrites an existing target.",
-              file=sys.stderr)
+        suffix = (" The new directory may contain a partial install; choose a different new target for a retry."
+                  if created else " No target directory was created.")
+        print(f"Preview setup failed while {phase} ({type(exc).__name__}).{suffix}", file=sys.stderr)
         return 2
     print(json.dumps({"installed": True, "executable": str(executable), "self_check": check},
                      ensure_ascii=True))

@@ -84,7 +84,7 @@ class LiveReadIntegratedFixtureTests(unittest.TestCase):
                 bridge.connect(_FIXTURE_ADDRESS, _FIXTURE_PORT, _FIXTURE_CREDENTIALS)
                 self.assertTrue(reply_view(wait(bridge))[1])
                 for selected, field, expected in (
-                    ("overview", "input_source", 29), ("picture", "brightness", 46),
+                    ("overview", "is_desktop_source", True), ("picture", "brightness", 46),
                     ("audio", "volume", 42), ("game", "input_source", 29),
                     ("light", "light_mode", 2),
                 ):

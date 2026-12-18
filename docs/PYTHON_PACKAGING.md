@@ -110,6 +110,11 @@ The target must be a new directory. The installer verifies the included wheel
 against the bundle's checksum, installs with no index or dependencies into that
 directory, and runs the offline fixture check. The checksum checks integrity,
 not publisher authenticity. Use the Python installer only with a trusted bundle.
+Before installing, run `python install_offline_preview.py --verify-only` to check
+the wheel bytes against the bundled checksum without creating a directory or
+running the wheel. If setup fails after creating the requested directory, the
+installer reports the failed step and leaves that directory in place; retry
+with a fresh target.
 
 To adjust one saved picture setting without applying it to a monitor, use
 `gpro-copilot profiles --file profiles.json set-setting PROFILE_ID brightness 0`.
@@ -200,3 +205,9 @@ Conflicting IDs, profile names, or unsupported saved fields in the base are
 rejected before writing. The new file is
 a portable copy, not live session state; no device binding or active preset
 is transferred.
+
+To preview a nominal day of preset transitions, run
+`gpro-copilot rule-day --file profiles.json --day 2026-12-19 --assume-starting-profile PROFILE_ID`.
+The starting preset is the assumed state at midnight, with no carried-over
+session. The report assumes the requested changes would succeed, models no DST
+or manually intervening actions, and never applies a preset or alters the file.

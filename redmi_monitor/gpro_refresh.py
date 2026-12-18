@@ -110,7 +110,8 @@ _GLOBAL_KEYS = {
 
 
 _SCOPE_FIELDS = {
-    RefreshScope.OVERVIEW: (*_PICTURE_FIELDS, *_DEVICE_STATE_FIELDS, F.SIGNAL_IS_HDR),
+    RefreshScope.OVERVIEW: (*_PICTURE_FIELDS, *_DEVICE_STATE_FIELDS, F.SIGNAL_IS_HDR,
+                            F.IS_DESKTOP_SOURCE),
     RefreshScope.PICTURE: (*_PICTURE_FIELDS, F.SIGNAL_IS_HDR, F.USB_C_TYPE, F.USB_POWER_SUPPLY),
     RefreshScope.GAME: (*_GAME_FIELDS, F.SIGNAL_IS_HDR),
     RefreshScope.SOURCE: (F.USB_C_TYPE, F.USB_POWER_SUPPLY, F.IS_DESKTOP_SOURCE),
@@ -280,10 +281,12 @@ class MonitorRefresher:
                 updates.update(MonitorCodec.decode_system_settings(requested(system_raw, SOURCE_SYSTEM_SETTINGS_KEYS)))
 
         if scope in (RefreshScope.AUDIO, RefreshScope.OVERVIEW):
-            state = await optional("device_state", session.read_state)
+            desktop = scope is RefreshScope.OVERVIEW
+            state = await optional("device_state", lambda: session.read_state(include_desktop=desktop))
             if state is not None:
                 decoded_state = MonitorCodec.decode_state(state)
-                decoded_state.pop(F.IS_DESKTOP_SOURCE, None)
+                if not desktop:
+                    decoded_state.pop(F.IS_DESKTOP_SOURCE, None)
                 updates.update(decoded_state)
 
         if scope is RefreshScope.SOURCE:

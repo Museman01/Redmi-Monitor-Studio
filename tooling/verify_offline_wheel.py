@@ -144,6 +144,16 @@ if not local_command(restored_header + ["save-rule", "r2", "p2", "01:00", "04:00
     raise SystemExit("installed overlapping rule could not be saved")
 if local_command(restored_header + ["rule-at", "03:00"])["rule_id"] != "r2":
     raise SystemExit("installed overlap did not choose the later rule")
+before_transitions = restored.read_bytes()
+transitions = local_command(["rule-day", "--file", str(restored), "--day", "2026-12-19",
+                             "--assume-starting-profile", "p3"])
+actions = [(row["start"], row["hypothetical_transition"]["action"],
+            row["hypothetical_transition"]["assumed_active_profile_id"])
+           for row in transitions["segments"] if "hypothetical_transition" in row]
+if (actions != [("00:00", "apply", "p1"), ("01:00", "apply", "p2"), ("04:00", "apply", "p1"),
+                ("06:00", "restore", "p3"), ("22:30", "apply", "p1")]
+        or restored.read_bytes() != before_transitions):
+    raise SystemExit("installed schedule transition preview disagreed or modified the library")
 local_command(restored_header + ["move-rule", "r1", "higher"])
 if local_command(restored_header + ["rule-at", "03:00"])["rule_id"] != "r1":
     raise SystemExit("installed rule priority did not persist")
@@ -269,7 +279,8 @@ if local_command(pref_header + ["show"])["theme"] != "dark":
 print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": True,
                   "installed_offline_check": evidence, "installed_local_profiles": True,
                   "installed_local_preferences": True, "installed_profile_backup_restore": True,
-                  "installed_whole_day_preview": True, "installed_profile_clone": True,
+                  "installed_whole_day_preview": True,
+        "installed_schedule_transition_preview": True, "installed_profile_clone": True,
                   "installed_headless_demo": True, "installed_profile_compare": True,
                   "installed_fixture_exercises": True, "installed_profile_export_import": True,
                   "installed_local_view": True, "installed_rule_priority": True,

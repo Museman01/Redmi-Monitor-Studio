@@ -338,3 +338,37 @@ class LiveReadStackTests(unittest.TestCase):
                 self.assertEqual(evidence["fields"][0]["observed"], 9 if mode in (0, 2) else None)
         self.assertEqual([cmd for kind, cmd, _ in peers[0].frames if kind == "req"],
                          ["setting.getBatch"] * 6)
+
+    def test_overview_desktop_readback_overrides_last_external_input_then_clears(self):
+        from redmi_monitor.gpro_demo import _STATE
+        peers = []
+
+        class DesktopFixture(RecordingAgent):
+            def write(self, raw):
+                frame = json.loads(raw)
+                if frame.get("cmd") == "state":
+                    self.state_params.append(frame["p"])
+                super().write(raw)
+
+        def create():
+            peer = DesktopFixture()
+            peer.state_params = []
+            peers.append(peer)
+            return peer
+
+        bridge = self.bridge(**{A: create})
+        bridge.connect(A, 39876, PAIR)
+        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
+
+        for desktop, intended in ((True, {"is_desktop_source": True}),
+                                  (False, {"input_source": 29}),
+                                  (None, {"input_source": 29})):
+            with patch("redmi_monitor.gpro_demo._STATE", {**_STATE, "desktopActive": desktop}):
+                bridge.request("overview")
+                values = self.reply(bridge).state.page.values
+                self.assertEqual({k: values[k] for k in ("input_source", "is_desktop_source")
+                                  if k in values}, intended)
+        bridge.request("audio")
+        self.assertEqual(self.reply(bridge).state.selected, "audio")
+        self.assertEqual(peers[0].state_params, [{"desktop": True}] * 3 + [{}])
+        self.assertEqual(len(peers), 1)
