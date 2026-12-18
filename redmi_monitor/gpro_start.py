@@ -1,0 +1,97 @@
+"""Portable entry point for Redmi Monitor Studio's Python GProCopilot checkpoint."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from typing import Sequence
+
+
+def offline_check() -> dict[str, object]:
+    """Run the installed client with a strictly in-memory peer and no Tk."""
+    from .gpro_live_read import reply_view
+    from .gpro_live_read_fixture import (
+        _FIXTURE_ADDRESS, _FIXTURE_CREDENTIALS, _FIXTURE_PORT, fixture_bridge,
+    )
+
+    bridge = fixture_bridge()
+    scope_results = []
+    closed = False
+
+    def get_reply():
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            results = bridge.poll()
+            if results:
+                return results[-1]
+            time.sleep(.005)
+        raise RuntimeError("offline peer did not respond")
+
+    try:
+        bridge.connect(_FIXTURE_ADDRESS, _FIXTURE_PORT, _FIXTURE_CREDENTIALS)
+        if not reply_view(get_reply())[1]:
+            raise RuntimeError("fixture authentication failed")
+        for page, field, expected in (
+            ("overview", "input_source", 29), ("picture", "brightness", 46),
+            ("audio", "volume", 42), ("game", "signal_is_hdr", False),
+            ("light", "light_mode", 2),
+        ):
+            bridge.request(page)
+            response = get_reply()
+            _, ok, values, _ = reply_view(response)
+            observed = values.get(field)
+            if (not ok or response.state is None or response.state.selected != page
+                    or type(observed) is not type(expected) or observed != expected):
+                raise RuntimeError("offline scoped page check failed")
+            scope_results.append(page)
+        bridge.disconnect()
+        response = get_reply()
+        if response.action != "disconnect" or reply_view(response)[1:3] != (False, {}):
+            raise RuntimeError("offline disconnect check failed")
+    finally:
+        bridge.close()
+        closed = bridge.wait_closed(3)
+    if not closed:
+        raise RuntimeError("offline worker did not shut down")
+    return {"ok": True, "simulation_only": True, "authentication": "fixture",
+            "read_scopes": scope_results, "disconnect": "cleared"}
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Redmi Monitor Studio | portable Python GProCopilot checkpoint (no automatic discovery or writes).")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--demo", action="store_true", help="open the clearly labeled offline desktop demo")
+    mode.add_argument("--read-only", action="store_true", help="open the manually selected already-paired monitor reader")
+    mode.add_argument("--offline-check", action="store_true", help="check the installed read-only stack without a monitor")
+    args = parser.parse_args(argv)
+    if args.offline_check:
+        try:
+            result = offline_check()
+        except (OSError, RuntimeError):
+            print("Offline check failed; no monitor was contacted.", file=sys.stderr)
+            return 2
+        print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+        return 0
+    if args.demo or args.read_only:
+        if args.demo:
+            from .gpro_preview import main as launch
+        else:
+            from .gpro_live_read import main as launch
+        try:
+            return launch([])
+        except ImportError:
+            print("Tk is not available; use --offline-check.", file=sys.stderr)
+            return 2
+        except Exception as exc:
+            if exc.__class__.__name__ != "TclError":
+                raise
+            print("Tk could not open; use --offline-check.", file=sys.stderr)
+            return 2
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
