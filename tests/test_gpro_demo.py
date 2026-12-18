@@ -55,3 +55,17 @@ class DemoCliTests(unittest.TestCase):
                 self.assertEqual(entries["picture"], expected)
                 self.assertTrue(entries["automation"])
                 self.assertEqual("disconnectedPrompt" in result["tray"]["sections"], not expected)
+
+    def test_authenticated_fixture_navigation_through_the_standard_controller(self):
+        output = io.StringIO()
+        with patch("asyncio.open_connection", side_effect=AssertionError("real transport forbidden")):
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(main(["dashboard", "--json"]), 0)
+        doc = json.loads(output.getvalue())
+        self.assertTrue(doc["simulated"])
+        self.assertEqual(doc["pages"]["audio"]["values"]["volume"], 42)
+        self.assertEqual(doc["pages"]["audio"]["values"]["eq_band500"], 1)
+        self.assertEqual(doc["pages"]["overview"]["values"]["input_source"], 29)
+        self.assertEqual(doc["pages"]["picture"]["values"]["brightness"], 46)
+        self.assertEqual(doc["pages"]["settings"]["values"], {})
+        self.assertEqual(doc["after_disconnect"], {"status": "disconnected", "values": {}})

@@ -7,6 +7,7 @@ or monitor commands. The paired scenarios mean synthetic pairing only.
 from __future__ import annotations
 
 import argparse
+import asyncio
 from dataclasses import asdict, dataclass
 import json
 import sys
@@ -14,6 +15,7 @@ from typing import Sequence
 
 from .gpro_codec import MonitorSnapshot
 from .gpro_dashboard import page_scope, project_page
+from .gpro_profile_preview import FIXTURE_LABEL, ProfileActionPreview
 from .gpro_refresh import RefreshResult
 from .gpro_view_state import PAGES, Page, ViewInputs, sidebar_sections, sidebar_status
 
@@ -172,12 +174,41 @@ def run_tk(scenario: str, page: Page, *, smoke: bool = False) -> None:
     scrollbar.grid(row=2, column=1, sticky="ns")
     rows.configure(yscrollcommand=scrollbar.set)
     current_page = page
+    action = ProfileActionPreview()
+    cases = {
+        "正常回读": "verified", "命令被拒绝": "reject", "过期回读": "stale",
+        "输入源改变": "wrong_input", "连接被替换": "reconnect",
+    }
+    lab = ttk.LabelFrame(detail, text="预设操作演练（与真实设备无关）", padding=8)
+    lab.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+    ttk.Label(lab, text=FIXTURE_LABEL).pack(anchor="w")
+    bar = ttk.Frame(lab)
+    bar.pack(fill="x", pady=5)
+    demo_case = tk.StringVar(value="正常回读")
+    ttk.Combobox(bar, state="readonly", textvariable=demo_case, width=13,
+                 values=tuple(cases)).pack(side="left")
+    demo_out = ttk.Label(lab, text=action.status.message, wraplength=420)
+    demo_out.pack(anchor="w")
+
+    def update_action(recover: bool) -> None:
+        result = asyncio.run(action.recover() if recover else action.run(cases[demo_case.get()]))
+        demo_out.configure(text=f"{result.message}（模拟操作 {result.fake_dispatches}，回读 {result.fake_readbacks}）")
+        recover_demo.state(["!disabled"] if result.recovery_available else ["disabled"])
+
+    apply_demo = ttk.Button(bar, text="模拟应用", command=lambda: update_action(False))
+    apply_demo.pack(side="left", padx=6)
+    recover_demo = ttk.Button(bar, text="模拟恢复", command=lambda: update_action(True), state="disabled")
+    recover_demo.pack(side="left")
 
     def render(requested: Page) -> None:
         nonlocal current_page
         key = next(key for key, (label, _) in SCENARIOS.items() if label == scenario_var.get())
         model = preview_model(key, requested)
         current_page = model.page
+        if current_page == "automation":
+            lab.grid()
+        else:
+            lab.grid_remove()
         title.configure(text=_PAGE_LABELS[model.page])
         status.configure(text=f"{model.status}  /  不连接、不写入显示器")
         for widget in nav.winfo_children():
@@ -230,9 +261,17 @@ def run_tk(scenario: str, page: Page, *, smoke: bool = False) -> None:
                 preview = preview_model(key, spec.id)
                 if title.cget("text") != _PAGE_LABELS[preview.page] or len(rows.get_children()) < 2:
                     raise RuntimeError("preview widgets did not reflect selected page")
+        render("automation")
+        demo_case.set("命令被拒绝")
+        apply_demo.invoke()
+        if action.status.verified or not action.status.recovery_available:
+            raise RuntimeError("preview did not report fixture rejection")
+        recover_demo.invoke()
+        if not action.status.verified:
+            raise RuntimeError("preview did not verify fresh fixture recovery")
     finally:
         root.destroy()
-    print("Tk smoke passed: 7 pages × 3 offline scenarios")
+    print("Tk smoke passed: 7 pages × 3 offline scenarios, plus profile reject/recover")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

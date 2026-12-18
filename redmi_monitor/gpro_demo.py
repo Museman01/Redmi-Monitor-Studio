@@ -9,12 +9,17 @@ import json
 import secrets
 from typing import Any
 
+from .gpro_read_controller import ReadController
+from .gpro_refresh import MonitorRefresher
 from .gpro_view_state import PAGES, ViewInputs, sidebar_sections, sidebar_status, tray_view, view_for
 from .gprocopilot import AgentClient, Credentials
 
 _STATE = {"volume": 42, "muted": False, "backlight": 31, "desktopActive": True}
 _CAPS = dict.fromkeys(("stateEvents", "videoSignal", "systemSettings", "jniExec", "soundEffect"), True)
-_SETTINGS = {"demo_picture_mode": "standard", "demo_low_latency": True}
+_SETTINGS = {
+    "demo_picture_mode": "standard", "demo_low_latency": True, "picture_mode": 7,
+    "mitv.tvplayer.hdmi.last.source": 29, "picture_backlight": 31, "picture_brightness": 46,
+}
 _SOUND = {"activeModeId": 1, "dapSurround": 0, "dapDialogueEnhance": 1,
           "dapBassEnhance": 2, "eqLevels": [0, 1, 0, -1, 0], "outputDevice": 0}
 
@@ -108,6 +113,27 @@ async def demo_status() -> dict[str, Any]:
         await client.close()
 
 
+async def demo_dashboard() -> dict[str, Any]:
+    """Navigate an authenticated fixture using the normal portable controller."""
+    credentials = Credentials(secrets.token_hex(16), secrets.token_hex(32))
+    simulator = _OfflineAgent(credentials)
+    client = AgentClient("offline.invalid", 1, credentials, connector=simulator.open_connection)
+    controller = ReadController(MonitorRefresher(client), view=ViewInputs(sound_effect=True))
+    await controller.connect()
+    try:
+        views = {}
+        for page in ("audio", "overview", "picture", "settings"):
+            result = await controller.request(page)
+            if result is None or result.error:
+                raise RuntimeError("offline dashboard could not read the fixture")
+            views[page] = {"sections": result.page.view.sections, "values": dict(result.page.values),
+                           "unavailable": result.page.unavailable}
+    finally:
+        after = await controller.disconnect()
+    return {"mode": "offline-dashboard", "simulated": True, "pages": views,
+            "after_disconnect": {"status": after.connection.value, "values": dict(after.page.values)}}
+
+
 def demo_pages(*, offline: bool) -> dict[str, Any]:
     """Render a reference navigation model using only local, fabricated capability flags."""
     view = ViewInputs() if offline else ViewInputs(
@@ -124,13 +150,18 @@ def demo_pages(*, offline: bool) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Show simulated Agent status without a network or monitor.")
-    parser.add_argument("command", nargs="?", choices=["status", "pages"], default="status")
+    parser.add_argument("command", nargs="?", choices=["status", "pages", "dashboard"], default="status")
     parser.add_argument("--json", action="store_true", help="output JSON instead of a status summary")
     parser.add_argument("--disconnected", action="store_true", help="show disconnected layout in pages")
     args = parser.parse_args(argv)
     if args.disconnected and args.command != "pages":
         parser.error("--disconnected is only available with pages")
-    result = demo_pages(offline=args.disconnected) if args.command == "pages" else asyncio.run(demo_status())
+    if args.command == "pages":
+        result = demo_pages(offline=args.disconnected)
+    elif args.command == "dashboard":
+        result = asyncio.run(demo_dashboard())
+    else:
+        result = asyncio.run(demo_status())
     if args.json:
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     elif args.command == "pages":
@@ -139,6 +170,11 @@ def main(argv: list[str] | None = None) -> int:
             for page, enabled in group["entries"]:
                 status = "available" if enabled else "unavailable"
                 print(f"{page['id']:12} {status}")
+    elif args.command == "dashboard":
+        print("OFFLINE DASHBOARD (authenticated fixture; no monitor connected)")
+        for page, view in result["pages"].items():
+            print(f"{page}: {len(view['values'])} observed values")
+        print("Disconnected; no cached values displayed.")
     else:
         state, video = result["state"], result["video"]
         print(f"OFFLINE DEMO (simulated; no monitor connected)\n"

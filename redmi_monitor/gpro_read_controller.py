@@ -18,6 +18,10 @@ from .gprocopilot import AgentError
 
 
 class ReadRefresher(Protocol):
+    @property
+    def connected(self) -> bool: ...
+    @property
+    def generation(self) -> int: ...
     async def connect(self) -> None: ...
     async def close(self) -> None: ...
     async def refresh(self, scope: RefreshScope) -> RefreshResult: ...
@@ -53,6 +57,7 @@ class ReadController:
         self._close_task: asyncio.Task[ReadControllerState | None] | None = None
         self._connect_ready: asyncio.Event | None = None
         self._generation = 0
+        self._transport_generation: int | None = None
         self._revision = 0
         self._connection = Connection.DISCONNECTED
         self._selected: Page = "overview"
@@ -62,12 +67,23 @@ class ReadController:
 
     @property
     def state(self) -> ReadControllerState:
+        self._check_transport()
         view = replace(self._view, connected=self._connection is Connection.CONNECTED,
                        connecting=self._connection is Connection.CONNECTING)
         projected = project_page(self._selected, view, self._observation)
         projected = replace(projected, values=MappingProxyType(dict(projected.values)))
         return ReadControllerState(self._connection, self._selected, projected,
                                    self._refreshing, self._error)
+
+    def _check_transport(self) -> None:
+        if self._connection is Connection.CONNECTED and (
+            not self._refresher.connected or self._refresher.generation != self._transport_generation
+        ):
+            self._generation += 1
+            self._transport_generation = None
+            self._connection = Connection.DISCONNECTED
+            self._invalidate()
+            self._error = "connection_lost"
 
     def _invalidate(self) -> None:
         self._revision += 1
@@ -83,6 +99,7 @@ class ReadController:
         return self.state
 
     async def connect(self) -> ReadControllerState | None:
+        self._check_transport()
         if self._connection is Connection.CONNECTED:
             return self.state
         if self._connection is Connection.CONNECTING:
@@ -113,6 +130,7 @@ class ReadController:
                     return self.state
                 if generation != self._generation:
                     return None
+                self._transport_generation = self._refresher.generation
                 self._connection = Connection.CONNECTED
                 return self.state
         except asyncio.CancelledError:
@@ -172,6 +190,7 @@ class ReadController:
             async with self._gate:
                 if not current():
                     return None
+                self._check_transport()
                 if self._connection is not Connection.CONNECTED:
                     self._refreshing = False
                     return self.state

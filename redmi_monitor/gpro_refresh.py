@@ -160,6 +160,14 @@ class MonitorRefresher:
         return cls(AgentClient(host, port, credentials))
 
     @property
+    def connected(self) -> bool:
+        return self._session.connected
+
+    @property
+    def generation(self) -> int:
+        return self._session.generation
+
+    @property
     def snapshot(self) -> MonitorSnapshot:
         if (not self._session.connected
                 or self._published_generation != self._session.generation):

@@ -5,6 +5,7 @@ Baseline: upstream [v1.0.6](https://github.com/silence1422/GProCopilot/tree/6786
 ## Run the current checkpoint
 
 - `python -m unittest discover -s tests` runs offline tests without a monitor.
+- `python -m redmi_monitor.gpro_demo dashboard --json` exercises authenticated, fixture-backed dashboard navigation and disconnect invalidation.
 - `python -m redmi_monitor.gpro_demo status --json` uses only an in-memory mock Agent. Output is synthetic.
 - `python -m redmi_monitor.gpro_demo pages --disconnected --json` previews the seven-page navigation model and tray without a monitor. Omit `--disconnected` to simulate the paired layout.
 - `python -m redmi_monitor.gpro_preview` shows the read-only desktop mock. Use `--headless --scenario paired --page picture` for JSON, or `--smoke` to exercise Tk widgets without making a window visible.
@@ -16,8 +17,8 @@ Baseline: upstream [v1.0.6](https://github.com/silence1422/GProCopilot/tree/6786
 | --- | --- |
 | Agent and device identity | Offline v3 authenticated reads, capability gating, optional field handling, stale-session isolation, model identification and artifact/pairing decisions. |
 | Display and sound | Offline input/VRR, USB-C, picture/HDR, gaming, audio/EQ and lighting plans; read-only refresh and typed decode, with authenticated generation and port checks around source-dependent reads. Picture, audio, input/VRR, USB-C and ambient-light transactions exercised with in-memory acknowledgments and independent readback, including stale/mismatched/incomplete cases. |
-| Profiles and host behavior | Offline profile storage and timed restore decisions, brightness curves and sync policy, HDR dimming memory, shortcut configuration/routing, portable media-key routing and shell lifecycle decisions, seven-page and tray presentation model, update manifest/digest validation and log formatting. Profile capture, serialized page reads, prepared profile execution with independent readback and a timed apply/restore runner have fixture evidence; the Agent upgrade and per-target write authorization are decision models, not execution. |
-| Cross-platform | Cloud suite passed 277 tests. The prior identical 221-test snapshot passed on cloud and native Windows 11 / Python 3.12.14, as did its simulated CLI launch. Archive SHA-256 `ad7ee73e46508f2951b78093a3126854085e354851db7f57d78db01dfd7ad303`. |
+| Profiles and host behavior | Offline profile storage and timed restore decisions, brightness curves and sync policy, HDR dimming memory, shortcut configuration/routing, portable media-key routing and shell lifecycle decisions, seven-page and tray presentation model, update manifest/digest validation and log formatting. Profile capture, serialized page reads, prepared profile execution with independent readback a timed apply/restore runner, and a brightness/HDR reconciliation runner have fixture evidence; the Agent upgrade and per-target write authorization are decision models, not execution. |
+| Cross-platform | The identical 290-test snapshot passed on cloud and the user's Windows 11 build 26300 / Python 3.12.14. The native Python/Tk process exercised seven pages in three offline scenarios plus rejection and fresh recovery in a withdrawn window. Offline dashboard also ran. Archive SHA-256 `e67e249b925b8716eb60ebd9b6cd3b07907b2b8c9f2733716c05122ff4214818`. |
 | Wine | Wine 10.0 installed to a private cloud workspace; local socket restrictions prevented actual Windows console/GUI execution. |
 
 ## Remaining gates

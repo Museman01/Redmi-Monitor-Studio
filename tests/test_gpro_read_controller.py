@@ -238,3 +238,27 @@ class ReadControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(disconnected.page.values, {})
         self.assertEqual(fake.calls, ["connect", "state", "sound", "global", "video",
                                      "global", "global", "state", "video", "global", "close"])
+
+    async def test_transport_drop_revokes_visible_page_even_without_refresh(self):
+        await self.controller.connect()
+        page = await self.controller.request("audio")
+        self.assertEqual(page.page.values["volume"], 1)
+        self.fake.connected = False
+        invalidated = self.controller.state
+        self.assertIs(invalidated.connection, Connection.DISCONNECTED)
+        self.assertEqual(invalidated.error, "connection_lost")
+        self.assertEqual(invalidated.page.values, {})
+        await self.controller.connect()
+        self.assertEqual((await self.controller.request("audio")).page.values["volume"], 2)
+
+    async def test_unexpected_transport_generation_rejects_inflight_read(self):
+        await self.controller.connect()
+        self.fake.refresh_release.clear()
+        task = asyncio.create_task(self.controller.request("audio"))
+        await self.fake.refresh_started.wait()
+        self.fake.generation += 1
+        self.fake.refresh_release.set()
+        invalidated = await task
+        self.assertEqual(invalidated.error, "connection_lost")
+        self.assertIs(invalidated.connection, Connection.DISCONNECTED)
+        self.assertEqual(invalidated.page.values, {})
