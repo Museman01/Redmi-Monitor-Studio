@@ -49,10 +49,15 @@ class LiveReadIntegratedFixtureTests(unittest.TestCase):
             try:
                 bridge.connect(_FIXTURE_ADDRESS, _FIXTURE_PORT, _FIXTURE_CREDENTIALS)
                 self.assertTrue(reply_view(wait(bridge))[1])
-                bridge.request("overview")
-                self.assertEqual(reply_view(wait(bridge))[2]["input_source"], 29)
-                bridge.request("audio")
-                self.assertEqual(reply_view(wait(bridge))[2]["volume"], 42)
+                for selected, field, expected in (
+                    ("overview", "input_source", 29), ("picture", "brightness", 46),
+                    ("audio", "volume", 42), ("game", "input_source", 29),
+                    ("light", "light_mode", 2),
+                ):
+                    bridge.request(selected)
+                    reply = wait(bridge)
+                    self.assertEqual(reply.state.selected, selected)
+                    self.assertEqual(reply_view(reply)[2][field], expected)
                 bridge.disconnect()
                 self.assertEqual(reply_view(wait(bridge))[1:3], (False, {}))
             finally:

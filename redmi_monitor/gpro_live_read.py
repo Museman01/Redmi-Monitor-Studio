@@ -50,6 +50,8 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke:
         )
         bridge_factory = fixture_bridge
     bridge = bridge_factory()
+    smoke_pages = ("overview", "picture", "audio", "game", "light")
+    smoke_index = 0
     smoke_stage = "connect"
     smoke_error: str | None = None
     closing = False
@@ -129,7 +131,7 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke:
     refresh.pack(side="left", padx=8)
 
     def poll() -> None:
-        nonlocal smoke_stage, smoke_error
+        nonlocal smoke_stage, smoke_error, smoke_index
         if closing:
             if bridge.stopped:
                 root.destroy()
@@ -157,20 +159,25 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke:
                         smoke_error = "synthetic workflow returned an error"
                         shutdown()
                     elif reply.action == "page" and smoke_stage == "connect":
-                        if values.get("input_source") != 29:
-                            smoke_error = "synthetic overview did not reach the form"
+                        checks = (
+                            values.get("input_source") == 29, values.get("brightness") == 46,
+                            values.get("volume") == 42 and values.get("muted") is False,
+                            values.get("input_source") == 29 and values.get("signal_is_hdr") is False,
+                            values.get("light_mode") == 2,
+                        )
+                        shown = {} if reply.state is None else reply.state.page.values
+                        if (not checks[smoke_index] or not shown
+                                or reply.state.selected != smoke_pages[smoke_index]):
+                            smoke_error = "synthetic scoped page did not reach the form"
                             shutdown()
                         else:
-                            smoke_stage = "audio"
-                            page.set(PAGES["audio"])
-                            request()
-                    elif reply.action == "page" and smoke_stage == "audio":
-                        if values.get("volume") != 42 or values.get("muted") is not False:
-                            smoke_error = "synthetic audio did not reach the form"
-                            shutdown()
-                        else:
-                            smoke_stage = "disconnect"
-                            disconnect()
+                            smoke_index += 1
+                            if smoke_index < len(smoke_pages):
+                                page.set(PAGES[smoke_pages[smoke_index]])
+                                request()
+                            else:
+                                smoke_stage = "disconnect"
+                                disconnect()
                     elif reply.action == "disconnect" and smoke_stage == "disconnect":
                         smoke_stage = "done"
                         shutdown()
@@ -213,7 +220,7 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke:
     if fixture_smoke:
         if smoke_error or smoke_stage != "done" or not bridge.stopped:
             raise RuntimeError(smoke_error or "synthetic workflow did not finish")
-        print("Tk live-read form fixture passed: pair, overview, audio, disconnect (no network)")
+        print("Tk live-read form fixture passed: pair, all five scoped pages, disconnect (no network)")
     if smoke:
         if not bridge.stopped:
             raise RuntimeError("offline live-read form did not close the idle worker")
