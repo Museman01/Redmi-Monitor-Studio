@@ -257,6 +257,8 @@ class OrdinaryControlService:
         if (type(context.protocol_version) is not int or context.protocol_version != 3
                 or not isinstance(context.instance_id, str) or not context.instance_id.strip()):
             return "unverified_session"
+        if context.target.signal_hdr is not None and type(context.target.signal_hdr) is not bool:
+            return "unverified_signal_state"
         if context.preset_exclusive is not False:
             return "preset_busy"
         if (type(context.operations) is not frozenset or opcode not in context.operations
@@ -339,7 +341,9 @@ class OrdinaryControlService:
             if offer.generation != self._generation or not self._enabled():
                 return ControlOutcome(Status.STALE, "scope_changed")
             now = self._now()
-            if (not self._fresh(preflight, now) or preflight.context != offer.initial.context
+            if (not self._fresh(preflight, now)
+                    or self._context_reason(preflight.context, offer.selection.target, offer.command.opcode)
+                    or preflight.context != offer.initial.context
                     or preflight.sequence <= offer.initial.sequence
                     or preflight.observed_at < offer.initial.observed_at
                     or preflight.state_revision != offer.initial.state_revision
@@ -364,6 +368,7 @@ class OrdinaryControlService:
                 self._fence = None
             now = self._now()
             if (type(ack) is not Acknowledge or not isinstance(ack.status, AckStatus)
+                    or self._context_reason(ack.context, offer.selection.target, offer.command.opcode)
                     or ack.context != preflight.context or not _finite(ack.recorded_at)
                     or not preflight.observed_at <= ack.recorded_at <= now
                     or type(ack.read_barrier) is not int or ack.read_barrier < preflight.sequence):
@@ -380,7 +385,9 @@ class OrdinaryControlService:
                 return ControlOutcome(Status.UNVERIFIED, "readback_failed", accepted=True)
             if offer.generation != self._generation or not self._enabled():
                 return ControlOutcome(Status.STALE, "scope_changed", accepted=True)
-            if (not self._fresh(observed, self._now()) or observed.context != preflight.context
+            if (not self._fresh(observed, self._now())
+                    or self._context_reason(observed.context, offer.selection.target, offer.command.opcode)
+                    or observed.context != preflight.context
                     or observed.sequence <= ack.read_barrier
                     or observed.observed_at < ack.recorded_at
                     or observed.state_revision <= preflight.state_revision):

@@ -260,3 +260,46 @@ class OrdinaryControlTests(unittest.IsolatedAsyncioTestCase):
         object.__setattr__(offer.command, "fields", (("value", True),))
         self.assertIs((await self.service.execute(offer, approval)).status, Status.CONFIRMED)
         self.assertIs(type(self.fake.state.backlight), int)
+
+    async def test_equivalent_malformed_context_never_passes_preflight(self):
+        offer = await self.service.prepare(Backlight(48), expected_target=TARGET)
+        consent = approved(offer, self.fake.clock)
+        self.fake.context = replace(self.fake.context, preset_exclusive=0)
+        self.assertEqual(offer.initial.context, self.fake.context)
+        self.assertIs((await self.service.execute(offer, consent)).status, Status.STALE)
+        self.assertNotIn("compare_and_send", self.fake.calls)
+
+    async def test_equivalent_malformed_ack_does_not_confirm(self):
+        offer = await self.service.prepare(Backlight(48), expected_target=TARGET)
+        consent = approved(offer, self.fake.clock)
+        normal = self.fake.compare_and_send
+
+        async def malformed(expected, command, fence):
+            ack = await normal(expected, command, fence)
+            context = replace(ack.context, operations=frozenset(o.value for o in ack.context.operations))
+            self.assertEqual(context, ack.context)
+            return replace(ack, context=context)
+
+        self.fake.compare_and_send = malformed
+        result = await self.service.execute(offer, consent)
+        self.assertIs(result.status, Status.INDETERMINATE)
+        self.assertIsNone(result.observation)
+
+    async def test_equivalent_malformed_readback_context_is_unverified(self):
+        offer = await self.service.prepare(Backlight(48), expected_target=TARGET)
+        consent = approved(offer, self.fake.clock)
+        normal = self.fake.read_state
+
+        async def malformed_readback():
+            observed = await normal()
+            if self.fake.did_accept:
+                target = replace(observed.context.target, signal_hdr=0)
+                context = replace(observed.context, target=target)
+                self.assertEqual(context, observed.context)
+                return replace(observed, context=context)
+            return observed
+
+        self.fake.read_state = malformed_readback
+        result = await self.service.execute(offer, consent)
+        self.assertIs(result.status, Status.UNVERIFIED)
+        self.assertIsNone(result.observation)
