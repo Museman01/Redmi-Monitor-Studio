@@ -11,7 +11,7 @@ import hmac
 import json
 import re
 import time
-from typing import Any, Awaitable, Protocol
+from typing import Any, Awaitable, Callable, Protocol, TypeVar
 
 MAX_LINE_BYTES = 1024 * 1024
 _READ_COMMANDS = frozenset({
@@ -19,6 +19,43 @@ _READ_COMMANDS = frozenset({
     "jni.batchGet", "video.info", "soundEffectGet",
 })
 _MAX_ID = (1 << 63) - 1
+
+
+_T = TypeVar("_T")
+
+
+def _discard_result(future: asyncio.Future) -> None:
+    if not future.cancelled():
+        future.exception()
+
+
+async def _wait_read_operation(
+    awaitable: Awaitable[_T], timeout: float,
+    *, cancelled_failure: Callable[[], None] | None = None,
+) -> _T:
+    """Bound a read await without the older wait_for cancellation/result race."""
+    future = asyncio.ensure_future(awaitable)
+    try:
+        done, _ = await asyncio.wait({future}, timeout=timeout)
+        if not done:
+            raise asyncio.TimeoutError()
+        if future.cancelled():
+            # The inner writer/reply ending is not external page cancellation.
+            raise AgentError("agent read operation cancelled internally")
+        return future.result()
+    except asyncio.CancelledError:
+        # Cancellation must win for the caller, but a coincident proven drain
+        # failure still invalidates the writer before another request uses it.
+        if (cancelled_failure is not None and future.done() and
+                not future.cancelled() and future.exception() is not None):
+            cancelled_failure()
+        raise
+    finally:
+        if future.done():
+            _discard_result(future)
+        else:
+            future.add_done_callback(_discard_result)
+            future.cancel()
 
 
 class AgentError(Exception):
@@ -182,12 +219,16 @@ class AgentClient:
         return frame
 
     @staticmethod
-    async def _write_object(writer: asyncio.StreamWriter, obj: dict[str, Any]) -> None:
+    def _queue_object(writer: asyncio.StreamWriter, obj: dict[str, Any]) -> None:
         data = json.dumps(obj, ensure_ascii=False, allow_nan=False,
                           separators=(",", ":")).encode("utf-8")
         if len(data) > MAX_LINE_BYTES:
             raise AgentProtocolError("request exceeds line limit")
         writer.write(data + b"\n")
+
+    @classmethod
+    async def _write_object(cls, writer: asyncio.StreamWriter, obj: dict[str, Any]) -> None:
+        cls._queue_object(writer, obj)
         await asyncio.wait_for(writer.drain(), 5.0)
 
     async def connect(self) -> None:
@@ -310,18 +351,29 @@ class AgentClient:
             self._next_id += 1
             pending = asyncio.get_running_loop().create_future()
             self._pending[ident] = pending
+            queued = False
             try:
-                await self._write_object(writer, {"t": "req", "id": ident, "cmd": command, "p": params})
-            except BaseException:
+                self._queue_object(writer, {"t": "req", "id": ident, "cmd": command, "p": params})
+                queued = True
+                await _wait_read_operation(
+                    writer.drain(), 5.0,
+                    cancelled_failure=lambda: self._drop(
+                        writer, AgentError("agent write transport interrupted")),
+                )
+            except BaseException as error:
                 self._pending.pop(ident, None)
                 if pending.done() and not pending.cancelled():
                     pending.exception()
                 else:
                     pending.cancel()
-                self._drop(writer, AgentError("agent write transport interrupted"))
+                # StreamWriter.write queued the whole delimited read frame
+                # synchronously; cancellation of the drain only retires its reply.
+                # Transport errors/timeouts still terminate the session.
+                if not (queued and isinstance(error, asyncio.CancelledError)):
+                    self._drop(writer, AgentError("agent write transport interrupted"))
                 raise
         try:
-            return await asyncio.wait_for(pending, timeout)
+            return await _wait_read_operation(pending, timeout)
         finally:
             if self._pending.get(ident) is pending:
                 self._pending.pop(ident)

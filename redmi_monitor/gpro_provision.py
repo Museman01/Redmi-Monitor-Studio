@@ -25,9 +25,12 @@ AGENT_TCP_PORT = 39876
 
 def verify_local_apk(path: Path, release: AgentRelease = PINNED_AGENT) -> None:
     """Check a local APK against the trusted digest before later deployment."""
+    digest = hashlib.sha256()
     with path.open("rb") as fh:
-        digest = hashlib.file_digest(fh, "sha256").hexdigest()
-    if not compare_digest(digest, release.sha256):
+        # Keep the streaming check available on the supported Python 3.10.
+        for chunk in iter(lambda: fh.read(128 * 1024), b""):
+            digest.update(chunk)
+    if not compare_digest(digest.hexdigest(), release.sha256):
         raise ValueError("Agent APK SHA-256 does not match the pinned release")
 
 class ProvisionAction(Enum):
