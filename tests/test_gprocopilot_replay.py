@@ -172,6 +172,39 @@ class PythonClientContract(unittest.IsolatedAsyncioTestCase):
         await client.ping()
         self.assertTrue(client.connected)
 
+    async def test_explicit_reply_wait_cancel_retires_only_old_request_id(self):
+        class WaitingReplay(Replay):
+            def __init__(self):
+                super().__init__()
+                self.replies["state"] = None
+                self.past_drain = asyncio.Event()
+
+            async def drain(self):
+                await super().drain()
+                if self.requests("state"):
+                    self.past_drain.set()
+
+        peer = WaitingReplay()
+        client = self.client(peer)
+        await client.connect()
+        pending = asyncio.create_task(client.read_state())
+        await asyncio.wait_for(peer.past_drain.wait(), 1)
+        # Let the public request settle into the response wait, not the
+        # writer-drain phase which intentionally retires the stream on abort.
+        for _ in range(4):
+            await asyncio.sleep(0)
+        cancelled_id = peer.requests("state")[0]["id"]
+        pending.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await pending
+        self.assertTrue(client.connected)
+        peer.feed({"t": "res", "id": cancelled_id, "ok": True, "b": {"volume": 96}})
+        peer.replies["state"] = {"volume": 42, "muted": False}
+        fresh = await client.read_state()
+        self.assertEqual(fresh.volume, 42)
+        self.assertGreater(peer.requests("state")[-1]["id"], cancelled_id)
+        self.assertTrue(client.connected)
+
     async def test_close_does_not_deliver_queued_events(self):
         peer = Replay()
         client = self.client(peer)

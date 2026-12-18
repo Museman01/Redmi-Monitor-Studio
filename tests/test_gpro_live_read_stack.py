@@ -128,6 +128,38 @@ class LiveReadStackTests(unittest.TestCase):
         self.assertEqual(reply.state.page.values["volume"], 42)
         self.assertEqual(len(second), 1)
 
+    def test_explicit_target_replacement_retires_peer_during_paused_drain(self):
+        first, second = [], []
+
+        class PausedAgent(RecordingAgent):
+            async def drain(self):
+                if self.frames[-1][1] == "setting.getBatch":
+                    self.started.set()
+                    await asyncio.Event().wait()
+                await super().drain()
+
+        def create_first():
+            peer = PausedAgent(block=False)
+            first.append(peer)
+            return peer
+
+        def create_second():
+            self.assertTrue(first[0].closed.is_set())
+            peer = RecordingAgent()
+            second.append(peer)
+            return peer
+
+        bridge = self.bridge(**{A: create_first, B: create_second})
+        bridge.connect(A, 39876, PAIR)
+        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
+        bridge.request("picture")
+        self.assertTrue(first[0].started.wait(2))
+        new, _ = bridge.connect(B, 39876, PAIR)
+        reply = self.reply(bridge)
+        self.assertEqual((reply.generation, reply.action), (new, "connect"))
+        self.assertEqual(reply.state.connection, Connection.CONNECTED)
+        self.assertEqual(len(second), 1)
+
     def test_idle_drop_clears_display_without_network_probe_or_reconnect(self):
         peers = []
         bridge = self.bridge(**{A: self.peer_factory(peers)})
