@@ -24,6 +24,23 @@ _ERRORS = {
 }
 
 
+_MISSING_LABELS = {
+    "global_settings": "显示器设置",
+    "picture_jni": "画质硬件读数",
+    "game_jni": "游戏硬件读数",
+    "system_settings": "USB-C 设置",
+    "device_state": "当前设备状态",
+    "desktop_state": "桌面模式状态",
+    "sound_effect": "音效设置",
+    "video_signal": "HDR / SDR 信号",
+    "source_recheck": "输入源复核",
+    "input_source_changed": "读取期间输入源已变化",
+    "game_source_changed": "读取期间输入源已变化",
+    "input_source_unconfirmed": "未确认输入源",
+    "game_source_unconfirmed": "未确认输入源",
+}
+
+
 def reply_view(reply: Reply) -> tuple[str, bool, dict[str, object], tuple[str, ...]]:
     """Keep failure details/values from any non-current or unverified read out of the panel."""
     state = reply.state
@@ -34,8 +51,20 @@ def reply_view(reply: Reply) -> tuple[str, bool, dict[str, object], tuple[str, .
     if not connected:
         return "未连接。", False, {}, ()
     assert state is not None
-    return ("Agent 已接受配对认证。物理显示器型号未独立确认。", True,
-            dict(state.page.values), state.page.unavailable)
+    status = "Agent 已接受配对认证。物理显示器型号未独立确认。"
+    if state.refreshing:
+        return status + "正在读取当前页面。", True, {}, ()
+    if reply.action != "page":
+        return status, True, {}, ()
+    values = dict(state.page.values)
+    missing = tuple(dict.fromkeys(
+        _MISSING_LABELS.get(reason, "部分读数不可用") for reason in state.page.unavailable
+    ))
+    if not values:
+        status += "本次没有取得有效读数。"
+    elif missing:
+        status += "本次仅取得部分读数。"
+    return status, True, values, missing
 
 
 def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke: bool = False) -> None:

@@ -32,3 +32,15 @@ class StartTests(unittest.TestCase):
             read.assert_not_called()
             self.assertEqual(main(["--read-only"]), 0)
             read.assert_called_once_with([])
+
+
+    def test_headless_demo_uses_public_launcher_without_tk_or_monitor(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), patch(
+                "redmi_monitor.gpro_preview.run_tk", side_effect=AssertionError("Tk forbidden")), patch(
+                "asyncio.open_connection", side_effect=AssertionError("real network forbidden")):
+            self.assertEqual(main(["demo", "--headless", "--scenario", "paired", "--page", "game"]), 0)
+        output.getvalue().encode("ascii")
+        result = json.loads(output.getvalue())
+        self.assertIs(result["simulation_only"], True)
+        self.assertEqual((result["scenario"], result["page"]), ("paired", "game"))

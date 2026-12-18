@@ -78,6 +78,43 @@ class LocalProfilesTests(unittest.TestCase):
                 self.assertEqual(self.cli("clone", *args)[0], 2)
                 self.assertEqual(self.path.read_bytes(), before)
 
+    def test_compare_saved_values_only_and_no_write(self):
+        self.assertEqual(self.cli("import", "p1", "夜间", str(self.source))[0], 0)
+        self.source.write_text(json.dumps({**_SETTINGS, "gammaOffset": 0, "freesync": False,
+                                           "future": "电影"}), encoding="utf-8")
+        self.assertEqual(self.cli("import", "p2", "电影", str(self.source))[0], 0)
+        before = self.path.read_bytes()
+        status, result = self.cli("compare", "p1", "p2")
+        self.assertEqual(status, 0)
+        self.assertEqual(set(result["differences"]), {"gammaOffset", "freesync", "future"})
+        self.assertEqual(result["differences"]["gammaOffset"],
+                         {"left": {"present": False}, "right": {"present": True, "value": 0}})
+        self.assertIs(result["differences"]["freesync"]["right"]["value"], False)
+        self.assertEqual(self.cli("compare", "p1", "p1"), (0, {"differences": {}}))
+        self.assertEqual(self.cli("compare", "p1", "missing"), (2, None))
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_compare_actual_cli_ascii_and_bounded_output(self):
+        import os
+        import subprocess
+        import sys
+        self.assertEqual(self.cli("import", "p1", "One", str(self.source))[0], 0)
+        self.source.write_text(json.dumps({**_SETTINGS, "future": "电影"}), encoding="utf-8")
+        self.assertEqual(self.cli("import", "p2", "Two", str(self.source))[0], 0)
+        cmd = [sys.executable, "-m", "redmi_monitor.gpro_start", "profiles", "--file",
+               str(self.path), "compare", "p1", "p2"]
+        env = {**os.environ, "PYTHONIOENCODING": "ascii"}
+        result = subprocess.run(cmd, env=env, capture_output=True, check=True)
+        self.assertEqual(json.loads(result.stdout.decode("ascii"))["differences"]["future"]["right"]["value"], "电影")
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        data["profiles"][1]["settings"]["future"] = "电" * 15000
+        raw = json.dumps(data).encode()
+        self.path.write_bytes(raw)
+        result = subprocess.run(cmd, env=env, capture_output=True)
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        self.assertIn(b"exceeds 64 KiB", result.stderr)
+        self.assertEqual(self.path.read_bytes(), raw)
+
     def test_existing_symlink_is_refused_before_opening_target(self):
         self.path.symlink_to(self.source)
         before = self.source.read_bytes()
