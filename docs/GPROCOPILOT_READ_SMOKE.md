@@ -29,8 +29,9 @@ values the operator could not observe independently.
 gpro-copilot compare-read --report read-report.json --expected manual-observations.json
 ```
 
-The command compares only the explicit fields and returns a mismatch, pass,
-or unknown without modifying either input. Agreement is not hardware proof:
+The command compares only the explicit fields without modifying either input.
+The JSON `comparison` field is `mismatch`, `pass`, or `unknown`. Exit 0
+means the comparison ran, not that values agreed; exit 2 means invalid input. Agreement is not hardware proof:
 the command accepts saved files and cannot establish their origin, physical
 identity, or that the operator observed the values on the display. Use files
 on a local drive. No connection, discovery, or write is made to a monitor.
