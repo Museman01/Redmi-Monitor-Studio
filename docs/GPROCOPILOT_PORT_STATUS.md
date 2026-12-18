@@ -1,12 +1,9 @@
 # GProCopilot Python parity branch
 
-Source: GProCopilot v1.0.6 (`6786a876f9ee5fbd31fbb037bb026ab93da6ca9d`). Device-side build referenced by upstream: GProCopilotAgent v2.0, Android versionCode 12.
+Pin: upstream [v1.0.6](https://github.com/silence1422/GProCopilot/tree/6786a876f9ee5fbd31fbb037bb026ab93da6ca9d), device Agent v2.0. The [behavior inventory](GPROCOPILOT_PARITY.md) and [acceptance gates](GPROCOPILOT_ACCEPTANCE.md) track full parity.
 
-| Area | Current evidence | Remaining gate |
-| --- | --- | --- |
-| Agent v3 read path | File-backed loopback tests cover identity before proof, authentication, typed state/settings/video/audio reads and capability gating | Supported-device pairing, real readback, and the independent replay suite |
-| Profile and time-window rules | Offline tests cover domain validation, legacy fields, HDR/custom RGB, timezone conversion, half-open overnight windows, last matching rule | Device-bound capture/apply/restore, persistent configuration and host clock integration |
-| Wine | Wine 10.0 executable installed in an isolated cloud workspace and reports its version | Windows console/GUI launch remains blocked by local socket restrictions; no app launch passes |
-| Complete parity | Not achieved | Upstream behavior inventory, remaining Python implementation and all acceptance evidence |
-
-No real monitor has been contacted by these tests. The known upstream physical target is REDMI G Pro 27U 2026, firmware 1.0.1.33. Treat 2025 identification and reads as a separate path; do not apply 2026 write mappings to it. This branch does not start Rust or native Windows implementation before the Python parity gate.
+- **Read-only Python demo:** run `python -m redmi_monitor.gpro_demo status` (add `--json` for structured output). It replays all current read commands against synthetic data without a socket or monitor. The typed refresh coordinator is tested against an explicitly selected synthetic target.
+- **Implemented offline behavior:** authentication and read protocol, capability-aware state and input matching, picture/audio/lighting value decoding, profile validation and time windows, artifact checks and provisioning decisions, default/calibrated brightness curves and sync decisions. These are individually tested building blocks; they do not imply feature-complete operation.
+- **Verification:** cloud Python suite passed 67 tests after adding the refresh, brightness policy, and demo. The previous 47-test snapshot passed on cloud and on native Windows 11 / Python 3.12.14 with matching archive SHA-256 `d549768518021440c7587da711ae163772969b4919900c12c4d72bdcd10c6ebf`. The 67-test snapshot has not yet been run on Windows.
+- **Wine:** the isolated Wine 10.0 installation reports its version. The cloud runtime denies the local Unix sockets that wineserver and Xvfb require; no Windows console/GUI result is counted. Use the Windows PC to run the portable Python suite instead.
+- **Pending:** full pairing and write integration, feature UI and live validation. No monitor has been contacted. Upstream physical baseline is 27U 2026 / firmware 1.0.1.33; 2025 is separate read-only identification. Rust and Windows native work are still gated on complete Python parity.

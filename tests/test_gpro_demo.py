@@ -1,0 +1,42 @@
+import contextlib
+import io
+import json
+import unittest
+from unittest.mock import patch
+
+from redmi_monitor.gpro_demo import demo_status, main
+
+
+class DemoStatusTests(unittest.IsolatedAsyncioTestCase):
+    async def test_read_surface_without_network(self):
+        with patch("asyncio.open_connection", side_effect=AssertionError("real transport forbidden")):
+            self.assertEqual(await demo_status(), await demo_status())
+            result = await demo_status()
+        self.assertTrue(result["simulated"])
+        self.assertTrue(result["ping_ok"])
+        self.assertTrue(result["state"]["desktop_active"])
+        self.assertEqual(result["state"]["volume"], 42)
+        self.assertEqual(result["state_event"]["state"]["volume"], 43)
+        self.assertFalse(result["video"]["is_hdr"])
+        self.assertEqual(result["sound"]["eq_levels"], (0, 1, 0, -1, 0))
+        self.assertEqual(result["settings"]["demo_low_latency"], "1")
+        self.assertEqual(result["settings"], result["jni_settings"])
+        self.assertEqual(result["setting"], "standard")
+        self.assertNotIn("proof", result)
+
+
+class DemoCliTests(unittest.TestCase):
+    def test_json_and_human_status(self):
+        with patch("asyncio.open_connection", side_effect=AssertionError("real transport forbidden")):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(main(["status", "--json"]), 0)
+            result = json.loads(output.getvalue())
+            self.assertEqual(result["mode"], "offline-demo")
+            self.assertTrue(result["simulated"])
+            self.assertEqual(len(result["sound"]["eq_levels"]), 5)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(main([]), 0)
+            self.assertIn("simulated; no monitor connected", output.getvalue())
+

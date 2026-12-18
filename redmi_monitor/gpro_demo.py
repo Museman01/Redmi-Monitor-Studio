@@ -1,0 +1,129 @@
+"""Demonstrate the Agent client with synthetic values and no network."""
+from __future__ import annotations
+
+import argparse
+import asyncio
+from dataclasses import asdict
+import hmac
+import json
+import secrets
+from typing import Any
+
+from .gprocopilot import AgentClient, Credentials
+
+_STATE = {"volume": 42, "muted": False, "backlight": 31, "desktopActive": True}
+_CAPS = dict.fromkeys(("stateEvents", "videoSignal", "systemSettings", "jniExec", "soundEffect"), True)
+_SETTINGS = {"demo_picture_mode": "standard", "demo_low_latency": True}
+_SOUND = {"activeModeId": 1, "dapSurround": 0, "dapDialogueEnhance": 1,
+          "dapBassEnhance": 2, "eqLevels": [0, 1, 0, -1, 0], "outputDevice": 0}
+
+
+class _OfflineAgent:
+    def __init__(self, credentials: Credentials) -> None:
+        self._credentials = credentials
+        self._nonce = secrets.token_bytes(32)
+        self._reader = asyncio.StreamReader()
+        self._closed = False
+        self._authenticated = False
+
+    async def open_connection(self, host: str, port: int, *, limit: int) -> tuple[Any, Any]:
+        if (host, port) != ("offline.invalid", 1):
+            raise ValueError("offline demo requires the synthetic endpoint")
+        self._feed({"v": 3, "deviceId": self._credentials.device_id,
+                    "nonce": self._nonce.hex(), "caps": _CAPS})
+        return self._reader, self
+
+    def _feed(self, frame: dict[str, Any]) -> None:
+        self._reader.feed_data(json.dumps(frame).encode("utf-8") + b"\n")
+
+    def write(self, data: bytes) -> None:
+        frame = json.loads(data)
+        if not self._authenticated:
+            expected = hmac.digest(bytes.fromhex(self._credentials.token), self._nonce, "sha256").hex()
+            self._authenticated = frame.get("t") == "auth" and hmac.compare_digest(
+                frame.get("proof", ""), expected)
+            self._feed({"ok": self._authenticated})
+            return
+        command, params = frame.get("cmd"), frame.get("p", {})
+        body: dict[str, Any]
+        if command in ("ping", "subscribe"):
+            body = {}
+        elif command == "state":
+            body = _STATE
+        elif command == "video.info":
+            body = {"hdrType": 0, "isHDR": False}
+        elif command == "soundEffectGet":
+            body = _SOUND
+        elif command == "setting.get":
+            body = {"value": _SETTINGS.get(params.get("key"))}
+        elif command in ("setting.getBatch", "jni.batchGet"):
+            body = {"values": {key: _SETTINGS[key] for key in params["keys"] if key in _SETTINGS}}
+        else:
+            self._feed({"t": "res", "id": frame["id"], "ok": False})
+            return
+        self._feed({"t": "res", "id": frame["id"], "ok": True, "b": body})
+        if command == "subscribe":
+            self._feed({"t": "ev", "ev": "state", "b": {
+                "seq": 1, "ts": 0, "source": "offline-demo",
+                "values": {"volume": 43, "muted": False, "backlight": 31},
+            }})
+
+    async def drain(self) -> None:
+        pass
+
+    def is_closing(self) -> bool:
+        return self._closed
+
+    def close(self) -> None:
+        if not self._closed:
+            self._closed = True
+            self._reader.feed_eof()
+
+    async def wait_closed(self) -> None:
+        pass
+
+
+async def demo_status() -> dict[str, Any]:
+    """Exercise the current read commands using a fake in-memory transport."""
+    credentials = Credentials(secrets.token_hex(16), secrets.token_hex(32))
+    simulator = _OfflineAgent(credentials)
+    client = AgentClient("offline.invalid", 1, credentials, connector=simulator.open_connection)
+    try:
+        await client.connect()
+        await client.ping()
+        state = await client.read_state(include_desktop=True)
+        video = await client.video_signal_info()
+        sound = await client.read_sound_effect()
+        setting = await client.read_setting("demo_picture_mode")
+        settings = await client.read_settings(list(_SETTINGS), namespace="system")
+        jni = await client.read_jni_settings(list(_SETTINGS))
+        await client.subscribe_state()
+        event = await client.next_state_event(timeout=1)
+        return {"mode": "offline-demo", "simulated": True, "ping_ok": True,
+                "state": asdict(state), "video": asdict(video), "sound": asdict(sound),
+                "setting": setting, "settings": settings, "jni_settings": jni,
+                "state_event": asdict(event)}
+    finally:
+        await client.close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Show simulated Agent status without a network or monitor.")
+    parser.add_argument("command", nargs="?", choices=["status"], default="status")
+    parser.add_argument("--json", action="store_true", help="output JSON instead of a status summary")
+    args = parser.parse_args(argv)
+    result = asyncio.run(demo_status())
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+    else:
+        state, video = result["state"], result["video"]
+        print(f"OFFLINE DEMO (simulated; no monitor connected)\n"
+              f"Agent ping: OK | Volume: {state['volume']} | Backlight: {state['backlight']} | "
+              f"HDR: {'on' if video['is_hdr'] else 'off'}\n"
+              f"State event: volume changed to {result['state_event']['state']['volume']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
