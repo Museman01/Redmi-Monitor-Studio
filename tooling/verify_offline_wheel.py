@@ -93,13 +93,23 @@ if local_command(profile_header + ["rule-at", "03:00"]) != {
     "matched": True, "rule_id": "r1", "profile_id": "p1"
 }:
     raise SystemExit("installed local schedule preview disagreed after reloading")
+archive = Path.cwd() / "backup-profile.json"
+restored = Path.cwd() / "restored-profile.json"
+if local_command(["profile-backup", "backup", str(profile_file), str(archive)])["device_state_transferred"]:
+    raise SystemExit("profile backup included device state")
+if local_command(["profile-backup", "inspect", str(archive)])["rules"] != 1:
+    raise SystemExit("backup did not preserve the local rule")
+if local_command(["profile-backup", "restore", str(archive), str(restored)])["profiles"] != 1:
+    raise SystemExit("restored file did not contain the original profile")
+if local_command(["profiles", "--file", str(restored), "rule-at", "03:00"])["rule_id"] != "r1":
+    raise SystemExit("restored priority/rule did not match")
 if local_command(pref_header + ["set", "--theme", "dark"])["theme"] != "dark":
     raise SystemExit("failed saving an installed preference")
 if local_command(pref_header + ["show"])["theme"] != "dark":
     raise SystemExit("saved preference was not read back")
 print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": True,
                   "installed_offline_check": evidence, "installed_local_profiles": True,
-                  "installed_local_preferences": True}))
+                  "installed_local_preferences": True, "installed_profile_backup_restore": True}))
 """
 
 
