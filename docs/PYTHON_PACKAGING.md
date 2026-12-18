@@ -150,3 +150,16 @@ gpro-copilot profiles --file profiles.json rule-at 00:30 --profile PROFILE_ID
 Priority follows saved order: a later matching rule wins. The explanation
 distinguishes disabled rules, rules outside the window, and rules shadowed by
 a higher-priority match.
+
+To compare an explicitly saved upstream macOS release manifest against a version:
+
+```sh
+gpro-copilot update-check --manifest latest.json --current-version 1.0.6
+```
+
+This checks local metadata only. It does not fetch, authenticate or install a
+release, and the upstream manifest is not a Windows release channel. The OS
+can still access remote storage through a mapped drive or a linked parent
+folder; use a manifest stored on a local drive if you need to avoid network
+file I/O. Use `update-check --help` for automatic-policy
+preview options; an automatic skip does not open the manifest.

@@ -203,3 +203,31 @@ class LiveReadStackTests(unittest.TestCase):
             self.assertEqual(page.values["backlight"], 31)
             self.assertNotIn("volume", page.values)
             self.assertIs(page.values["muted"], False)
+
+    def test_audio_refresh_clears_invalid_dap_and_eq_without_discarding_valid_fields(self):
+        peers = []
+        bridge = self.bridge(**{A: self.peer_factory(peers, caps={"soundEffect": True})})
+        bridge.connect(A, 39876, PAIR)
+        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
+        bridge.request("audio")
+        first = self.reply(bridge).state.page
+        self.assertEqual(first.values["dap_dialogue_enhance"], 1)
+        with patch("redmi_monitor.gpro_demo._SOUND", {
+            "activeModeId": 1, "outputDevice": 0, "dapSurround": 0,
+            "dapDialogueEnhance": 99, "dapBassEnhance": 10,
+            "eqLevels": [-11, -10, 0, 10, 11],
+        }):
+            bridge.request("audio")
+            page = self.reply(bridge).state.page
+        self.assertNotIn("dap_dialogue_enhance", page.values)
+        self.assertNotIn("eq_band120", page.values)
+        self.assertNotIn("eq_band10000", page.values)
+        self.assertEqual(page.values["dap_surround"], 0)
+        self.assertEqual(page.values["dap_bass_enhance"], 10)
+        self.assertEqual([page.values[key] for key in ("eq_band500", "eq_band1500", "eq_band4500")],
+                         [-10, 0, 10])
+        self.assertIn("sound_effect", page.unavailable)
+        bridge.request("audio")
+        recovered = self.reply(bridge).state.page
+        self.assertEqual(recovered.values["dap_dialogue_enhance"], 1)
+        self.assertNotIn("sound_effect", recovered.unavailable)

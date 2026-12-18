@@ -299,7 +299,10 @@ class MonitorRefresher:
         if scope is RefreshScope.AUDIO and caps.sound_effect:
             sound = await optional("sound_effect", session.read_sound_effect)
             if sound is not None:
-                updates.update(MonitorCodec.decode_audio(sound))
+                decoded_audio = MonitorCodec.decode_audio(sound)
+                if any(field not in decoded_audio for field in _AUDIO_FIELDS):
+                    unavailable.append("sound_effect")
+                updates.update(decoded_audio)
 
         if scope in (RefreshScope.OVERVIEW, RefreshScope.PICTURE, RefreshScope.GAME) and caps.video_signal:
             video = await optional("video_signal", session.video_signal_info)
