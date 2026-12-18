@@ -81,3 +81,25 @@ class RuleDayTests(TestCase):
             self.assertEqual(result.stdout, b"")
             self.assertIn(b"report exceeds 256 KiB", result.stderr)
             self.assertEqual(path.read_bytes(), raw)
+
+    def test_transition_preview_actual_launcher_retains_original_profile_across_overlap(self):
+        with TemporaryDirectory() as root:
+            path = Path(root, "transitions.json")
+            cfg = config()
+            cfg["profiles"].extend([dict(id="baseline", name="Manual", updatedAt=0, settings=SETTINGS),
+                                    dict(id="overlay", name="Late", updatedAt=0, settings=SETTINGS)])
+            cfg["rules"][1]["profileID"] = "overlay"
+            original = json.dumps(cfg).encode()
+            path.write_bytes(original)
+            cmd = [sys.executable, "-m", "redmi_monitor.gpro_start", "rule-day", "--file", str(path),
+                   "--day", "2026-12-19", "--assume-starting-profile"]
+            complete = subprocess.run([*cmd, "baseline"], capture_output=True, check=True)
+            rows = json.loads(complete.stdout)["segments"]
+            outcome = [(row["start"], row["hypothetical_transition"]["action"],
+                        row["hypothetical_transition"]["profile_id"])
+                       for row in rows if "hypothetical_transition" in row]
+            self.assertEqual(outcome, [("00:00", "apply", "p"), ("00:15", "apply", "overlay"),
+                                       ("00:45", "restore", "baseline"), ("23:00", "apply", "p")])
+            failed = subprocess.run([*cmd, "missing"], capture_output=True)
+            self.assertEqual((failed.returncode, failed.stdout), (2, b""))
+            self.assertEqual(path.read_bytes(), original)

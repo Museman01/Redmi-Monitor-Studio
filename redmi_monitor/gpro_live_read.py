@@ -72,12 +72,14 @@ def reply_view(reply: Reply) -> tuple[str, bool, dict[str, object], tuple[str, .
 
 def display_observation(field: str, value: object) -> tuple[str, str]:
     """Format verified values for the UI, never for evidence or state updates."""
-    if field == "input_source" and type(value) is int:
+    if field == "is_desktop_source" and value is True:
+        return "当前输入源", "桌面"
+    if field in ("input_source", "last_external_source") and type(value) is int:
         try:
             name = InputSource(value).label
         except ValueError:
             name = f"未知输入源（{value}）"
-        return "当前输入源", name
+        return ("当前输入源" if field == "input_source" else "上次外部输入"), name
     if field == "signal_is_hdr" and type(value) is bool:
         return "输入信号（Agent 回读）", "HDR" if value else "SDR"
     if field == "mode320hz" and type(value) is bool:
@@ -253,9 +255,9 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke:
                         shutdown()
                     elif reply.action == "page" and smoke_stage == "connect":
                         checks = (
-                            values.get("input_source") == 29, values.get("brightness") == 46,
+                            values.get("is_desktop_source") is True, values.get("brightness") == 46,
                             values.get("volume") == 42 and values.get("muted") is False,
-                            values.get("input_source") == 29 and values.get("signal_is_hdr") is False,
+                            values.get("is_desktop_source") is True and values.get("signal_is_hdr") is False,
                             values.get("light_mode") == 2,
                         )
                         shown = {} if reply.state is None else reply.state.page.values

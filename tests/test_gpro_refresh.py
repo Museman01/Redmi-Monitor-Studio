@@ -24,7 +24,7 @@ class RecordingSession:
         self.global_raw = {}
         self.system = {}
         self.jni = {}
-        self.state = DeviceState(volume=40, muted=False, backlight=60)
+        self.state = DeviceState(volume=40, muted=False, backlight=60, desktop_active=False)
         self.sound = SoundEffectState(4, 0, 5, 0, (-5, -3, 2, 2, -2), 8)
         self.video = VideoSignalInfo(0, False)
         self.scanned_sources = deque()
@@ -134,7 +134,7 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         await self.refresh.refresh(RefreshScope.GAME)
         await self.refresh.refresh(RefreshScope.AUDIO)
         await self.refresh.refresh(RefreshScope.SOURCE)
-        self.assertEqual([x[0] for x in s.calls], ["connect", "global", "global", "global",
+        self.assertEqual([x[0] for x in s.calls], ["connect", "global", "global", "global", "state",
                                                      "global", "state", "global", "state", "global"])
         self.assertEqual(s.calls[-2], ("state", True))
 
@@ -186,6 +186,68 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(latest.mode320hz)
         self.assertIsNone(latest.freesync)
         self.assertIsNone(latest.signal_is_hdr)
+
+    async def test_overview_desktop_transition_invalidates_connector_cache(self):
+        s = self.session
+        s.caps = {"jniExec", "videoSignal"}
+        s.global_raw = {SOURCE: "23"}
+        s.jni = {HDMI_KEYS[0]: "6", HDMI_KEYS[1]: "3"}
+        s.video = VideoSignalInfo(1, True)
+        s.state = DeviceState(desktop_active=False)
+        initial = (await self.refresh.refresh(RefreshScope.GAME)).snapshot
+        self.assertEqual((initial.input_source, initial.mode320hz, initial.freesync), (23, True, True))
+
+        # The Agent's stored connector does not change when Desktop activates.
+        s.state = DeviceState(desktop_active=True, volume=20)
+        s.video = VideoSignalInfo(0, False)
+        overview = (await self.refresh.refresh(RefreshScope.OVERVIEW)).snapshot
+        self.assertEqual(overview.active_source_name, "桌面")
+        self.assertEqual((overview.mode320hz, overview.freesync), (None, None))
+        self.assertEqual((overview.volume, overview.signal_is_hdr), (20, False))
+        source = (await self.refresh.refresh(RefreshScope.SOURCE)).snapshot
+        self.assertEqual((source.mode320hz, source.freesync), (None, None))
+        game = (await self.refresh.refresh(RefreshScope.GAME)).snapshot
+        self.assertEqual(game.active_source_name, "桌面")
+        self.assertEqual((game.mode320hz, game.freesync), (None, None))
+        self.assertEqual([call for call in s.calls if call[0] == "jni"][-1], ("jni", (PRESET,)))
+
+        s.fail = {"state"}
+        for scope in (RefreshScope.GAME, RefreshScope.GAME, RefreshScope.OVERVIEW):
+            result = await self.refresh.refresh(scope)
+            self.assertIsNone(result.snapshot.is_desktop_source)
+            self.assertEqual((result.snapshot.mode320hz, result.snapshot.freesync), (None, None))
+            self.assertEqual(result.snapshot.input_source, 23)  # connector history only
+            self.assertIn("desktop_state" if scope is RefreshScope.GAME else "device_state", result.unavailable)
+        s.fail.clear()
+        s.state = DeviceState(desktop_active=False)
+        game = (await self.refresh.refresh(RefreshScope.GAME)).snapshot
+        self.assertFalse(game.is_desktop_source)
+        self.assertEqual((game.mode320hz, game.freesync), (True, True))
+
+    async def test_game_rechecks_desktop_after_jni_with_unchanged_connector(self):
+        s = self.session
+        s.caps = {"jniExec"}
+        s.global_raw = {SOURCE: "23"}
+        s.jni = {HDMI_KEYS[0]: "6", HDMI_KEYS[1]: "3"}
+        initial = await self.refresh.refresh(RefreshScope.GAME)
+        self.assertEqual((initial.snapshot.mode320hz, initial.snapshot.freesync), (True, True))
+        read = s.read_jni_settings
+
+        for final in (True, None):
+            s.state = DeviceState(desktop_active=False)
+
+            async def changes_after_read(keys):
+                values = await read(keys)
+                s.state = DeviceState(desktop_active=final)
+                return values
+
+            s.read_jni_settings = changes_after_read
+            result = await self.refresh.refresh(RefreshScope.GAME)
+            self.assertEqual(result.snapshot.input_source, 23)
+            self.assertIs(result.snapshot.is_desktop_source, final)
+            self.assertEqual((result.snapshot.mode320hz, result.snapshot.freesync), (None, None))
+            self.assertIn("game_desktop_changed" if final is True else "game_desktop_unconfirmed",
+                          result.unavailable)
 
     async def test_independent_optional_failures_dont_hide_picture_or_core_audio(self):
         s = self.session

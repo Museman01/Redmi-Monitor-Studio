@@ -41,7 +41,7 @@ class DashboardTests(unittest.TestCase):
     def test_game_projects_fresh_scope_values_not_retained_picture_settings(self):
         state = ViewInputs(connected=True)
         snapshot = MonitorSnapshot(
-            input_source=23, mode320hz=False, freesync=True, crosshair=0,
+            input_source=23, is_desktop_source=False, mode320hz=False, freesync=True, crosshair=0,
             dynamic_crosshair=1, scope=0, scope_night=0, fps_counter=2,
             stopwatch=1, timer=60, response_time=3, brightness=48,
         )

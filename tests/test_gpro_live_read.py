@@ -84,8 +84,8 @@ class LiveReadIntegratedFixtureTests(unittest.TestCase):
                 bridge.connect(_FIXTURE_ADDRESS, _FIXTURE_PORT, _FIXTURE_CREDENTIALS)
                 self.assertTrue(reply_view(wait(bridge))[1])
                 for selected, field, expected in (
-                    ("overview", "input_source", 29), ("picture", "brightness", 46),
-                    ("audio", "volume", 42), ("game", "input_source", 29),
+                    ("overview", "is_desktop_source", True), ("picture", "brightness", 46),
+                    ("audio", "volume", 42), ("game", "is_desktop_source", True),
                     ("light", "light_mode", 2),
                 ):
                     bridge.request(selected)
@@ -93,8 +93,12 @@ class LiveReadIntegratedFixtureTests(unittest.TestCase):
                     self.assertEqual(reply.state.selected, selected)
                     displayed = reply_view(reply)[2]
                     self.assertEqual(displayed[field], expected)
-                    if "input_source" in displayed:
-                        self.assertEqual(display_observation("input_source", displayed["input_source"])[1], "DP")
+                    if selected in ("overview", "game"):
+                        self.assertNotIn("input_source", displayed)
+                        self.assertEqual(display_observation(field, displayed[field])[1], "桌面")
+                    if selected == "game":
+                        self.assertNotIn("mode320hz", displayed)
+                        self.assertNotIn("freesync", displayed)
                     if "signal_is_hdr" in displayed:
                         self.assertEqual(display_observation("signal_is_hdr", displayed["signal_is_hdr"])[1], "SDR")
                 bridge.disconnect()

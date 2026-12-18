@@ -110,9 +110,10 @@ _GLOBAL_KEYS = {
 
 
 _SCOPE_FIELDS = {
-    RefreshScope.OVERVIEW: (*_PICTURE_FIELDS, *_DEVICE_STATE_FIELDS, F.SIGNAL_IS_HDR),
+    RefreshScope.OVERVIEW: (*_PICTURE_FIELDS, *_DEVICE_STATE_FIELDS, F.SIGNAL_IS_HDR,
+                            F.IS_DESKTOP_SOURCE),
     RefreshScope.PICTURE: (*_PICTURE_FIELDS, F.SIGNAL_IS_HDR, F.USB_C_TYPE, F.USB_POWER_SUPPLY),
-    RefreshScope.GAME: (*_GAME_FIELDS, F.SIGNAL_IS_HDR),
+    RefreshScope.GAME: (*_GAME_FIELDS, F.SIGNAL_IS_HDR, F.IS_DESKTOP_SOURCE),
     RefreshScope.SOURCE: (F.USB_C_TYPE, F.USB_POWER_SUPPLY, F.IS_DESKTOP_SOURCE),
     RefreshScope.LIGHT: _LIGHT_FIELDS,
     RefreshScope.AUDIO: (*_DEVICE_STATE_FIELDS, *_AUDIO_FIELDS),
@@ -232,6 +233,7 @@ class MonitorRefresher:
         unavailable: list[str] = []
         anchored = scope in _ANCHORED_SCOPES
         source: int | None = None
+        game_port_sampled = False
 
         async def optional(name: str, read: Callable[[], Awaitable[_TYPE]]) -> _TYPE | None:
             try:
@@ -265,13 +267,21 @@ class MonitorRefresher:
             if jni_raw is not None:
                 updates.update(MonitorCodec.decode_jni(requested(jni_raw, PICTURE_JNI_KEYS)))
 
+        if scope in (RefreshScope.GAME, RefreshScope.SOURCE):
+            state = await optional("desktop_state", lambda: session.read_state(include_desktop=True))
+            if state is not None:
+                updates[F.IS_DESKTOP_SOURCE] = MonitorCodec.decode_state(state).get(F.IS_DESKTOP_SOURCE)
+
         if scope is RefreshScope.GAME and caps.jni_read and source is not None:
-            # Never select port-specific reads using a source from an earlier refresh.
-            channel_keys = input_read_keys(source)
+            # Use per-connector settings only if this read confirms the monitor
+            # is not on Desktop. An absent/failed Desktop observation is unknown.
+            port = source if updates[F.IS_DESKTOP_SOURCE] is False else None
+            channel_keys = input_read_keys(port) if port is not None else ()
+            game_port_sampled = bool(channel_keys)
             raw_jni = await optional("game_jni", lambda: session.read_jni_settings(
                 [*channel_keys, _SOURCE_PRESET_KEY]))
             if raw_jni is not None:
-                updates.update(MonitorCodec.decode_jni(requested(raw_jni, (*channel_keys, _SOURCE_PRESET_KEY)), source))
+                updates.update(MonitorCodec.decode_jni(requested(raw_jni, (*channel_keys, _SOURCE_PRESET_KEY)), port))
 
         if scope in (RefreshScope.PICTURE, RefreshScope.SOURCE) and caps.system_settings:
             system_raw = await optional("system_settings", lambda: session.read_settings(
@@ -280,21 +290,13 @@ class MonitorRefresher:
                 updates.update(MonitorCodec.decode_system_settings(requested(system_raw, SOURCE_SYSTEM_SETTINGS_KEYS)))
 
         if scope in (RefreshScope.AUDIO, RefreshScope.OVERVIEW):
-            state = await optional("device_state", session.read_state)
+            desktop = scope is RefreshScope.OVERVIEW
+            state = await optional("device_state", lambda: session.read_state(include_desktop=desktop))
             if state is not None:
                 decoded_state = MonitorCodec.decode_state(state)
-                decoded_state.pop(F.IS_DESKTOP_SOURCE, None)
+                if not desktop:
+                    decoded_state.pop(F.IS_DESKTOP_SOURCE, None)
                 updates.update(decoded_state)
-
-        if scope is RefreshScope.SOURCE:
-            state = await optional("desktop_state", lambda: session.read_state(include_desktop=True))
-            if state is not None:
-                desktop = state.desktop_active
-                if desktop != before.is_desktop_source and (
-                    desktop is True or before.is_desktop_source is True
-                ):
-                    updates.update(dict.fromkeys(_SOURCE_FIELDS))
-                updates[F.IS_DESKTOP_SOURCE] = desktop
 
         if scope is RefreshScope.AUDIO and caps.sound_effect:
             sound = await optional("sound_effect", session.read_sound_effect)
@@ -308,6 +310,25 @@ class MonitorRefresher:
             video = await optional("video_signal", session.video_signal_info)
             if video is not None:
                 updates.update(MonitorCodec.decode_video_signal(video))
+
+        if game_port_sampled:
+            state = await optional("desktop_recheck", lambda: session.read_state(include_desktop=True))
+            desktop_latest = MonitorCodec.decode_state(state).get(F.IS_DESKTOP_SOURCE) if state is not None else None
+            if desktop_latest is not False:
+                # The last external connector id won't reveal a move to Desktop.
+                # Drop dependent observations when the sampled source can't be confirmed.
+                updates.update(dict.fromkeys(_SOURCE_FIELDS))
+                updates[F.IS_DESKTOP_SOURCE] = desktop_latest
+                unavailable.append("game_desktop_changed" if desktop_latest is True else "game_desktop_unconfirmed")
+
+        if scope in (RefreshScope.OVERVIEW, RefreshScope.GAME, RefreshScope.SOURCE):
+            desktop_now = updates[F.IS_DESKTOP_SOURCE]
+            if desktop_now is not before.is_desktop_source:
+                # Desktop can change without a change to the stored last connector.
+                # Never carry over old source-specific fields; preserve actual reads
+                # for this scope, subject to the subsequent connector recheck.
+                for field in _SOURCE_FIELDS:
+                    updates.setdefault(field, None)
 
         if anchored:
             # Read after the last source-dependent operation, including video.info.
