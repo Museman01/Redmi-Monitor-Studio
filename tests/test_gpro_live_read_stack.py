@@ -1,0 +1,128 @@
+"""Headless real bridge/controller/client stack against a no-socket Agent fixture."""
+import asyncio
+import json
+from threading import Event
+import time
+import unittest
+from unittest.mock import patch
+
+from redmi_monitor.gpro_demo import _OfflineAgent
+from redmi_monitor.gpro_live_read_bridge import LiveReadBridge
+from redmi_monitor.gpro_read_controller import Connection, ReadController
+from redmi_monitor.gpro_refresh import MonitorRefresher
+from redmi_monitor.gprocopilot import AgentClient, Credentials
+
+
+A, B = "192.168.100.1", "192.168.100.2"
+PAIR = Credentials("1" * 32, "2" * 64)
+
+
+class RecordingAgent(_OfflineAgent):
+    """Store frame names only; never retain any proof, payload, or real token."""
+    def __init__(self, *, hello_id=PAIR.device_id, caps=None, block=False):
+        super().__init__(PAIR)
+        self.hello_id, self.caps, self.block = hello_id, caps or {}, block
+        self.started, self.closed = Event(), Event()
+        self.frames = []
+
+    async def open_connection(self, host, port, *, limit):
+        self._feed({"v": 3, "deviceId": self.hello_id, "nonce": self._nonce.hex(),
+                    "caps": self.caps})
+        return self._reader, self
+
+    def write(self, data):
+        frame = json.loads(data)
+        self.frames.append((frame.get("t"), frame.get("cmd"), frame.get("p", {}).get("ns")))
+        if self.block and frame.get("cmd") == "setting.getBatch":
+            self.started.set()
+            return  # Simulate a pending reply until the bridge supersedes the session.
+        super().write(data)
+
+    def close(self):
+        super().close()
+        self.closed.set()
+
+
+class LiveReadStackTests(unittest.TestCase):
+    def setUp(self):
+        self.offline = patch.object(asyncio, "open_connection",
+                                    side_effect=AssertionError("socket forbidden"))
+        self.network = self.offline.start()
+        self.addCleanup(self.offline.stop)
+
+    def bridge(self, **agents):
+        def factory(host, port, credentials):
+            peer = agents[host]()  # Construct StreamReader in the bridge loop.
+            client = AgentClient(host, port, credentials, connector=peer.open_connection)
+            return ReadController(MonitorRefresher(client))
+        bridge = LiveReadBridge(factory)
+        def cleanup():
+            bridge.close()
+            self.assertTrue(bridge.wait_closed(3))
+            self.network.assert_not_called()
+        self.addCleanup(cleanup)
+        return bridge
+
+    def reply(self, bridge):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            items = bridge.poll()
+            if items:
+                self.assertEqual(len(items), 1)
+                return items[0]
+            time.sleep(.005)
+        self.fail("no reply from real bridge")
+
+    @staticmethod
+    def peer_factory(box, **kwargs):
+        def create():
+            peer = RecordingAgent(**kwargs)
+            box.append(peer)
+            return peer
+        return create
+
+    def test_wrong_hello_id_emits_no_client_frame_and_closes(self):
+        peers = []
+        bridge = self.bridge(**{A: self.peer_factory(peers, hello_id="3" * 32)})
+        bridge.connect(A, 39876, PAIR)
+        result = self.reply(bridge)
+        self.assertEqual(result.state.connection, Connection.DISCONNECTED)
+        self.assertEqual(result.state.error, "connect_failed")
+        self.assertTrue(peers[0].closed.wait(1))
+        self.assertEqual(peers[0].frames, [])
+
+    def test_missing_optional_caps_and_disabled_jni_never_read_gated_domains(self):
+        peers = []
+        bridge = self.bridge(**{A: self.peer_factory(peers, caps={"jniExec": False})})
+        bridge.connect(A, 39876, PAIR)
+        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
+        for page in ("picture", "audio", "game"):
+            bridge.request(page)
+            state = self.reply(bridge).state
+            self.assertEqual(state.selected, page)
+            self.assertNotIn("signal_is_hdr", state.page.values)
+        actual = peers[0].frames
+        self.assertIn(("auth", None, None), actual)
+        self.assertIn(("req", "state", None), actual)
+        self.assertNotIn("system", [ns for _, _, ns in actual])
+        self.assertNotIn("jni.batchGet", [cmd for _, cmd, _ in actual])
+        self.assertNotIn("video.info", [cmd for _, cmd, _ in actual])
+        self.assertNotIn("soundEffectGet", [cmd for _, cmd, _ in actual])
+
+    def test_interrupted_generation_closes_old_peer_and_publishes_only_new_target(self):
+        first, second = [], []
+        bridge = self.bridge(**{A: self.peer_factory(first, block=True),
+                                B: self.peer_factory(second)})
+        old, _ = bridge.connect(A, 39876, PAIR)
+        self.assertEqual(self.reply(bridge).generation, old)
+        bridge.request("picture")
+        self.assertTrue(first[0].started.wait(2))
+        new, _ = bridge.connect(B, 39876, PAIR)
+        reply = self.reply(bridge)
+        self.assertEqual((reply.generation, reply.action), (new, "connect"))
+        self.assertTrue(first[0].closed.wait(1))
+        bridge.request("audio")
+        reply = self.reply(bridge)
+        self.assertEqual((reply.generation, reply.state.selected), (new, "audio"))
+        self.assertEqual(reply.state.page.values["volume"], 42)
+        self.assertEqual(len(second), 1)
