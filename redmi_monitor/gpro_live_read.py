@@ -56,6 +56,8 @@ def reply_view(reply: Reply) -> tuple[str, bool, dict[str, object], tuple[str, .
         return status + "正在读取当前页面。", True, {}, ()
     if reply.action != "page":
         return status, True, {}, ()
+    if state.page.view.page != state.selected:
+        return status + "本次读数不属于当前页面，已忽略。", True, {}, ()
     values = dict(state.page.values)
     missing = tuple(dict.fromkeys(
         _MISSING_LABELS.get(reason, "部分读数不可用") for reason in state.page.unavailable

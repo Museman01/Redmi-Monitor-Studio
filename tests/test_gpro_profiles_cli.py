@@ -78,6 +78,25 @@ class LocalProfilesTests(unittest.TestCase):
                 self.assertEqual(self.cli("clone", *args)[0], 2)
                 self.assertEqual(self.path.read_bytes(), before)
 
+    def test_batch_saved_settings_are_atomic_and_preserve_rules(self):
+        self.assertEqual(self.cli("import", "p1", "Profile", str(self.source))[0], 0)
+        self.assertEqual(self.cli("save-rule", "r1", "p1", "22:00", "05:00")[0], 0)
+        before = self.path.read_bytes()
+        for assignments in (("--set", "brightness=0", "--set", "contrast=101"),
+                            ("--set", "brightness=0", "--set", "brightness=1"),
+                            ("--set", "brightness")):
+            self.assertEqual(self.cli("set-settings", "p1", *assignments)[0], 2)
+            self.assertEqual(self.path.read_bytes(), before)
+        args = ("set-settings", "p1", "--set", "brightness=0", "--set", "lightSensor=true")
+        status, result = self.cli(*args)
+        self.assertEqual(status, 0)
+        self.assertIs(result["changed"], True)
+        self.assertEqual(result["settings"], {"brightness": 0, "lightSensor": True})
+        after = self.path.read_bytes()
+        self.assertEqual(json.loads(after)["rules"], json.loads(before)["rules"])
+        self.assertIs(self.cli(*args)[1]["changed"], False)
+        self.assertEqual(self.path.read_bytes(), after)
+
     def test_compare_saved_values_only_and_no_write(self):
         self.assertEqual(self.cli("import", "p1", "夜间", str(self.source))[0], 0)
         self.source.write_text(json.dumps({**_SETTINGS, "gammaOffset": 0, "freesync": False,
