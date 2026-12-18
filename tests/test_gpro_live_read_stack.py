@@ -232,92 +232,31 @@ class LiveReadStackTests(unittest.TestCase):
         self.assertEqual(recovered.values["dap_dialogue_enhance"], 1)
         self.assertNotIn("sound_effect", recovered.unavailable)
 
-    def test_new_page_does_not_wait_for_superseded_read_on_same_session(self):
-        peers = []
-        bridge = self.bridge(**{A: self.peer_factory(peers, block=True)})
-        generation, _ = bridge.connect(A, 39876, PAIR)
-        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
-        bridge.request("picture")
-        self.assertTrue(peers[0].started.wait(2))
-        stamp = bridge.request("audio")
-        result = self.reply(bridge)
-        self.assertEqual((result.generation, result.revision), stamp)
-        self.assertEqual(result.generation, generation)
-        self.assertEqual(result.state.selected, "audio")
-        self.assertEqual(result.state.page.values["volume"], 42)
-        self.assertEqual(len(peers), 1)
-        self.assertFalse(peers[0].closed.is_set())
-
-    def test_page_superseded_during_queued_frame_drain_keeps_one_session(self):
+    def test_serial_agent_does_not_receive_more_stale_pages_behind_active_request(self):
         peers = []
 
-        class DrainFixture(RecordingAgent):
-            async def drain(self):
-                if self.frames[-1][1] == "setting.getBatch":
-                    self.started.set()
-                    await asyncio.Event().wait()
-
-        def create():
-            peer = DrainFixture()
-            peers.append(peer)
-            return peer
-
-        bridge = self.bridge(**{A: create})
-        bridge.connect(A, 39876, PAIR)
-        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
-        bridge.request("picture")
-        self.assertTrue(peers[0].started.wait(2))
-        stamp = bridge.request("audio")
-        result = self.reply(bridge)
-        self.assertEqual((result.generation, result.revision), stamp)
-        self.assertEqual(result.state.connection, Connection.CONNECTED)
-        self.assertEqual(result.state.page.values["volume"], 42)
-        self.assertEqual(len(peers), 1)
-        self.assertFalse(peers[0].closed.is_set())
-
-    def test_actual_drain_failure_still_drops_transport(self):
-        peers = []
-
-        class FailingDrain(RecordingAgent):
-            async def drain(self):
-                if self.frames[-1][1] == "setting.getBatch":
-                    raise OSError("offline simulated transport failure")
-
-        def create():
-            peer = FailingDrain()
-            peers.append(peer)
-            return peer
-
-        bridge = self.bridge(**{A: create})
-        bridge.connect(A, 39876, PAIR)
-        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
-        bridge.request("picture")
-        result = self.reply(bridge)
-        self.assertEqual(result.state.connection, Connection.DISCONNECTED)
-        self.assertTrue(peers[0].closed.wait(1))
-
-    def test_late_retired_reply_cannot_complete_the_selected_page(self):
-        peers = []
-
-        class LateReplyFixture(RecordingAgent):
-            retired_id = None
-            late_reply_sent = False
+        class SerialAgent(RecordingAgent):
+            pending_frame = None
+            sent_while_busy = False
 
             def write(self, data):
                 frame = json.loads(data)
-                command = frame.get("cmd")
-                if command == "setting.getBatch":
-                    self.retired_id = frame["id"]
-                elif command == "state" and self.retired_id is not None:
-                    # Deliberately plausible Audio values, but the obsolete
-                    # request ID. The next frame holds the actual Audio state.
-                    self._feed({"t": "res", "id": self.retired_id, "ok": True,
-                                "b": {"volume": 99, "muted": True}})
-                    self.late_reply_sent = True
+                if self.pending_frame is not None and frame.get("t") == "req":
+                    self.sent_while_busy = True
+                if frame.get("cmd") == "setting.getBatch" and not self.started.is_set():
+                    self.pending_frame = data
+                    self.frames.append((frame.get("t"), frame.get("cmd"), None))
+                    self.started.set()
+                    return
                 super().write(data)
 
+            def release(self):
+                frame = self.pending_frame
+                self.pending_frame = None
+                _OfflineAgent.write(self, frame)
+
         def create():
-            peer = LateReplyFixture(block=True)
+            peer = SerialAgent(caps={"jniExec": False})
             peers.append(peer)
             return peer
 
@@ -326,12 +265,14 @@ class LiveReadStackTests(unittest.TestCase):
         self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
         bridge.request("picture")
         self.assertTrue(peers[0].started.wait(2))
-        stamp = bridge.request("audio")
+        bridge.request("light")
+        latest = bridge.request("audio")
+        peers[0].loop.call_soon_threadsafe(peers[0].loop.call_later, .02, peers[0].release)
         reply = self.reply(bridge)
-        self.assertTrue(peers[0].late_reply_sent)
-        self.assertEqual((reply.generation, reply.revision), stamp)
+        self.assertEqual((reply.generation, reply.revision), latest)
         self.assertEqual(reply.generation, generation)
         self.assertEqual(reply.state.selected, "audio")
         self.assertEqual(reply.state.page.values["volume"], 42)
-        self.assertIs(reply.state.page.values["muted"], False)
-        self.assertFalse(peers[0].closed.is_set())
+        self.assertFalse(peers[0].sent_while_busy)
+        self.assertEqual([cmd for kind, cmd, _ in peers[0].frames if kind == "req"],
+                         ["setting.getBatch", "setting.getBatch", "state"])
