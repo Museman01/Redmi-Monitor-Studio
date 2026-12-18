@@ -78,6 +78,14 @@ exercise = local_command(["exercise", "all"])
 if (exercise.get("simulation_only") is not True or len(exercise["cases"]) != 7
         or not all(case.get("simulation_only") is True and case.get("rows") for case in exercise["cases"])):
     raise SystemExit("installed exercise did not produce labeled fixture results")
+log_file = Path.cwd() / "runtime.log"
+log_bytes = b"[2026-12-19 07:00:00.000] [WARN] [fixture] a private value\n"
+log_file.write_bytes(log_bytes)
+log_summary = local_command(["log-summary", "--file", str(log_file)])
+if (log_summary != {"levels": {"INFO": 0, "WARN": 1, "ERROR": 0}, "legacy_lines": 0,
+                    "unclassified_lines": 0, "partial_tail_omitted": False, "tail_only": False}
+        or log_file.read_bytes() != log_bytes):
+    raise SystemExit("installed local log aggregation did not preserve source or omit message data")
 profile_file = Path.cwd() / "verified-profile.json"
 preferences_file = Path.cwd() / "verified-preferences.json"
 source = Path.cwd() / "fixture-settings.json"

@@ -58,6 +58,13 @@ def project_page(
     source_scope = resolved in ("overview", "game")
     if source_scope and desktop is not False:
         fields = tuple(field for field in fields if field not in {"input_source", "mode320hz", "freesync"})
+    if resolved == "picture":
+        # DisplayView uses snapshot.isHDR (independent signal before preset),
+        # and shows gain readbacks only for the custom color temperature.
+        if not result.snapshot.is_hdr:
+            fields = tuple(field for field in fields if field != "hdr_tone_mapping")
+        if result.snapshot.color_temp == 3:
+            fields = (*fields, "red_gain", "green_gain", "blue_gain")
     if resolved == "light":
         # AmbientLightView uses mode-specific controls. Global settings mirror
         # inactive options too, so they do not describe the current output.

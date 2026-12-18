@@ -378,3 +378,47 @@ class LiveReadStackTests(unittest.TestCase):
         self.assertEqual(self.reply(bridge).state.selected, "audio")
         self.assertEqual(peers[0].state_params, [{"desktop": True}] * 5 + [{}])
         self.assertEqual(len(peers), 1)
+
+    def test_picture_mode_keeps_only_applicable_hdr_tone_and_custom_rgb(self):
+        from redmi_monitor.gpro_demo import _SETTINGS
+
+        class PicturePeer(RecordingAgent):
+            hdr = False
+            def write(self, raw):
+                frame = json.loads(raw)
+                if frame.get("cmd") == "video.info":
+                    self.frames.append(("req", "video.info", None))
+                    self._feed({"t": "res", "id": frame["id"], "ok": True,
+                                "b": {"hdrType": int(self.hdr), "isHDR": self.hdr}})
+                else:
+                    super().write(raw)
+
+        peers = []
+        def create():
+            peer = PicturePeer(caps={"videoSignal": True, "jniExec": False})
+            peers.append(peer)
+            return peer
+
+        bridge = self.bridge(**{A: create})
+        bridge.connect(A, 39876, PAIR)
+        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
+        settings = {**_SETTINGS, "settings_display_hdr_color_tone": 2,
+                    "picture_red_gain": 15, "picture_green_gain": 0, "picture_blue_gain": 12}
+        for hdr, raw_mode, temperature in ((False, 59, 0), (True, 7, 2)):
+            peers[0].hdr = hdr
+            with patch("redmi_monitor.gpro_demo._SETTINGS", {
+                **settings, "picture_mode": raw_mode, "picture_color_temperature": temperature,
+            }):
+                bridge.request("picture")
+                page = self.reply(bridge).state.page
+                self.assertIs(page.values["signal_is_hdr"], hdr)
+                if hdr:
+                    self.assertEqual(page.values["hdr_tone_mapping"], 2)
+                    self.assertTrue(all(f not in page.values for f in ("red_gain", "green_gain", "blue_gain")))
+                else:
+                    self.assertNotIn("hdr_tone_mapping", page.values)
+                    self.assertEqual([page.values[f] for f in ("red_gain", "green_gain", "blue_gain")],
+                                     [15, 0, 12])
+                self.assertFalse(any(control.enabled for control in page.view.controls))
+        self.assertEqual([command for kind, command, _ in peers[0].frames if kind == "req"],
+                         ["setting.getBatch", "video.info", "setting.getBatch"] * 2)
