@@ -64,3 +64,27 @@ class CurveCliTests(TestCase):
         self.assertEqual(self.cli("show").returncode, 2)
         self.source.write_text('{"displays":{},"displays":{}}')
         self.assertEqual(self.cli("show").returncode, 2)
+
+    def test_add_sample_actual_cli_merges_only_selected_curve_and_never_overwrites(self):
+        original = self.source.read_bytes()
+        result = self.cli("add-sample", str(self.target), "--internal-percent", "51", "--backlight", "72")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["sample"]["after"], 72)
+        self.assertNotEqual(report["sample"]["before"], 72)
+        self.assertEqual(report["new_sample_count"], 1)
+        updated = json.loads(self.target.read_bytes())
+        baseline = json.loads(original)
+        baseline["displays"]["fixture"]["sdr"] = [{"internalBrightness": 0.51, "backlight": 72}]
+        self.assertEqual(updated, baseline)
+        self.assertEqual(self.source.read_bytes(), original)
+        first = self.target.read_bytes()
+        self.assertEqual(self.cli("add-sample", str(self.target), "--internal-percent", "50", "--backlight", "80").returncode, 2)
+        self.assertEqual(self.target.read_bytes(), first)
+
+    def test_add_sample_rejects_out_of_range_or_nonfinite_values_without_output(self):
+        for pct, level in (("nan", "50"), ("inf", "50"), ("101", "50"), ("50", "0"), ("50", "101")):
+            result = self.cli("add-sample", str(self.target), "--internal-percent", pct, "--backlight", level)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, b"")
+            self.assertFalse(self.target.exists())
