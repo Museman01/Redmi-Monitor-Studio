@@ -5,7 +5,7 @@ Scope: all user-visible mock controls and modes. Production parity requires a re
 | Simulated feature | Production path and acceptance |
 | --- | --- |
 | Backlight | Authenticated compatible BLE companion. Its reported brightness can be the firmware’s saved setting. Verify original menu before/after and visible brightness, then restore. |
-| Monitor speaker volume | Authenticated BLE companion. Verify readback and audible change, then restore. Not Windows master volume. |
+| Monitor speaker volume | Authenticated BLE companion or opt-in stock LAN for small nearby targets. Verify readback and audible change, then restore. Not Windows master volume. |
 | Mute | Authenticated BLE companion, explicit single toggle and readback. Verify audibly and restore. |
 | DP / HDMI 1 / HDMI 2 | Existing bound ADB or compatible BLE path, no silent fallback. Verify the selected destination physically shows an image; restore the starting input. |
 | USB-C | Not applicable to the 2025 model: [Xiaomi lists two HDMI inputs and one DisplayPort input](https://www.mi.com/redmi-monitors/g-pro-27u/specs), with USB for built-in-system data only. Do not offer it to this model even if firmware reports a generic source code. |
@@ -26,7 +26,7 @@ A Windows test host already passed the packaged **read-only** signal and local e
 
 ## Alternate transports checked against the 2025 target
 
-- **Stock HyperOS remote:** [MonitorBar's transport](https://github.com/Binaryify/MonitorBar/blob/e2d307ce2de894a1a0aaa1600c3619e8f2f11f67/internal/mitv/mitv.go) is a separate path from ADB. On a Windows test host, ADB was unreachable but the stock remote returned the monitor name, HDMI 1 / HDMI 2 / DP, and a 0–100 volume report. No settings were changed. This branch implements an explicit, independently checked single volume step over that service; only reads have been verified on hardware. No auto-discovery, authentication assumptions, input writes, LAN port forwarding, or fallback write. Upstream's competitive-mode shortcut uses menu-position assumptions and was not demonstrated on this firmware; a guarded version would need a way to observe each OSD state and recover independently from a black screen.
+- **Stock HyperOS remote:** [MonitorBar's transport](https://github.com/Binaryify/MonitorBar/blob/e2d307ce2de894a1a0aaa1600c3619e8f2f11f67/internal/mitv/mitv.go) is a separate path from ADB. On a Windows test host, ADB was unreachable but the stock remote returned the monitor name, HDMI 1 / HDMI 2 / DP, and a 0–100 volume report. No settings were changed. This branch implements an explicit single step and a bounded, explicitly confirmed short-range volume target over that service; only reads have been verified on hardware. No auto-discovery, authentication assumptions, input writes, LAN port forwarding, or fallback write. Upstream's competitive-mode shortcut uses menu-position assumptions and was not demonstrated on this firmware; a guarded version would need a way to observe each OSD state and recover independently from a black screen.
 - **MiDisplay BLE:** [technical notes](https://github.com/mokeryes/MiDisplay/blob/2abcee464ca0a43f74a7f5e24de1a6077ebc052a/docs/TECHNICAL.md) report a tested 2025 model but do not identify the tested firmware as OS3.0.109.0. Its APK implements local dimming and picture mode in addition to audio/backlight/input; these advanced controls are not listed as available in its own Windows client. Its local-dimming readback may return its last command or an Android settings cache rather than actual hardware state. Do not silently label either as physically verified. Upstream uses a privileged device helper for certain controls; this branch does not install, copy, or invoke it.
 - **Native Windows / DDC:** the Windows HDR control is a host path, not a vendor OSD write. Standard MCCS support for the target has not been established, and it is not a complete path for MiniLED / game controls.
 - **Path to remaining features:** verify the actual 2025 OSD exposes each target operation. Use the standard remote and observe reachable OSD states instead of issuing blind key macros. If the menus cannot be reliably observed, use a documented manufacturer or independently authorized companion interface with capabilities and real readback; do not substitute cache writes or generic privileged command execution. Recover using a separate control path before live source/VRR/320 Hz tests. Windows automation follows only after deterministic physical control and restoration are demonstrated.
@@ -57,3 +57,21 @@ The per-session BLE operation log records those distinctions and uncertain
 outcomes; it does not persist, store credentials, or attest physical acceptance. Stock ADB input
 selection also reads a stored source value; its UI makes the same distinction.
 Fixture responses are not measurements.
+
+
+### Stock LAN volume targets and Windows rules
+
+For a known REDMI G Pro 27U on a trusted LAN, the app now offers explicitly
+confirmed volume targets within eight percentage points of the last observation.
+This is not an undocumented absolute-set API: the native transaction sends
+relative keys in one direction only, rechecks identity and volume before each,
+and requires movement in the expected direction on readback. It has an eight
+second operation budget, stops on ambiguity or overshoot, and never sends a
+reverse key or replays a key. An interrupted result invalidates the on-screen
+observation; any last-read figure is historical only.
+
+A real foreground/HDR/time event may stage a rule containing a single volume
+action on the selected LAN device, which still requires an explicit click to
+apply. Mixed plans are not partially applied. This transport is not
+authenticated and is not used for unattended actions or failover. Real
+hardware validation for the bounded sequence and audible outcome is pending.

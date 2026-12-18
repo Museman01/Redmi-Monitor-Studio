@@ -136,6 +136,51 @@ pub fn change_volume(ip:&str, name:&str, expected:u64, up:bool, guard:impl Fn()-
     change_with(name,expected,up,&guard,|route|request(ip,route,&guard))
 }
 
+/// A recognized short-range volume operation. The remote sends relative keys
+/// only; this is not an absolute-set API. Read back every distinct step and
+/// never reverse an overshoot or replay a possibly-delivered key.
+pub const MAX_VOLUME_ADJUST: u64 = 8;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(tag="outcome",rename_all="snake_case")]
+pub enum VolumeTarget {
+    Reached { volume: u64 },
+    /// Last observed value before an interruption. Not a reliable current value.
+    Stopped { last_read: Option<u64> },
+}
+fn target_with(
+    name: &str, start: u64, target: u64, guard: &dyn Fn()->bool,
+    mut fetch: impl FnMut(&'static str)->Result<Value,String>,
+)->Result<VolumeTarget,String>{
+    if start > 100 || target > 100 || start.abs_diff(target) > MAX_VOLUME_ADJUST {
+        return Err("仅支持距当前音量 8 个百分点以内的目标，未发送按键。".into());
+    }
+    let mut now=start;
+    let mut last_read=None;
+    if start==target {
+        if !guard() || device_name(&fetch(NAME)?)?!=name || volume(&fetch(VOLUME)?)?!=target || !guard() {
+            return Err("设备或音量已改变，请重新读取。".into());
+        }
+        return Ok(VolumeTarget::Reached{volume:target});
+    }
+    let up=target>start;
+    for _ in 0..start.abs_diff(target) {
+        if !guard(){break;}
+        // change_with rechecks target and prior state immediately before each key.
+        let Ok(after)=change_with(name,now,up,guard,&mut fetch) else {break;};
+        last_read=Some(after);
+        if after==target {return Ok(VolumeTarget::Reached{volume:after});}
+        if (up && after>target)||(!up && after<target) {break;}
+        now=after;
+    }
+    Ok(VolumeTarget::Stopped{last_read})
+}
+pub fn set_volume_target(ip:&str,name:&str,expected:u64,target:u64,guard:impl Fn()->bool)->Result<VolumeTarget,String>{
+    let ip=address(ip)?;
+    let until=Instant::now()+Duration::from_secs(8);
+    let within_budget=||guard()&&Instant::now()<until;
+    target_with(name,expected,target,&within_budget,|route|request(ip,route,&within_budget))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,6 +203,47 @@ mod tests {
         let mut replies=[name(),level(50),json!({"status":0}),name(),level(49)].into_iter();
         assert_eq!(change_with(MODEL,50,false,&||true,|r|{routes.push(r);Ok(replies.next().unwrap())}),Ok(49));
         assert_eq!(routes,[NAME,VOLUME,DOWN,NAME,VOLUME]);
+    }
+    #[test]
+    fn volume_target_checks_fresh_state_before_each_distinct_key(){
+        use std::cell::Cell;
+        let vol=Cell::new(50); let mut routes=vec![];
+        let r=target_with(MODEL,50,53,&||true,|r| {
+            routes.push(r);
+            Ok(match r {
+                NAME=>name(),VOLUME=>level(vol.get()),
+                UP=>{vol.set(vol.get()+1);json!({"status":0})},_=>panic!()
+            })
+        });
+        assert_eq!(r,Ok(VolumeTarget::Reached{volume:53}));
+        assert_eq!(routes,[NAME,VOLUME,UP,NAME,VOLUME].repeat(3));
+    }
+    #[test]
+    fn volume_target_stops_on_overshoot_timeout_stale_or_expired_guard(){
+        use std::cell::Cell;
+        for case in 0..5 {
+            let actual=Cell::new(if case==2{51}else{50});
+            let count=Cell::new(0);
+            let r=target_with(MODEL,50,53,&||case!=3||count.get()==0,|r|match r{
+                NAME=>Ok(name()),VOLUME=>Ok(level(actual.get())),
+                UP=>{
+                    count.set(count.get()+1);
+                    if case==1 {return Err("timeout".into());}
+                    if case==4 && count.get()>1{return Err("timeout after last seen state".into());}
+                    actual.set(if case==0{54}else{actual.get()+1});
+                    Ok(json!({"status":0}))
+                }, _=>panic!("must not reverse the volume")
+            });
+            let last_read=match case {0=>Some(54),4=>Some(51),_=>None};
+            assert_eq!(r,Ok(VolumeTarget::Stopped{last_read}));
+            assert_eq!(count.get(),match case {2=>0,4=>2,_=>1});
+        }
+    }
+    #[test]
+    fn volume_target_rejects_large_moves_and_noop_reads_without_a_key(){
+        assert!(target_with(MODEL,50,59,&||true,|_|panic!("out of scope")).is_err());
+        assert_eq!(target_with(MODEL,51,51,&||true,|r|match r{NAME=>Ok(name()),VOLUME=>Ok(level(51)),_=>panic!()}),
+            Ok(VolumeTarget::Reached{volume:51}));
     }
     #[test]
     fn stale_read_or_ambiguous_write_never_replays(){
