@@ -37,3 +37,20 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(result.values, {})
         self.assertIsNone(page_scope("automation"))
         self.assertEqual(project_page("settings", ViewInputs(connected=True), obs).values, {})
+
+    def test_game_projects_fresh_scope_values_not_retained_picture_settings(self):
+        state = ViewInputs(connected=True)
+        snapshot = MonitorSnapshot(
+            input_source=23, mode320hz=False, freesync=True, crosshair=0,
+            dynamic_crosshair=1, scope=0, scope_night=0, fps_counter=2,
+            stopwatch=1, timer=60, response_time=3, brightness=48,
+        )
+        result = project_page("game", state, (RefreshScope.GAME, RefreshResult(snapshot)))
+        self.assertEqual(result.values, {
+            "input_source": 23, "mode320hz": False, "freesync": True, "crosshair": 0,
+            "dynamic_crosshair": 1, "scope": 0, "scope_night": 0, "fps_counter": 2,
+            "stopwatch": 1, "timer": 60,
+        })
+        self.assertFalse(any(control.enabled for control in result.view.controls))
+        unknown = project_page("game", state, (RefreshScope.GAME, RefreshResult(MonitorSnapshot())))
+        self.assertEqual(unknown.values, {})

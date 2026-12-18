@@ -43,24 +43,17 @@ entry point without touching a device. The unified `gpro-copilot` entry point
 does not silently connect on start; use its explicit read-only path only for
 an authorized target.
 
-## Verify a reproducible build
+## Verify and retain the offline wheel
 
-From the checked-out source on the cloud computer:
+Run the verification script from the repository root. It builds twice in clean
+directories, checks file hashes inside the wheel, and exercises the installed
+launcher outside the source checkout. Specify an existing local directory
+to retain the verified wheel. The command never overwrites an earlier build.
 
 ```sh
-python -B tooling/verify_offline_wheel.py
+mkdir ../verified-preview
+python tooling/verify_offline_wheel.py --retain-dir ../verified-preview
 ```
 
-The verifier builds twice in clean temporary directories, compares the complete archives, checks each RECORD digest, then runs the installed offline application from outside the source directory. It also verifies that installed profile and preference commands can save and reload a profile, overnight rule and theme in disposable local files without touching any device. It does not retain or publish the wheels. Within the verified Python 3.12.16 / setuptools 84.2.1 / wheel 0.48.0 / pip 26.3 / zlib 1.4 environment and fixed epoch 1797619200, the tested application wheel SHA-256 was `075eded61e539901bf8aa4f1be70823aeffd5ff51bc6481ae5492cb5e8b45f6a`. Only use `--expect-sha256` against the same application content and toolchain.
-
-## Edit a local profile file
-
-Use `gpro-copilot profiles --help` for imports, rename, removal, and scheduled-rule editing. For example, `gpro-copilot profiles --file ./profiles.json list` reads the explicitly chosen local file; `rule-at 03:00` previews the matching rule. The command never connects to a monitor and does not execute any schedule.
-
-## Edit local preferences
-
-`gpro-copilot preferences --path ./preferences.json show` reads defaults or stored preferences without writing. `gpro-copilot preferences --path ./preferences.json set --theme dark` updates only that file. It never applies OS login settings, changes monitor settings, or auto-connects.
-
-## Transfer profiles without device bindings
-
-Use `gpro-copilot profile-backup backup profiles.json new-archive.json`, then `gpro-copilot profile-backup inspect new-archive.json` or `gpro-copilot profile-backup restore new-archive.json new-profiles.json`. Backup and restore never overwrite an existing file, move device bindings, or run a schedule. The destination filesystem must support same-directory hard links for atomic no-overwrite publication; otherwise the operation fails without creating a destination.
+The JSON result includes the retained wheel filename and its SHA-256 digest.
+The check uses in-memory data and local files. It does not validate hardware.

@@ -2,8 +2,8 @@
 """Build the trusted local project twice, validate & import its wheel, no index.
 
 Run: python tooling/verify_offline_wheel.py [--source /path/to/checkout]
-      [--expect-sha256 HEX]
-Wheel/build/install directories are temporary. Only JSON is emitted to stdout.
+      [--expect-sha256 HEX] [--retain-dir EXISTING_LOCAL_DIRECTORY]
+Work directories are temporary. The verified wheel is retained only on request.
 Pin the complete builder toolchain externally for a cross-run digest comparison.
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ import os
 import re
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from zipfile import ZipFile
 import zlib
 
@@ -224,7 +224,26 @@ def validate_wheel(wheel: Path, expected_modules: frozenset[str]) -> dict[str, o
         }
 
 
-def run(source: Path, expected: str | None = None) -> dict[str, object]:
+def retain_verified_wheel(directory: Path, filename: str, binary: bytes) -> None:
+    """Publish only complete bytes to a new path in an existing directory."""
+    if (str(directory).startswith(("//", chr(92) * 2))
+            or directory.is_symlink() or not directory.is_dir()):
+        raise ValueError("retention requires an existing local directory, not a symlink")
+    temp = None
+    try:
+        with NamedTemporaryFile(prefix=".verified-wheel-", dir=directory, delete=False) as out:
+            temp = Path(out.name)
+            out.write(binary)
+            out.flush()
+            os.fsync(out.fileno())
+        os.link(temp, directory / filename)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
+def run(source: Path, expected: str | None = None,
+        retain_dir: Path | None = None) -> dict[str, object]:
     source_files = snapshot(source)
     expected_modules = frozenset(name for name in source_files if name.startswith("redmi_monitor/"))
     with TemporaryDirectory(prefix="gpro-private-wheel-") as temp:
@@ -250,8 +269,10 @@ def run(source: Path, expected: str | None = None) -> dict[str, object]:
              "from importlib.metadata import version; import json;"
              " print(json.dumps({n:version(n) for n in ('pip','setuptools','wheel')}))"], outside,
         ))
+        if retain_dir is not None:
+            retain_verified_wheel(retain_dir, first.name, a)
         return {
-            "epoch": int(EPOCH), "wheel": first.name, "sha256": digest,
+            "retained": retain_dir is not None, "epoch": int(EPOCH), "wheel": first.name, "sha256": digest,
             "byte_identical": True, "record_verified": True,
             **info, **import_evidence,
             "toolchain": {**toolchain, "python": sys.version.split()[0], "zlib": zlib.ZLIB_RUNTIME_VERSION},
@@ -262,11 +283,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--expect-sha256", type=str)
+    parser.add_argument("--retain-dir", type=Path,
+                        help="retain the verified wheel in an existing local directory; never overwrite")
     args = parser.parse_args(argv)
     if args.expect_sha256 is not None and not re.fullmatch("[0-9a-f]{64}", args.expect_sha256):
         parser.error("--expect-sha256 must be 64 lowercase hexadecimal characters")
     try:
-        print(json.dumps(run(args.source, args.expect_sha256), indent=2, sort_keys=True))
+        print(json.dumps(run(args.source, args.expect_sha256, args.retain_dir), indent=2, sort_keys=True))
     except (OSError, RuntimeError, ValueError) as exc:
         print(f"offline verification failed: {exc}", file=sys.stderr)
         return 1

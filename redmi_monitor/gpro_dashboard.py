@@ -21,7 +21,11 @@ _FIELDS = {
     "audio": ("volume", "muted", "sound_mode", "audio_output_device", "dap_surround",
               "dap_dialogue_enhance", "dap_bass_enhance",
               "eq_band120", "eq_band500", "eq_band1500", "eq_band4500", "eq_band10000"),
-    "game": ("input_source", "game_preset_raw", "freesync", "response_time", "signal_is_hdr"),
+    # GAME refresh does not re-read response_time; only present observed game
+    # controls, not retained values belonging to the separate picture scope.
+    "game": ("input_source", "game_preset_raw", "mode320hz", "freesync", "signal_is_hdr",
+             "crosshair", "dynamic_crosshair", "scope", "scope_night", "fps_counter",
+             "stopwatch", "timer"),
     "light": ("light_mode", "light_illumination", "light_color_temp", "light_color_value"),
 }
 

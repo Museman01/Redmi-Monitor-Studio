@@ -58,3 +58,26 @@ class RuleDayTests(TestCase):
             result = subprocess.run(cmd, capture_output=True, text=True)
             self.assertEqual(result.returncode, 2)
             self.assertEqual(path.read_text(), "broken")
+
+    def test_actual_cli_ascii_output_and_repeated_large_name_budget(self):
+        import os
+        with TemporaryDirectory() as root:
+            path = Path(root, "p.json")
+            cmd = [sys.executable, "-m", "redmi_monitor.gpro_rule_day", "--file", str(path),
+                   "--day", "2026-12-19"]
+            env = {**os.environ, "PYTHONIOENCODING": "ascii"}
+            path.write_text(json.dumps(config()), encoding="utf-8")
+            result = subprocess.run(cmd, capture_output=True, env=env, check=True)
+            result.stdout.decode("ascii")
+            self.assertEqual(json.loads(result.stdout)["segments"][0]["profile"], "电影")
+
+            big = config()
+            big["profiles"][0]["name"] = "大" * 14000
+            raw = json.dumps(big).encode("ascii")
+            self.assertLess(len(raw), 1024 * 1024)
+            path.write_bytes(raw)
+            result = subprocess.run(cmd, capture_output=True, env=env)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, b"")
+            self.assertIn(b"report exceeds 256 KiB", result.stderr)
+            self.assertEqual(path.read_bytes(), raw)
