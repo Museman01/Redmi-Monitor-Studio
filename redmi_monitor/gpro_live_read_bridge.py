@@ -8,7 +8,7 @@ from threading import Event, Thread
 from typing import Callable, Protocol
 
 from .gpro_inspect import paired_lan_address, port_number
-from .gpro_read_controller import ReadController, ReadControllerState
+from .gpro_read_controller import Connection, ReadController, ReadControllerState
 from .gpro_refresh import MonitorRefresher
 from .gpro_view_state import PAGES, Page
 from .gprocopilot import Credentials
@@ -58,6 +58,7 @@ class LiveReadBridge:
         self._retiring_owner = False
         self._owned: Controller | None = None
         self._worker_generation = 0
+        self._reported_connected = False
         self._thread = Thread(target=self._run, name="gpro-live-read", daemon=True)
         self._thread.start()
 
@@ -146,6 +147,7 @@ class LiveReadBridge:
         if state is not None and state.error == "disconnect_failed":
             raise RuntimeError("close failed")
         self._owned = None
+        self._reported_connected = False
         return state
 
     async def _serve(self) -> None:
@@ -157,7 +159,13 @@ class LiveReadBridge:
                 try:
                     req = self._incoming.get_nowait()
                 except Empty:
-                    await self._wake.wait()
+                    if self._reported_connected:
+                        try:
+                            await asyncio.wait_for(self._wake.wait(), timeout=0.25)
+                        except TimeoutError:
+                            self._publish_local_disconnect()
+                    else:
+                        await self._wake.wait()
                     continue
                 if req.generation != self._generation:
                     continue
@@ -184,6 +192,16 @@ class LiveReadBridge:
                     self._incoming.get_nowait()
                 self._loop = None
 
+    def _publish_local_disconnect(self) -> None:
+        # Only inspect local state on the worker. Never send an Agent request here.
+        if self._owned is None or self._worker_generation != self._generation:
+            return
+        state = getattr(self._owned, "state", None)
+        if (isinstance(state, ReadControllerState) and state.connection is Connection.DISCONNECTED
+                and state.error == "connection_lost"):
+            self._reported_connected = False
+            self._outgoing.put(Reply(self._generation, self._revision, "lifecycle", state))
+
     async def _perform(self, req: _Request) -> None:
         state = None
         error = None
@@ -209,6 +227,8 @@ class LiveReadBridge:
         except Exception:
             error = {"connect": "connect_failed", "page": "read_failed",
                      "disconnect": "disconnect_failed"}[req.action]
+        if isinstance(state, ReadControllerState):
+            self._reported_connected = state.connection is Connection.CONNECTED
         if state is not None and state.error not in (
             None, "connection_lost", "connect_failed", "disconnect_failed", "refresh_failed",
         ):

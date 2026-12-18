@@ -26,6 +26,7 @@ class RecordingAgent(_OfflineAgent):
         self.frames = []
 
     async def open_connection(self, host, port, *, limit):
+        self.loop = asyncio.get_running_loop()
         self._feed({"v": 3, "deviceId": self.hello_id, "nonce": self._nonce.hex(),
                     "caps": self.caps})
         return self._reader, self
@@ -126,3 +127,22 @@ class LiveReadStackTests(unittest.TestCase):
         self.assertEqual((reply.generation, reply.state.selected), (new, "audio"))
         self.assertEqual(reply.state.page.values["volume"], 42)
         self.assertEqual(len(second), 1)
+
+    def test_idle_drop_clears_display_without_network_probe_or_reconnect(self):
+        peers = []
+        bridge = self.bridge(**{A: self.peer_factory(peers)})
+        generation, _ = bridge.connect(A, 39876, PAIR)
+        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
+        bridge.request("audio")
+        self.assertEqual(self.reply(bridge).state.page.values["volume"], 42)
+        peer = peers[0]
+        frames = list(peer.frames)
+        peer.loop.call_soon_threadsafe(peer._reader.feed_eof)
+        self.assertTrue(peer.closed.wait(1))
+        reply = self.reply(bridge)
+        self.assertEqual((reply.action, reply.generation), ("lifecycle", generation))
+        self.assertEqual((reply.state.connection, reply.state.error), (
+            Connection.DISCONNECTED, "connection_lost"))
+        self.assertEqual(reply.state.page.values, {})
+        self.assertEqual(peer.frames, frames)
+        self.assertEqual(len(peers), 1)

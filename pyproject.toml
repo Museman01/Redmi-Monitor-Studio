@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "redmi-monitor-studio"
+version = "0.1.0a0"
+description = "Portable Python preview of GPro Copilot in Redmi Monitor Studio"
+requires-python = ">=3.10"
+dependencies = []
+license-files = ["third_party/gprocopilot/LICENSE"]
+
+[project.scripts]
+gpro-copilot = "redmi_monitor.gpro_start:main"
+redmi-monitor = "redmi_monitor.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["redmi_monitor", "redmi_monitor.*"]
+exclude = ["tests", "tests.*"]
