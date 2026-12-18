@@ -115,6 +115,31 @@ class LocalProfilesTests(unittest.TestCase):
         self.assertIn(b"exceeds 64 KiB", result.stderr)
         self.assertEqual(self.path.read_bytes(), raw)
 
+    def test_compare_deeply_nested_file_reports_clean_failure(self):
+        import subprocess
+        import sys
+        raw = b'{"profiles":[],"rules":[],"forward":' + b'[' * 4000 + b'0' + b']' * 4000 + b'}'
+        self.path.write_bytes(raw)
+        result = subprocess.run(
+            [sys.executable, "-m", "redmi_monitor.gpro_start", "profiles", "--file",
+             str(self.path), "compare", "p1", "p2"], capture_output=True,
+        )
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        self.assertIn(b"left unchanged", result.stderr)
+        self.assertNotIn(b"Traceback", result.stderr)
+        self.assertEqual(self.path.read_bytes(), raw)
+
+    def test_compare_budget_reserves_two_byte_newline(self):
+        from redmi_monitor.gpro_profiles_cli import ProfileError, _compare_json
+        config = {"profiles": [{"id": "p", "settings": {"x": False}},
+                               {"id": "q", "settings": {"x": True}}]}
+        encoded = _compare_json(config, "p", "q")
+        with patch("redmi_monitor.gpro_profiles_cli._COMPARE_MAX_BYTES", len(encoded) + 1):
+            with self.assertRaises(ProfileError):
+                _compare_json(config, "p", "q")
+        with patch("redmi_monitor.gpro_profiles_cli._COMPARE_MAX_BYTES", len(encoded) + 2):
+            self.assertEqual(_compare_json(config, "p", "q"), encoded)
+
     def test_existing_symlink_is_refused_before_opening_target(self):
         self.path.symlink_to(self.source)
         before = self.source.read_bytes()

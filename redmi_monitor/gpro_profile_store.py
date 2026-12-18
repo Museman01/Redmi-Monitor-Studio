@@ -100,7 +100,7 @@ class ProfileStore:
         try:
             self._loaded=_read(path)
             self._current=_decode(self._loaded)
-        except (OSError,ValueError,UnicodeError) as exc:
+        except (OSError,ValueError,UnicodeError,RecursionError) as exc:
             self.load_error=str(exc)
             self._current=_decode(None)
 
