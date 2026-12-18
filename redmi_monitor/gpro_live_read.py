@@ -79,7 +79,7 @@ def display_observation(field: str, value: object) -> tuple[str, str]:
             name = f"未知输入源（{value}）"
         return "当前输入源", name
     if field == "signal_is_hdr" and type(value) is bool:
-        return "实际输入信号", "HDR" if value else "SDR"
+        return "输入信号（Agent 回读）", "HDR" if value else "SDR"
     if field == "mode320hz" and type(value) is bool:
         return "320 Hz 模式（设备设置，非实测刷新率）", "开" if value else "关"
     return field, ("开" if value else "关") if type(value) is bool else str(value)

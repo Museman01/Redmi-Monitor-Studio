@@ -82,6 +82,43 @@ class CurveCliTests(TestCase):
         self.assertEqual(self.cli("add-sample", str(self.target), "--internal-percent", "50", "--backlight", "80").returncode, 2)
         self.assertEqual(self.target.read_bytes(), first)
 
+    def test_add_sample_can_repair_an_unstable_selected_curve(self):
+        fixture = json.loads(self.raw)
+        fixture["displays"]["fixture"]["sdr"] = [
+            {"internalBrightness": 0.0, "backlight": 5},
+            {"internalBrightness": 5e-324, "backlight": 6},
+        ]
+        original = json.dumps(fixture).encode()
+        self.source.write_bytes(original)
+        result = self.cli("add-sample", str(self.target), "--internal-percent", "0", "--backlight", "10")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["sample"],
+                         {"internal_percent": 0.0, "before": None, "after": 10})
+        fixture["displays"]["fixture"]["sdr"] = [{"internalBrightness": 0.0, "backlight": 10}]
+        self.assertEqual(json.loads(self.target.read_bytes()), fixture)
+        self.assertEqual(self.source.read_bytes(), original)
+
+    def test_add_sample_enforces_monotonic_calibration_in_selected_hdr_bucket(self):
+        fixture = json.loads(self.raw)
+        fixture["displays"]["fixture"]["hdr"] = [
+            {"internalBrightness": 0.2, "backlight": 80},
+            {"internalBrightness": 0.5, "backlight": 90},
+            {"internalBrightness": 0.8, "backlight": 95},
+        ]
+        original = json.dumps(fixture).encode()
+        self.source.write_bytes(original)
+        result = self.cli("add-sample", str(self.target), "--internal-percent", "51",
+                          "--backlight", "50", bucket="hdr")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["sample"]["after"], 50)
+        fixture["displays"]["fixture"]["hdr"] = [
+            {"internalBrightness": 0.2, "backlight": 50},
+            {"internalBrightness": 0.51, "backlight": 50},
+            {"internalBrightness": 0.8, "backlight": 95},
+        ]
+        self.assertEqual(json.loads(self.target.read_bytes()), fixture)
+        self.assertEqual(self.source.read_bytes(), original)
+
     def test_add_sample_rejects_out_of_range_or_nonfinite_values_without_output(self):
         for pct, level in (("nan", "50"), ("inf", "50"), ("101", "50"), ("50", "0"), ("50", "101")):
             result = self.cli("add-sample", str(self.target), "--internal-percent", pct, "--backlight", level)

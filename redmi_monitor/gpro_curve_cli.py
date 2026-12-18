@@ -70,7 +70,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise ValueError("sample outside brightness domain")
             position = pct / 100
             learned = add_sample(curve, position, backlight)
-            before = calibrated_backlight(curve, position, args.bucket)
+            try:
+                before = calibrated_backlight(curve, position, args.bucket)
+            except (ValueError, ArithmeticError):
+                # The sample may repair a numerically unstable old spline.
+                before = None
             after = calibrated_backlight(learned, position, args.bucket)
             if after != backlight:
                 raise ValueError("selected curve does not preserve the requested calibration point")

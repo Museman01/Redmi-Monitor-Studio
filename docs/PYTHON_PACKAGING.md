@@ -184,4 +184,5 @@ gpro-copilot brightness-curve --file curves.json --display DISPLAY_KEY --bucket 
 
 The command merges the selected sample using the same neighbor and monotonic
 rules as the portable curve policy, reports the previous and new value at that
-point, and never overwrites a saved file or applies to the monitor.
+point, and never overwrites a saved file or applies to the monitor. The old
+value can be null if that curve could not be evaluated.

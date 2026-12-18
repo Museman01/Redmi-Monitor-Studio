@@ -55,8 +55,8 @@ class LiveReadPresenterTests(unittest.TestCase):
 
 
     def test_signal_and_requested_320_mode_remain_distinct(self):
-        self.assertEqual(display_observation("signal_is_hdr", False), ("实际输入信号", "SDR"))
-        self.assertEqual(display_observation("signal_is_hdr", True), ("实际输入信号", "HDR"))
+        self.assertEqual(display_observation("signal_is_hdr", False), ("输入信号（Agent 回读）", "SDR"))
+        self.assertEqual(display_observation("signal_is_hdr", True), ("输入信号（Agent 回读）", "HDR"))
         self.assertIn("非实测刷新率", display_observation("mode320hz", True)[0])
         self.assertEqual(display_observation("input_source", 23), ("当前输入源", "HDMI 1"))
         self.assertEqual(display_observation("input_source", 99), ("当前输入源", "未知输入源（99）"))
