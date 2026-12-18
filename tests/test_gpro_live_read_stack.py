@@ -389,7 +389,8 @@ class LiveReadStackTests(unittest.TestCase):
                 if frame.get("cmd") == "video.info":
                     self.frames.append(("req", "video.info", None))
                     self._feed({"t": "res", "id": frame["id"], "ok": True,
-                                "b": {"hdrType": int(self.hdr), "isHDR": self.hdr}})
+                                "b": ({"hdrType": int(self.hdr), "isHDR": self.hdr}
+                                      if self.hdr is not None else {})})
                 else:
                     super().write(raw)
 
@@ -403,22 +404,26 @@ class LiveReadStackTests(unittest.TestCase):
         bridge.connect(A, 39876, PAIR)
         self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
         settings = {**_SETTINGS, "settings_display_hdr_color_tone": 2,
-                    "picture_red_gain": 15, "picture_green_gain": 0, "picture_blue_gain": 12}
-        for hdr, raw_mode, temperature in ((False, 59, 0), (True, 7, 2)):
+                    "picture_red_gain": 1524, "picture_green_gain": 524, "picture_blue_gain": 0}
+        for hdr, raw_mode, temperature, show_tone in ((False, 59, 0, False), (True, 7, 2, True),
+                                                     (None, 59, 0, True)):
             peers[0].hdr = hdr
             with patch("redmi_monitor.gpro_demo._SETTINGS", {
                 **settings, "picture_mode": raw_mode, "picture_color_temperature": temperature,
             }):
                 bridge.request("picture")
                 page = self.reply(bridge).state.page
-                self.assertIs(page.values["signal_is_hdr"], hdr)
-                if hdr:
+                self.assertIs(page.values.get("signal_is_hdr"), hdr)
+                if show_tone:
                     self.assertEqual(page.values["hdr_tone_mapping"], 2)
-                    self.assertTrue(all(f not in page.values for f in ("red_gain", "green_gain", "blue_gain")))
                 else:
                     self.assertNotIn("hdr_tone_mapping", page.values)
-                    self.assertEqual([page.values[f] for f in ("red_gain", "green_gain", "blue_gain")],
-                                     [15, 0, 12])
+                if temperature == 0:
+                    self.assertEqual([page.values[f] for f in ("red_gain", "green_gain")], [1524, 524])
+                else:
+                    self.assertNotIn("red_gain", page.values)
+                    self.assertNotIn("green_gain", page.values)
+                self.assertNotIn("blue_gain", page.values)
                 self.assertFalse(any(control.enabled for control in page.view.controls))
         self.assertEqual([command for kind, command, _ in peers[0].frames if kind == "req"],
-                         ["setting.getBatch", "video.info", "setting.getBatch"] * 2)
+                         ["setting.getBatch", "video.info", "setting.getBatch"] * 3)

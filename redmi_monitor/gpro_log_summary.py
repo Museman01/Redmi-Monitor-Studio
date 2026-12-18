@@ -26,12 +26,15 @@ def summarize(payload: bytes, *, discard_leading: bool = False) -> dict:
     start = 0
     if discard_leading:
         first = payload.find(b"\n")
-        start = first + 1 if first >= 0 else len(payload)
+        if first < 0:
+            return {"levels": counts, "legacy_lines": 0, "unclassified_lines": 0,
+                    "partial_tail_omitted": bool(payload)}
+        start = first + 1
     while (end := payload.find(b"\n", start)) >= 0:
-        # Check only the fixed header prefix; no decoding or copying messages.
+        # Check only the fixed header prefix; no decoding or copying messages. Check the tag delimiter in place.
         prefix = payload[start:min(end, start + 40)]
         match = _HEADER.match(prefix)
-        if match:
+        if match and payload.find(b"] ", start + match.end(), end) >= 0:
             counts[match[1].decode("ascii")] += 1
         elif is_time_only_legacy(prefix):
             legacy += 1

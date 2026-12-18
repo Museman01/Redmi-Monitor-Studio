@@ -64,7 +64,10 @@ def project_page(
         if not result.snapshot.is_hdr:
             fields = tuple(field for field in fields if field != "hdr_tone_mapping")
         if result.snapshot.color_temp == 3:
-            fields = (*fields, "red_gain", "green_gain", "blue_gain")
+            # The pinned gain sliders accept raw display values 524 through 1524.
+            gains = ("red_gain", "green_gain", "blue_gain")
+            fields = (*fields, *(field for field in gains if
+                                 type(gain := getattr(result.snapshot, field)) is int and 524 <= gain <= 1524))
     if resolved == "light":
         # AmbientLightView uses mode-specific controls. Global settings mirror
         # inactive options too, so they do not describe the current output.

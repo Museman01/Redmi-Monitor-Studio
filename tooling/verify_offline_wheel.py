@@ -79,7 +79,7 @@ if (exercise.get("simulation_only") is not True or len(exercise["cases"]) != 7
         or not all(case.get("simulation_only") is True and case.get("rows") for case in exercise["cases"])):
     raise SystemExit("installed exercise did not produce labeled fixture results")
 log_file = Path.cwd() / "runtime.log"
-log_bytes = b"[2026-12-19 07:00:00.000] [WARN] [fixture] a private value\n"
+log_bytes = b"[2026-12-19 07:00:00.000] [WARN] [fixture] a private value" + bytes([10])
 log_file.write_bytes(log_bytes)
 log_summary = local_command(["log-summary", "--file", str(log_file)])
 if (log_summary != {"levels": {"INFO": 0, "WARN": 1, "ERROR": 0}, "legacy_lines": 0,
@@ -297,7 +297,8 @@ print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": 
                   "installed_saved_profile_plan": True, "installed_remove_preview": True,
                   "installed_rule_explanation": True, "installed_local_update_check": True,
                   "installed_local_curve_reset": True, "installed_local_curve_sample": True,
-                  "installed_local_profile_merge": True, "installed_evidence_comparison": True}))
+                  "installed_local_profile_merge": True, "installed_evidence_comparison": True,
+                  "installed_log_summary": True}))
 """
 
 

@@ -44,6 +44,18 @@ class LogSummaryTests(TestCase):
         self.assertEqual(result["unclassified_lines"], 0)
         self.assertEqual(self.cli(self.root / "other.log").returncode, 2)
 
+    def test_incomplete_record_and_oversized_record_without_newline(self):
+        self.path.write_bytes(b"[2026-12-19 07:00:00.000] [WARN] [incomplete" + bytes([10]))
+        result = json.loads(self.cli().stdout)
+        self.assertEqual(result["levels"]["WARN"], 0)
+        self.assertEqual(result["unclassified_lines"], 1)
+
+        self.path.write_bytes(b"x" * (MAX_FILE_BYTES + 1))
+        result = json.loads(self.cli().stdout)
+        self.assertTrue(result["tail_only"])
+        self.assertTrue(result["partial_tail_omitted"])
+        self.assertEqual(result["unclassified_lines"], 0)
+
     def test_refuses_symbolic_link(self):
         self.path.write_bytes(b"log")
         pointer = self.root / "runtime.1.log"
