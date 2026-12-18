@@ -166,7 +166,7 @@ class PythonClientContract(unittest.IsolatedAsyncioTestCase):
         peer.replies["state"] = None
         client = self.client(peer)
         await client.connect()
-        with self.assertRaises(TimeoutError):
+        with self.assertRaises(asyncio.TimeoutError):
             await client._request("state",{},0.02)
         peer.feed({"t":"res","id":peer.requests("state")[0]["id"],"ok":True,"b":{"volume":90}})
         await client.ping()

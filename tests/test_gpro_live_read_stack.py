@@ -151,14 +151,14 @@ class LiveReadStackTests(unittest.TestCase):
         class LegacyTimeout(Exception):
             pass
 
-        original = asyncio.wait_for
+        original, native_timeout = asyncio.wait_for, asyncio.TimeoutError
         tick = Event()
 
         async def wait_for_with_legacy_idle_timeout(awaitable, timeout):
             if timeout == .25:
                 try:
                     return await original(awaitable, timeout=.03)
-                except TimeoutError as exc:
+                except native_timeout as exc:
                     tick.set()
                     raise LegacyTimeout from exc
             return await original(awaitable, timeout=timeout)
@@ -231,3 +231,48 @@ class LiveReadStackTests(unittest.TestCase):
         recovered = self.reply(bridge).state.page
         self.assertEqual(recovered.values["dap_dialogue_enhance"], 1)
         self.assertNotIn("sound_effect", recovered.unavailable)
+
+    def test_serial_agent_does_not_receive_more_stale_pages_behind_active_request(self):
+        peers = []
+
+        class SerialAgent(RecordingAgent):
+            pending_frame = None
+            sent_while_busy = False
+
+            def write(self, data):
+                frame = json.loads(data)
+                if self.pending_frame is not None and frame.get("t") == "req":
+                    self.sent_while_busy = True
+                if frame.get("cmd") == "setting.getBatch" and not self.started.is_set():
+                    self.pending_frame = data
+                    self.frames.append((frame.get("t"), frame.get("cmd"), None))
+                    self.started.set()
+                    return
+                super().write(data)
+
+            def release(self):
+                frame = self.pending_frame
+                self.pending_frame = None
+                _OfflineAgent.write(self, frame)
+
+        def create():
+            peer = SerialAgent(caps={"jniExec": False})
+            peers.append(peer)
+            return peer
+
+        bridge = self.bridge(**{A: create})
+        generation, _ = bridge.connect(A, 39876, PAIR)
+        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
+        bridge.request("picture")
+        self.assertTrue(peers[0].started.wait(2))
+        bridge.request("light")
+        latest = bridge.request("audio")
+        peers[0].loop.call_soon_threadsafe(peers[0].loop.call_later, .02, peers[0].release)
+        reply = self.reply(bridge)
+        self.assertEqual((reply.generation, reply.revision), latest)
+        self.assertEqual(reply.generation, generation)
+        self.assertEqual(reply.state.selected, "audio")
+        self.assertEqual(reply.state.page.values["volume"], 42)
+        self.assertFalse(peers[0].sent_while_busy)
+        self.assertEqual([cmd for kind, cmd, _ in peers[0].frames if kind == "req"],
+                         ["setting.getBatch", "setting.getBatch", "state"])
