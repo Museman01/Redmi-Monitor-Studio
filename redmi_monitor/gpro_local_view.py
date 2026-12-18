@@ -8,13 +8,12 @@ import sys
 from typing import Sequence
 
 from .gpro_automation_view import AutomationPreferences, AutomationPreferencesModel
-from .gpro_local_path import local_path, require_regular_or_missing
+from .gpro_local_path import local_path
 from .gpro_profile_store import ProfileStore
 
 
 def inspect_local(path) -> AutomationPreferences:
-    require_regular_or_missing(path, missing=False)
-    store = ProfileStore(path)
+    store = ProfileStore(path, readonly_existing=True)
     if store.load_error is not None:
         raise ValueError("local profile file is invalid")
     config = store.config
@@ -55,11 +54,14 @@ def _display(path, snapshot: AutomationPreferences) -> None:
         scroll = ttk.Scrollbar(container, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
+        horizontal = ttk.Scrollbar(container, orient="horizontal", command=tree.xview)
+        tree.configure(xscrollcommand=horizontal.set)
+        horizontal.pack(side="bottom", fill="x")
         tree.pack(side="left", fill="both", expand=True)
         return tree
 
     profiles = make_tree("预设", ("名称", "ID"))
-    rules = make_tree("任务", ("时段", "预设", "状态", "优先级", "重叠数"))
+    rules = make_tree("任务", ("ID", "时段", "预设", "预设 ID", "状态", "优先级", "重叠任务 ID"))
 
     def clear():
         for tree in (profiles, rules):
@@ -73,8 +75,8 @@ def _display(path, snapshot: AutomationPreferences) -> None:
             profiles.insert("", "end", values=(row.name, row.id))
         for row in data.rules:
             time = f"{row.start} – {row.end}" + (" 次日" if row.overnight else "")
-            rules.insert("", "end", values=(time, row.profile_name or "未知预设",
-                        "启用" if row.enabled else "停用", row.priority, len(row.overlaps)))
+            rules.insert("", "end", values=(row.id, time, row.profile_name or "未知预设", row.profile_id,
+                        "启用" if row.enabled else "停用", row.priority, ", ".join(row.overlaps)))
         status.set(f"已读取 {len(data.profiles)} 个预设、{len(data.rules)} 条任务。数值越大，任务优先级越高。")
 
     def reload():

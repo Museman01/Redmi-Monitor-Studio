@@ -10,6 +10,7 @@ import json
 import math
 import os
 from pathlib import Path
+import stat
 import tempfile
 from typing import Any
 
@@ -86,6 +87,28 @@ def _read(path: Path) -> bytes | None:
         raise ProfileStoreError("profile file too large")
     return data
 
+def _read_existing(path: Path) -> bytes:
+    """Read one stable, already selected regular file; absence is an error."""
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode):
+        raise ProfileStoreError("selected file is not a regular file")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    with os.fdopen(fd, "rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(before, opened):
+            raise ProfileStoreError("selected file changed before reading")
+        data = stream.read(_MAX_BYTES + 1)
+        after = path.lstat()
+        if (not os.path.samestat(opened, after) or opened.st_size != after.st_size
+                or opened.st_mtime_ns != after.st_mtime_ns):
+            raise ProfileStoreError("selected file changed during the read")
+    if len(data) > _MAX_BYTES:
+        raise ProfileStoreError("profile file too large")
+    return data
+
+
 def _decode(data: bytes | None) -> dict[str, Any]:
     if data is None:
         return {"profiles":[],"rules":[],"applicationIncomplete":False}
@@ -93,12 +116,13 @@ def _decode(data: bytes | None) -> dict[str, Any]:
 
 class ProfileStore:
     """Keep corrupt bytes intact and reject external changes since load."""
-    def __init__(self,path: Path):
+    def __init__(self,path: Path, *, readonly_existing: bool = False):
         self.path=path
+        self._readonly_existing = readonly_existing
         self._loaded: bytes | None = None
         self.load_error: str | None = None
         try:
-            self._loaded=_read(path)
+            self._loaded=_read_existing(path) if readonly_existing else _read(path)
             self._current=_decode(self._loaded)
         except (OSError,ValueError,UnicodeError,RecursionError) as exc:
             self.load_error=str(exc)
@@ -110,6 +134,8 @@ class ProfileStore:
         return json.loads(json.dumps(self._current,allow_nan=False))
 
     def save(self,value: dict[str,Any]) -> None:
+        if self._readonly_existing:
+            raise ProfileStoreError("the selected profile library is read-only")
         if self.load_error is not None:
             raise ProfileStoreError("profile file could not be loaded; original bytes retained")
         data=(json.dumps(validate_config(value),ensure_ascii=False,allow_nan=False,sort_keys=True)+"\n").encode()
