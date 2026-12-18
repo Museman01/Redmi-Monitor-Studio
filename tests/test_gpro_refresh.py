@@ -18,6 +18,7 @@ PRESET = "g_video__preset_picture_mode"
 class RecordingSession:
     def __init__(self):
         self.connected = False
+        self.generation = 0
         self.calls = []
         self.caps = set()
         self.global_raw = {}
@@ -36,6 +37,7 @@ class RecordingSession:
 
     async def connect(self):
         self.calls.append(("connect",))
+        self.generation += 1
         self.connected = True
 
     async def close(self):
@@ -86,6 +88,22 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         self.refresh = MonitorRefresher(self.session)
         await self.refresh.connect()
 
+    async def test_same_endpoint_reconnect_during_read_discards_previous_snapshot(self):
+        s = self.session
+        await self.refresh.refresh(RefreshScope.AUDIO)
+        self.assertEqual(self.refresh.snapshot.volume, 40)
+        read = s.read_state
+
+        async def reconnecting_read(*args, **kwargs):
+            result = await read(*args, **kwargs)
+            s.generation += 1
+            return result
+
+        s.read_state = reconnecting_read
+        with self.assertRaisesRegex(AgentError, "changed during refresh"):
+            await self.refresh.refresh(RefreshScope.AUDIO)
+        self.assertIsNone(self.refresh.snapshot.volume)
+
     def test_explicit_target_passes_exactly_once_without_connecting(self):
         creds = Credentials("a" * 32, "b" * 64)
         with patch("redmi_monitor.gpro_refresh.AgentClient", return_value=self.session) as ctor:
@@ -97,7 +115,7 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
     async def test_picture_reads_global_then_authoritative_jni_and_optional_domains(self):
         s = self.session
         s.caps = {"jniExec", "systemSettings", "videoSignal"}
-        s.global_raw = {"picture_mode": "10", "picture_backlight": "44"}
+        s.global_raw = {"picture_mode": "10", "picture_backlight": "44", SOURCE: "23"}
         s.jni = {"g_video__picture_mode": "25", "g_disp__disp_back_light": "55"}
         s.system = {"current_usb_c_type": "3", "current_usb_power_supply": "6"}
         result = await self.refresh.refresh(RefreshScope.PICTURE)
@@ -105,7 +123,7 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((result.snapshot.picture_mode, result.snapshot.backlight), (15, 55))
         self.assertFalse(result.snapshot.is_hdr)
         self.assertEqual((result.snapshot.usb_c_type, result.snapshot.usb_power_supply), (3, 6))
-        self.assertEqual([x[0] for x in s.calls], ["connect", "global", "jni", "system", "video"])
+        self.assertEqual([x[0] for x in s.calls], ["connect", "global", "jni", "system", "video", "global"])
 
     async def test_missing_capabilities_send_no_optional_calls(self):
         s = self.session
@@ -116,9 +134,9 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         await self.refresh.refresh(RefreshScope.GAME)
         await self.refresh.refresh(RefreshScope.AUDIO)
         await self.refresh.refresh(RefreshScope.SOURCE)
-        self.assertEqual([x[0] for x in s.calls], ["connect", "global", "global", "state",
-                                                     "global", "state"])
-        self.assertEqual(s.calls[-1], ("state", True))
+        self.assertEqual([x[0] for x in s.calls], ["connect", "global", "global", "global",
+                                                     "global", "state", "global", "state", "global"])
+        self.assertEqual(s.calls[-2], ("state", True))
 
     async def test_game_uses_only_fresh_per_input_keys_and_clears_missing(self):
         s = self.session
@@ -172,7 +190,7 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
     async def test_independent_optional_failures_dont_hide_picture_or_core_audio(self):
         s = self.session
         s.caps = {"jniExec", "systemSettings", "videoSignal", "soundEffect"}
-        s.global_raw = {"picture_backlight": "42"}
+        s.global_raw = {"picture_backlight": "42", SOURCE: "23"}
         s.fail = {"jni", "system", "video", "sound"}
         picture = await self.refresh.refresh(RefreshScope.PICTURE)
         self.assertEqual(picture.snapshot.backlight, 42)
@@ -222,3 +240,88 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         s.global_raw["atmosphere_light_illumination"] = "27"
         light = await self.refresh.refresh(RefreshScope.LIGHT)
         self.assertEqual(light.snapshot.light_illumination, 27)
+
+    async def test_picture_omissions_and_optional_failure_clear_fields_for_same_source(self):
+        s = self.session
+        s.caps = {"jniExec", "systemSettings", "videoSignal"}
+        s.global_raw = {SOURCE: "23", "picture_brightness": "41", "picture_contrast": "80"}
+        s.jni = {"g_video__clr_temp": "2"}
+        s.system = {"current_usb_c_type": "3"}
+        s.video = VideoSignalInfo(1, True)
+        confirmed = (await self.refresh.refresh(RefreshScope.PICTURE)).snapshot
+        self.assertEqual((confirmed.brightness, confirmed.contrast, confirmed.color_temp), (41, 80, 1))
+        del s.global_raw["picture_contrast"]
+        s.fail = {"jni", "system", "video"}
+        result = await self.refresh.refresh(RefreshScope.PICTURE)
+        self.assertEqual(result.snapshot.brightness, 41)
+        self.assertIsNone(result.snapshot.contrast)
+        self.assertIsNone(result.snapshot.color_temp)
+        self.assertIsNone(result.snapshot.signal_is_hdr)
+        self.assertIsNone(result.snapshot.usb_c_type)
+        self.assertEqual(result.unavailable, ("picture_jni", "system_settings", "video_signal"))
+
+    async def test_overview_mid_read_change_invalidates_both_old_and_new_picture(self):
+        s = self.session
+        s.caps = {"jniExec", "videoSignal"}
+        s.global_raw = {SOURCE: "23", "picture_brightness": "42", "picture_contrast": "77"}
+        s.jni = {"g_video__clr_temp": "2"}
+        s.video = VideoSignalInfo(1, True)
+        await self.refresh.refresh(RefreshScope.OVERVIEW)
+        s.scanned_sources.extend(("23", "24"))
+        s.global_raw = {SOURCE: "24", "picture_brightness": "5"}
+        result = await self.refresh.refresh(RefreshScope.OVERVIEW)
+        self.assertEqual(result.snapshot.input_source, 24)
+        for key in ("brightness", "contrast", "color_temp", "backlight", "signal_is_hdr"):
+            self.assertIsNone(getattr(result.snapshot, key))
+        self.assertEqual(result.snapshot.volume, 40)
+        self.assertIn("input_source_changed", result.unavailable)
+        recovered = (await self.refresh.refresh(RefreshScope.PICTURE)).snapshot
+        self.assertEqual(recovered.brightness, 5)
+        self.assertIsNone(recovered.contrast)
+
+    async def test_source_refresh_discards_old_picture_when_external_source_changes(self):
+        s = self.session
+        s.global_raw = {SOURCE: "23", "picture_brightness": "42", "front_sight_index": "3"}
+        await self.refresh.refresh(RefreshScope.PICTURE)
+        await self.refresh.refresh(RefreshScope.GAME)
+        s.global_raw[SOURCE] = "29"
+        result = await self.refresh.refresh(RefreshScope.SOURCE)
+        self.assertEqual(result.snapshot.input_source, 29)
+        self.assertIsNone(result.snapshot.brightness)
+        self.assertIsNone(result.snapshot.crosshair)
+
+    async def test_failed_global_and_state_cannot_leak_prior_overview_values(self):
+        s = self.session
+        s.global_raw = {SOURCE: "23", "picture_brightness": "42"}
+        s.state = DeviceState(volume=55, muted=True, backlight=31)
+        prior = (await self.refresh.refresh(RefreshScope.OVERVIEW)).snapshot
+        self.assertEqual((prior.brightness, prior.volume), (42, 55))
+        s.fail = {"global", "state"}
+        result = await self.refresh.refresh(RefreshScope.OVERVIEW)
+        self.assertIsNone(result.snapshot.input_source)
+        self.assertIsNone(result.snapshot.brightness)
+        self.assertIsNone(result.snapshot.volume)
+        self.assertIsNone(result.snapshot.backlight)
+        self.assertIn("global_settings", result.unavailable)
+        self.assertIn("source_recheck", result.unavailable)
+
+    async def test_close_invalidates_inflight_generation_before_publish(self):
+        s = self.session
+        s.caps = {"jniExec"}
+        s.global_raw = {SOURCE: "23", "picture_brightness": "42"}
+        s.jni_wait = asyncio.Event()
+        refresh = asyncio.create_task(self.refresh.refresh(RefreshScope.PICTURE))
+        await asyncio.sleep(0)
+        self.assertEqual(s.calls[-1][0], "jni")
+        closing = asyncio.create_task(self.refresh.close())
+        await asyncio.sleep(0)
+        s.jni_wait.set()
+        with self.assertRaisesRegex(AgentError, "session changed"):
+            await refresh
+        await closing
+        self.assertIsNone(self.refresh.snapshot.brightness)
+        await self.refresh.connect()
+        s.global_raw = {SOURCE: "24"}
+        result = await self.refresh.refresh(RefreshScope.PICTURE)
+        self.assertEqual(result.snapshot.input_source, 24)
+        self.assertIsNone(result.snapshot.brightness)

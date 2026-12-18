@@ -87,6 +87,25 @@ class PythonClientContract(unittest.IsolatedAsyncioTestCase):
     def test_fixed_proof(self):
         self.assertEqual(hmac.new(bytes.fromhex(TOKEN),bytes.fromhex(NONCE),hashlib.sha256).hexdigest(),PROOF)
 
+    async def test_generation_advances_only_after_successful_auth(self):
+        peers = iter((Replay(), Replay(auth_ok=False), Replay()))
+
+        async def connect(*args, **kwargs):
+            return await next(peers).open_connection(*args, **kwargs)
+
+        client = AgentClient(*TARGET, Credentials(DEVICE, TOKEN), connector=connect)
+        self.addAsyncCleanup(client.close)
+        self.assertEqual(client.generation, 0)
+        await client.connect()
+        await client.connect()
+        self.assertEqual(client.generation, 1)
+        await client.close()
+        with self.assertRaises(AgentAuthenticationError):
+            await client.connect()
+        self.assertEqual(client.generation, 1)
+        await client.connect()
+        self.assertEqual(client.generation, 2)
+
     async def test_reads_and_desktop(self):
         peer = Replay()
         client = self.client(peer)

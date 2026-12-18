@@ -9,6 +9,7 @@ import json
 import secrets
 from typing import Any
 
+from .gpro_view_state import PAGES, ViewInputs, sidebar_sections, sidebar_status, tray_view, view_for
 from .gprocopilot import AgentClient, Credentials
 
 _STATE = {"volume": 42, "muted": False, "backlight": 31, "desktopActive": True}
@@ -107,14 +108,37 @@ async def demo_status() -> dict[str, Any]:
         await client.close()
 
 
+def demo_pages(*, offline: bool) -> dict[str, Any]:
+    """Render a reference navigation model using only local, fabricated capability flags."""
+    view = ViewInputs() if offline else ViewInputs(
+        connected=True, attached=True, sound_effect=True, colorful_led=True,
+        usb_c_control=True, brightness_controller=True, can_switch_source=True, light_mode=2,
+    )
+    return {"mode": "offline-pages", "simulated": True,
+            "fixture": "disconnected" if offline else "paired",
+            "status": asdict(sidebar_status(view)),
+            "navigation": [asdict(section) for section in sidebar_sections(connected=view.connected)],
+            "pages": [asdict(view_for(page.id, view)) for page in PAGES],
+            "tray": asdict(tray_view(view))}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Show simulated Agent status without a network or monitor.")
-    parser.add_argument("command", nargs="?", choices=["status"], default="status")
+    parser.add_argument("command", nargs="?", choices=["status", "pages"], default="status")
     parser.add_argument("--json", action="store_true", help="output JSON instead of a status summary")
+    parser.add_argument("--disconnected", action="store_true", help="show disconnected layout in pages")
     args = parser.parse_args(argv)
-    result = asyncio.run(demo_status())
+    if args.disconnected and args.command != "pages":
+        parser.error("--disconnected is only available with pages")
+    result = demo_pages(offline=args.disconnected) if args.command == "pages" else asyncio.run(demo_status())
     if args.json:
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+    elif args.command == "pages":
+        print(f"OFFLINE PAGES (simulated; no monitor connected): {result['fixture']}")
+        for group in result["navigation"]:
+            for page, enabled in group["entries"]:
+                status = "available" if enabled else "unavailable"
+                print(f"{page['id']:12} {status}")
     else:
         state, video = result["state"], result["video"]
         print(f"OFFLINE DEMO (simulated; no monitor connected)\n"

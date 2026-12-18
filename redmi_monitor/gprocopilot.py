@@ -120,6 +120,7 @@ class AgentClient:
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._reader_task: asyncio.Task[None] | None = None
+        self._generation = 0
         self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._events: asyncio.Queue[StateEvent | None] = asyncio.Queue(maxsize=128)
         self._lifecycle = asyncio.Lock()
@@ -127,6 +128,11 @@ class AgentClient:
         self._caps: dict[str, Any] | None = None
         self._next_id = 1
         self._last_seq = -1
+
+    @property
+    def generation(self) -> int:
+        """Sequence number of the last successfully authenticated connection."""
+        return self._generation
 
     @property
     def connected(self) -> bool:
@@ -219,6 +225,7 @@ class AgentClient:
             self._reader, self._writer = reader, writer
             self._next_id, self._last_seq = 1, -1
             self._events = asyncio.Queue(maxsize=128)
+            self._generation += 1
             self._reader_task = asyncio.create_task(self._read_loop(reader, writer))
 
     def _drop(self, writer: asyncio.StreamWriter, error: AgentError) -> None:

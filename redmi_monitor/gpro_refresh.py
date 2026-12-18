@@ -68,6 +68,22 @@ LIGHT_SETTINGS_KEYS = ("atmosphere_light_switcher_pm2", "atmosphere_light_illumi
 _SOURCE_PRESET_KEY = "g_video__preset_picture_mode"
 _TYPE = TypeVar("_TYPE")
 _INPUT_FIELDS = (F.MODE320HZ, F.FREESYNC)
+_PICTURE_FIELDS = (
+    F.PICTURE_MODE, F.PRESET_SCENARIO, F.GAME_PRESET_RAW, F.BACKLIGHT,
+    F.BRIGHTNESS, F.CONTRAST, F.SATURATION, F.HUE, F.SHARPNESS, F.COLOR_TEMP,
+    F.RED_GAIN, F.GREEN_GAIN, F.BLUE_GAIN, F.LOCAL_DIMMING, F.HDR_TONE_MAPPING,
+    F.DYNAMIC_DEFINITION, F.RESPONSE_TIME, F.COLOR_SPACE, F.LIGHT_SENSOR,
+    F.LOW_BLUE_LIGHT, F.GAMMA, F.GAMMA_OFFSET, F.BLACK_STRETCH, F.HDMI_RGB_RANGE,
+)
+_GAME_FIELDS = (
+    F.PICTURE_MODE, F.PRESET_SCENARIO, F.GAME_PRESET_RAW, F.CROSSHAIR,
+    F.DYNAMIC_CROSSHAIR, F.SCOPE, F.SCOPE_NIGHT, F.FPS_COUNTER, F.STOPWATCH, F.TIMER,
+    *_INPUT_FIELDS,
+)
+_LIGHT_FIELDS = (F.LIGHT_MODE, F.LIGHT_ILLUMINATION, F.LIGHT_COLOR_TEMP, F.LIGHT_COLOR_VALUE)
+_SOURCE_FIELDS = frozenset((*_PICTURE_FIELDS, *_GAME_FIELDS,
+                            F.SIGNAL_IS_HDR, F.IS_DESKTOP_SOURCE))
+_DEVICE_STATE_FIELDS = (F.VOLUME, F.MUTED, F.BACKLIGHT)
 _AUDIO_FIELDS = (
     F.SOUND_MODE, F.AUDIO_OUTPUT_DEVICE, F.DAP_SURROUND, F.DAP_DIALOGUE_ENHANCE,
     F.DAP_BASS_ENHANCE, F.EQ_BAND120, F.EQ_BAND500, F.EQ_BAND1500,
@@ -86,16 +102,29 @@ class RefreshScope(str, Enum):
 
 _GLOBAL_KEYS = {
     RefreshScope.OVERVIEW: PICTURE_SETTINGS_KEYS + SOURCE_SETTINGS_KEYS,
-    RefreshScope.PICTURE: PICTURE_SETTINGS_KEYS,
+    RefreshScope.PICTURE: PICTURE_SETTINGS_KEYS + SOURCE_SETTINGS_KEYS,
     RefreshScope.GAME: GAME_SETTINGS_KEYS,
     RefreshScope.SOURCE: SOURCE_SETTINGS_KEYS,
     RefreshScope.LIGHT: LIGHT_SETTINGS_KEYS,
 }
 
 
+_SCOPE_FIELDS = {
+    RefreshScope.OVERVIEW: (*_PICTURE_FIELDS, *_DEVICE_STATE_FIELDS, F.SIGNAL_IS_HDR),
+    RefreshScope.PICTURE: (*_PICTURE_FIELDS, F.SIGNAL_IS_HDR, F.USB_C_TYPE, F.USB_POWER_SUPPLY),
+    RefreshScope.GAME: (*_GAME_FIELDS, F.SIGNAL_IS_HDR),
+    RefreshScope.SOURCE: (F.USB_C_TYPE, F.USB_POWER_SUPPLY, F.IS_DESKTOP_SOURCE),
+    RefreshScope.LIGHT: _LIGHT_FIELDS,
+    RefreshScope.AUDIO: (*_DEVICE_STATE_FIELDS, *_AUDIO_FIELDS),
+}
+_ANCHORED_SCOPES = (RefreshScope.OVERVIEW, RefreshScope.PICTURE, RefreshScope.GAME, RefreshScope.SOURCE)
+
+
 class ReadSession(Protocol):
     @property
     def connected(self) -> bool: ...
+    @property
+    def generation(self) -> int: ...
     def capability(self, key: str) -> bool: ...
     async def connect(self) -> None: ...
     async def close(self) -> None: ...
@@ -123,6 +152,8 @@ class MonitorRefresher:
         self._session = session
         self._snapshot = MonitorSnapshot()
         self._lock = asyncio.Lock()
+        self._generation = 0
+        self._published_generation: int | None = None
 
     @classmethod
     def for_target(cls, host: str, port: int, credentials: Credentials) -> MonitorRefresher:
@@ -130,17 +161,22 @@ class MonitorRefresher:
 
     @property
     def snapshot(self) -> MonitorSnapshot:
-        if not self._session.connected:
+        if (not self._session.connected
+                or self._published_generation != self._session.generation):
             self._snapshot = MonitorSnapshot()
         return self._snapshot
 
     async def connect(self) -> None:
         async with self._lock:
             if not self._session.connected:
+                self._generation += 1
                 self._snapshot = MonitorSnapshot()
                 await self._session.connect()
 
     async def close(self) -> None:
+        # Invalidate in-flight reads immediately; serialize the actual session close.
+        self._generation += 1
+        self._snapshot = MonitorSnapshot()
         async with self._lock:
             try:
                 await self._session.close()
@@ -152,14 +188,24 @@ class MonitorRefresher:
             raise TypeError("expected RefreshScope")
         async with self._lock:
             self._require_connected()
+            generation = self._generation
+            transport_generation = self._session.generation
+            if type(transport_generation) is not int or transport_generation <= 0:
+                self._snapshot = MonitorSnapshot()
+                raise AgentError("agent session generation is unconfirmed")
             try:
                 result = await self._refresh(scope)
                 self._require_connected()
+                if (generation != self._generation
+                        or transport_generation != self._session.generation):
+                    self._snapshot = MonitorSnapshot()
+                    raise AgentError("agent session changed during refresh")
             except BaseException:
                 if not self._session.connected:
                     self._snapshot = MonitorSnapshot()
                 raise
             self._snapshot = result.snapshot
+            self._published_generation = transport_generation
             return result
 
     def _require_connected(self) -> None:
@@ -170,8 +216,14 @@ class MonitorRefresher:
     async def _refresh(self, scope: RefreshScope) -> RefreshResult:
         session = self._session
         caps = ReadCapabilities.from_query(session.capability)
-        updates: dict[F, MonitorValue | None] = {}
+        # Requested fields are fresh-or-unknown, while unrelated domains can survive.
+        # Upstream separates field versions and guards the session epoch; this offline
+        # reader also checks source before publishing any source-bound result.
+        before = self.snapshot
+        updates: dict[F, MonitorValue | None] = dict.fromkeys(_SCOPE_FIELDS[scope])
         unavailable: list[str] = []
+        anchored = scope in _ANCHORED_SCOPES
+        source: int | None = None
 
         async def optional(name: str, read: Callable[[], Awaitable[_TYPE]]) -> _TYPE | None:
             try:
@@ -181,21 +233,18 @@ class MonitorRefresher:
                 unavailable.append(name)
                 return None
 
-        def observe_source(source: int | None) -> None:
-            before = updates.get(F.INPUT_SOURCE, self._snapshot.input_source)
-            updates[F.INPUT_SOURCE] = source
-            if source != before:
-                updates.update(dict.fromkeys((*_INPUT_FIELDS, F.SIGNAL_IS_HDR, F.IS_DESKTOP_SOURCE)))
-
         def source_number(value: MonitorValue | None) -> int | None:
             return value if type(value) is int else None
 
         global_keys = _GLOBAL_KEYS.get(scope)
         if global_keys is not None:
-            raw = await session.read_settings(list(global_keys))
-            decoded = MonitorCodec.decode_settings(raw)
-            if scope in (RefreshScope.OVERVIEW, RefreshScope.GAME, RefreshScope.SOURCE):
-                observe_source(source_number(decoded.pop(F.INPUT_SOURCE, None)))
+            raw = await optional("global_settings", lambda: session.read_settings(list(global_keys)))
+            decoded = MonitorCodec.decode_settings(raw or {})
+            if anchored:
+                source = source_number(decoded.pop(F.INPUT_SOURCE, None))
+                if source != before.input_source:
+                    updates.update(dict.fromkeys(_SOURCE_FIELDS))
+                updates[F.INPUT_SOURCE] = source
             updates.update(decoded)
 
         if scope in (RefreshScope.OVERVIEW, RefreshScope.PICTURE) and caps.jni_read:
@@ -203,63 +252,61 @@ class MonitorRefresher:
             if jni_raw is not None:
                 updates.update(MonitorCodec.decode_jni(jni_raw))
 
-        if scope is RefreshScope.GAME:
+        if scope is RefreshScope.GAME and caps.jni_read and source is not None:
             # Never select port-specific reads using a source from an earlier refresh.
-            source = source_number(updates[F.INPUT_SOURCE])
-            updates.update(dict.fromkeys(_INPUT_FIELDS))
-            if caps.jni_read and source is not None:
-                channel_keys = input_read_keys(source)
-                raw_jni = await optional("game_jni", lambda: session.read_jni_settings(
-                    [*channel_keys, _SOURCE_PRESET_KEY]))
-                if raw_jni is not None:
-                    if channel_keys:
-                        # An input switch during JNI reads invalidates that entire batch.
-                        confirmed = await optional("source_recheck", lambda: session.read_settings(
-                            list(SOURCE_SETTINGS_KEYS)))
-                        latest = source_number(MonitorCodec.decode_settings(confirmed or {}).get(F.INPUT_SOURCE))
-                        if latest != source:
-                            observe_source(latest)
-                            updates.update(dict.fromkeys((F.PICTURE_MODE, F.PRESET_SCENARIO,
-                                                          F.GAME_PRESET_RAW)))
-                            unavailable.append("game_source_changed" if latest is not None
-                                               else "game_source_unconfirmed")
-                            raw_jni = None
-                    if raw_jni is not None:
-                        updates.update(MonitorCodec.decode_jni(raw_jni, source))
+            channel_keys = input_read_keys(source)
+            raw_jni = await optional("game_jni", lambda: session.read_jni_settings(
+                [*channel_keys, _SOURCE_PRESET_KEY]))
+            if raw_jni is not None:
+                updates.update(MonitorCodec.decode_jni(raw_jni, source))
 
-        if scope in (RefreshScope.PICTURE, RefreshScope.SOURCE):
-            updates.update(dict.fromkeys((F.USB_C_TYPE, F.USB_POWER_SUPPLY)))
-            if caps.system_settings:
-                system_raw = await optional("system_settings", lambda: session.read_settings(
-                    list(SOURCE_SYSTEM_SETTINGS_KEYS), namespace="system"))
-                if system_raw is not None:
-                    updates.update(MonitorCodec.decode_system_settings(system_raw))
+        if scope in (RefreshScope.PICTURE, RefreshScope.SOURCE) and caps.system_settings:
+            system_raw = await optional("system_settings", lambda: session.read_settings(
+                list(SOURCE_SYSTEM_SETTINGS_KEYS), namespace="system"))
+            if system_raw is not None:
+                updates.update(MonitorCodec.decode_system_settings(system_raw))
 
         if scope in (RefreshScope.AUDIO, RefreshScope.OVERVIEW):
-            read = session.read_state
-            state = (await read() if scope is RefreshScope.AUDIO
-                     else await optional("device_state", read))
+            state = await optional("device_state", session.read_state)
             if state is not None:
-                updates.update(MonitorCodec.decode_state(state))
+                decoded_state = MonitorCodec.decode_state(state)
+                decoded_state.pop(F.IS_DESKTOP_SOURCE, None)
+                updates.update(decoded_state)
 
         if scope is RefreshScope.SOURCE:
-            updates[F.IS_DESKTOP_SOURCE] = None
             state = await optional("desktop_state", lambda: session.read_state(include_desktop=True))
             if state is not None:
-                updates[F.IS_DESKTOP_SOURCE] = state.desktop_active
+                desktop = state.desktop_active
+                if desktop != before.is_desktop_source and (
+                    desktop is True or before.is_desktop_source is True
+                ):
+                    updates.update(dict.fromkeys(_SOURCE_FIELDS))
+                updates[F.IS_DESKTOP_SOURCE] = desktop
 
-        if scope is RefreshScope.AUDIO:
-            updates.update(dict.fromkeys(_AUDIO_FIELDS))
-            if caps.sound_effect:
-                sound = await optional("sound_effect", session.read_sound_effect)
-                if sound is not None:
-                    updates.update(MonitorCodec.decode_audio(sound))
+        if scope is RefreshScope.AUDIO and caps.sound_effect:
+            sound = await optional("sound_effect", session.read_sound_effect)
+            if sound is not None:
+                updates.update(MonitorCodec.decode_audio(sound))
 
-        if scope in (RefreshScope.OVERVIEW, RefreshScope.PICTURE, RefreshScope.GAME):
-            updates[F.SIGNAL_IS_HDR] = None
-            if caps.video_signal:
-                video = await optional("video_signal", session.video_signal_info)
-                if video is not None:
-                    updates.update(MonitorCodec.decode_video_signal(video))
+        if scope in (RefreshScope.OVERVIEW, RefreshScope.PICTURE, RefreshScope.GAME) and caps.video_signal:
+            video = await optional("video_signal", session.video_signal_info)
+            if video is not None:
+                updates.update(MonitorCodec.decode_video_signal(video))
 
-        return RefreshResult(self._snapshot.with_updates(updates), tuple(unavailable))
+        if anchored:
+            # Read after the last source-dependent operation, including video.info.
+            confirmed = await optional("source_recheck", lambda: session.read_settings(
+                list(SOURCE_SETTINGS_KEYS)))
+            latest = source_number(MonitorCodec.decode_settings(confirmed or {}).get(F.INPUT_SOURCE))
+            if source is None or latest != source:
+                desktop = updates.get(F.IS_DESKTOP_SOURCE)
+                updates.update(dict.fromkeys(_SOURCE_FIELDS))
+                if source is None and latest is None and desktop is True:
+                    # The desktop is a separately observed source, not an HDMI id.
+                    updates[F.IS_DESKTOP_SOURCE] = True
+                updates[F.INPUT_SOURCE] = latest
+                prefix = "game_source" if scope is RefreshScope.GAME else "input_source"
+                unavailable.append(f"{prefix}_changed" if source is not None and latest is not None
+                                   else f"{prefix}_unconfirmed")
+
+        return RefreshResult(before.with_updates(updates), tuple(unavailable))

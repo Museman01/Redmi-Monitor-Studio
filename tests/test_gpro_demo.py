@@ -40,3 +40,18 @@ class DemoCliTests(unittest.TestCase):
                 self.assertEqual(main([]), 0)
             self.assertIn("simulated; no monitor connected", output.getvalue())
 
+
+    def test_navigation_preview_distinguishes_disconnected_and_paired_fixtures(self):
+        with patch("asyncio.open_connection", side_effect=AssertionError("real transport forbidden")):
+            for flags, expected in (([], True), (["--disconnected"], False)):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    self.assertEqual(main(["pages", "--json", *flags]), 0)
+                result = json.loads(output.getvalue())
+                entries = {page["id"]: enabled for section in result["navigation"]
+                           for page, enabled in section["entries"]}
+                self.assertEqual(len(result["pages"]), 7)
+                self.assertTrue(result["simulated"])
+                self.assertEqual(entries["picture"], expected)
+                self.assertTrue(entries["automation"])
+                self.assertEqual("disconnectedPrompt" in result["tray"]["sections"], not expected)

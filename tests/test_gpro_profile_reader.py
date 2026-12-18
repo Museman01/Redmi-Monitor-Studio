@@ -14,6 +14,7 @@ JNI={"g_video__dp_adaptive_sync":"1","g_video__clr_temp":"0","g_video__vid_inser
 
 class Reader:
     connected=True
+    generation=1
     def __init__(self, final_source="29",cap=True):
         self.final_source=final_source
         self.cap=cap
@@ -48,3 +49,39 @@ class ProfileReaderTests(unittest.IsolatedAsyncioTestCase):
             await capture_live_reads(reader,expected_source=InputSource.DP,include_backlight=True)
         self.assertEqual(reader.calls,[])
 
+    async def test_same_port_reconnect_during_jni_rejected(self):
+        class Reconnecting(Reader):
+            async def read_jni_settings(self, keys):
+                raw = await super().read_jni_settings(keys)
+                self.generation += 1
+                return raw
+        reader = Reconnecting()
+        with self.assertRaisesRegex(CaptureIncomplete, "connectionGeneration"):
+            await capture_live_reads(reader, expected_source=InputSource.DP, include_backlight=True)
+        self.assertEqual([x[0] for x in reader.calls], ["settings", "jni"])
+
+    async def test_authoritative_hdr_requeries_tone_despite_sdr_mirror(self):
+        class AuthoritativeHDR(Reader):
+            def __init__(self, tone_available):
+                super().__init__()
+                self.tone_available = tone_available
+            async def read_settings(self, keys, *, namespace="global"):
+                raw = await super().read_settings(keys, namespace=namespace)
+                if "settings_display_hdr_color_tone" in keys:
+                    raw["settings_display_hdr_color_tone"] = "2"
+                return raw
+            async def read_jni_settings(self, keys):
+                raw = await super().read_jni_settings(keys)
+                if "g_video__picture_mode" in keys:
+                    raw["g_video__picture_mode"] = "25"
+                if "g_video__vid_hdr_tone_mapping_mode" in keys and self.tone_available:
+                    raw["g_video__vid_hdr_tone_mapping_mode"] = "5"
+                return raw
+        reader = AuthoritativeHDR(True)
+        result = await capture_live_reads(reader, expected_source=InputSource.DP, include_backlight=True)
+        self.assertEqual((result["pictureMode"], result["hdrToneMapping"]), (15, 0))
+        self.assertNotIn("g_video__vid_hdr_tone_mapping_mode", reader.calls[1][1])
+        self.assertIn("g_video__vid_hdr_tone_mapping_mode", reader.calls[2][1])
+        with self.assertRaisesRegex(CaptureIncomplete, "hdrToneMapping"):
+            await capture_live_reads(AuthoritativeHDR(False), expected_source=InputSource.DP,
+                                     include_backlight=True)
