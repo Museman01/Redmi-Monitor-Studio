@@ -161,6 +161,28 @@ def inspect(source: Path) -> dict[str, object]:
     return _result("inspect", _unpack(_read(source)))
 
 
+def merge_profile(base_path: Path, archive_path: Path, destination: Path,
+                  profile_id: str, *, priority: str) -> dict[str, object]:
+    """Copy one archived profile and its rules into a new portable library."""
+    _shape(destination)
+    if priority not in ("higher", "lower"):
+        raise ProfileStoreError("expected higher or lower rule priority")
+    base = _portable(_read(base_path), strict=False)
+    incoming = _unpack(_read(archive_path))
+    selected = [row for row in incoming["profiles"] if row["id"] == profile_id]
+    if len(selected) != 1:
+        raise ProfileStoreError("selected profile not found in archive")
+    added = [rule for rule in incoming["rules"] if rule["profileID"] == profile_id]
+    saved = base["rules"]
+    rules = [*saved, *added] if priority == "higher" else [*added, *saved]
+    combined = _portable({"profiles": [*base["profiles"], *selected], "rules": rules,
+                          "applicationIncomplete": False}, strict=True)
+    _write_new(destination, combined)
+    result = _result("merge-profile", combined)
+    result.update(added_profiles=1, added_rules=len(added), imported_rule_priority=priority)
+    return result
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
@@ -171,10 +193,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         action.add_argument("destination", type=local_path, help="explicit new destination")
     view = commands.add_parser("inspect", help="validate an archive and print counts without writing")
     view.add_argument("source", type=local_path)
+    merge = commands.add_parser("merge-profile", help="copy one archived profile and its rules into a new local library")
+    merge.add_argument("base", type=local_path, help="existing saved base library")
+    merge.add_argument("archive", type=local_path, help="an existing portable archive")
+    merge.add_argument("profile_id", help="exact profile ID in archive")
+    merge.add_argument("destination", type=local_path, help="explicit new output file (never overwrite)")
+    merge.add_argument("--priority", required=True, choices=("higher", "lower"),
+                       help="place imported rules after or before all base rules")
     args = parser.parse_args(argv)
     try:
         if args.action == "inspect":
             result = inspect(args.source)
+        elif args.action == "merge-profile":
+            result = merge_profile(args.base, args.archive, args.destination, args.profile_id,
+                                   priority=args.priority)
         else:
             result = actions[args.action](args.source, args.destination)
     except (OSError, ValueError, TypeError, OverflowError, RecursionError):

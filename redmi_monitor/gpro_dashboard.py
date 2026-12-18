@@ -53,6 +53,17 @@ def project_page(
     if not state.connected or scope is None or observation is None or observation[0] is not scope:
         return ReadOnlyPage(view=view, values={})
     result = observation[1]
-    values = {field: value for field in _FIELDS[resolved]
+    fields = _FIELDS[resolved]
+    if resolved == "light":
+        # AmbientLightView uses mode-specific controls. Global settings mirror
+        # inactive options too, so they do not describe the current output.
+        mode = result.snapshot.light_mode
+        if mode == 0:
+            fields = ("light_mode", "light_illumination", "light_color_temp")
+        elif mode == 2:
+            fields = ("light_mode", "light_illumination", "light_color_value")
+        else:
+            fields = ("light_mode",)
+    values = {field: value for field in fields
               if (value := getattr(result.snapshot, field)) is not None}
     return ReadOnlyPage(view, values, result.unavailable)

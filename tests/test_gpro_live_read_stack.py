@@ -308,3 +308,24 @@ class LiveReadStackTests(unittest.TestCase):
         self.assertFalse(peers[0].sent_while_busy)
         self.assertEqual([cmd for kind, cmd, _ in peers[0].frames if kind == "req"],
                          ["setting.getBatch", "setting.getBatch", "state"])
+
+    def test_lighting_page_shows_only_dependencies_of_current_observed_mode(self):
+        from redmi_monitor.gpro_demo import _SETTINGS
+        peers = []
+        bridge = self.bridge(**{A: self.peer_factory(peers)})
+        bridge.connect(A, 39876, PAIR)
+        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
+        for mode, expected in (
+            (2, {"light_mode": 2, "light_illumination": 9, "light_color_value": 3}),
+            (0, {"light_mode": 0, "light_illumination": 9, "light_color_temp": 1}),
+            (4, {"light_mode": 4}),
+            ("N/A", {}),
+        ):
+            with self.subTest(mode=mode), patch("redmi_monitor.gpro_demo._SETTINGS", {
+                **_SETTINGS, "atmosphere_light_switcher_pm2": mode, "atmosphere_light_color_temp": 1,
+            }):
+                bridge.request("light")
+                page = self.reply(bridge).state.page
+                self.assertEqual(page.values, expected)
+        self.assertEqual([cmd for kind, cmd, _ in peers[0].frames if kind == "req"],
+                         ["setting.getBatch"] * 4)

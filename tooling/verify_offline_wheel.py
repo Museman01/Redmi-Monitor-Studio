@@ -231,6 +231,22 @@ if (not sample_report.get("sample_copy_saved") or sample_report["sample"]["after
         or curve_file.read_bytes() != curve_bytes
         or json.loads(added_file.read_bytes()) != curve_fixture):
     raise SystemExit("installed sample copy did not preserve other curves and source")
+merge_source = Path.cwd() / "source-of-one-merged-profile.json"
+merge_archive = Path.cwd() / "one-selected-profile-archive.json"
+merged_copy = Path.cwd() / "merged-local-library.json"
+merge_cli = ["profiles", "--file", str(merge_source)]
+local_command(merge_cli + ["import", "incoming5", "Imported Calibration", str(source)])
+local_command(merge_cli + ["save-rule", "merged-rule", "incoming5", "01:00", "04:00"])
+local_command(["profile-backup", "backup", str(merge_source), str(merge_archive)])
+before_merge, archive_before = restored.read_bytes(), merge_archive.read_bytes()
+merged_result = local_command(["profile-backup", "merge-profile", str(restored), str(merge_archive),
+                              "incoming5", str(merged_copy), "--priority", "lower"])
+merged_header = ["profiles", "--file", str(merged_copy)]
+if (merged_result.get("added_profiles") != 1 or merged_result.get("added_rules") != 1
+        or merged_result.get("device_state_transferred") is not False
+        or local_command(merged_header + ["rule-at", "03:00"])["rule_id"] != "r1"
+        or restored.read_bytes() != before_merge or merge_archive.read_bytes() != archive_before):
+    raise SystemExit("installed profile merge did not preserve priority or source")
 if local_command(pref_header + ["set", "--theme", "dark"])["theme"] != "dark":
     raise SystemExit("failed saving an installed preference")
 if local_command(pref_header + ["show"])["theme"] != "dark":
@@ -246,7 +262,8 @@ print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": 
                   "installed_profile_batch_edit": True, "installed_shortcut_draft": True,
                   "installed_saved_profile_plan": True, "installed_remove_preview": True,
                   "installed_rule_explanation": True, "installed_local_update_check": True,
-                  "installed_local_curve_reset": True, "installed_local_curve_sample": True}))
+                  "installed_local_curve_reset": True, "installed_local_curve_sample": True,
+                  "installed_local_profile_merge": True}))
 """
 
 

@@ -121,3 +121,37 @@ class ProfileBackupTests(TestCase):
         self.assertEqual(result, {"action": "backup", "profiles": 2, "rules": 2,
                                   "device_state_transferred": False})
         self.assertEqual(error.getvalue(), "")
+
+    def test_merge_one_profile_actual_launcher_preserves_inputs_and_rule_priority(self):
+        import subprocess
+        import sys
+        backup(self.original, self.archive)
+        base_path = self.root / "base.json"
+        saved = json.loads(self.original.read_bytes())
+        saved["profiles"] = saved["profiles"][:1]
+        saved["rules"] = saved["rules"][:1]
+        base_bytes = json.dumps(saved).encode()
+        base_path.write_bytes(base_bytes)
+        archive_bytes = self.archive.read_bytes()
+        command = [sys.executable, "-m", "redmi_monitor.gpro_start", "profile-backup",
+                   "merge-profile", str(base_path), str(self.archive)]
+        target = self.root / "higher.json"
+        for priority, output, expected in (("higher", target, "night"),
+                                           ("lower", self.root / "lower.json", "day")):
+            run = subprocess.run([*command, "late", str(output), "--priority", priority],
+                                 capture_output=True, check=True)
+            self.assertEqual(json.loads(run.stdout)["added_rules"], 1)
+            editor = AutomationPreferencesModel(ProfileStore(output))
+            self.assertEqual(editor.winning_rule(1370).id, expected)
+            library = editor.store.config
+            self.assertEqual([row["id"] for row in library["profiles"]], ["screen", "late"])
+            self.assertNotIn("session", library)
+            self.assertNotIn("activeDeviceIdentity", library)
+            self.assertFalse(library["applicationIncomplete"])
+        for selection, output in (("late", target), ("screen", self.destination), ("missing", self.destination)):
+            run = subprocess.run([*command, selection, str(output), "--priority", "higher"],
+                                 capture_output=True)
+            self.assertEqual((run.returncode, run.stdout), (2, b""))
+        self.assertFalse(self.destination.exists())
+        self.assertEqual(base_path.read_bytes(), base_bytes)
+        self.assertEqual(self.archive.read_bytes(), archive_bytes)
