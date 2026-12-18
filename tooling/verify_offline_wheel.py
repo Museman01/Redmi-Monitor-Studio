@@ -154,6 +154,13 @@ if changed != {"brightness": {"left": {"present": True, "value": 40},
     raise SystemExit("installed saved setting edit did not persist exactly one difference")
 if local_command(restored_header + ["rule-at", "03:00"])["rule_id"] != "r1":
     raise SystemExit("installed saved setting edit changed schedule priority")
+batch = local_command(restored_header + ["set-settings", "p2", "--set", "brightness=31",
+                                        "--set", "lightSensor=true"])
+if batch.get("settings") != {"brightness": 31, "lightSensor": True}:
+    raise SystemExit("installed batch did not validate and save inputs")
+result = local_command(restored_header + ["compare", "p1", "p2"])["differences"]
+if set(result) != {"brightness", "lightSensor"}:
+    raise SystemExit("installed batch changed unexpected settings")
 if local_command(pref_header + ["set", "--theme", "dark"])["theme"] != "dark":
     raise SystemExit("failed saving an installed preference")
 if local_command(pref_header + ["show"])["theme"] != "dark":
@@ -165,7 +172,8 @@ print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": 
                   "installed_headless_demo": True, "installed_profile_compare": True,
                   "installed_fixture_exercises": True, "installed_profile_export_import": True,
                   "installed_local_view": True, "installed_rule_priority": True,
-                  "installed_profile_setting_edit": True}))
+                  "installed_profile_setting_edit": True,
+                  "installed_profile_batch_edit": True}))
 """
 
 

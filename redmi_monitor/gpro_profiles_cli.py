@@ -90,26 +90,37 @@ _EDITABLE_SETTINGS = (
 )
 
 
-def _edit_setting(store: ProfileStore, id: str, field: str, raw: str, *, now: float) -> dict:
+def _edit_settings(store: ProfileStore, id: str, edits: Sequence[tuple[str, str]], *, now: float) -> dict:
+    if not 1 <= len(edits) <= len(_EDITABLE_SETTINGS):
+        raise ProfileError("expected a bounded list of saved setting assignments")
     config = store.config
     rows = [row for row in config["profiles"] if row["id"] == id]
     if len(rows) != 1:
         raise ProfileError("profile ID must match exactly one saved profile")
-    if len(raw) > 16:
-        raise ProfileError("expected a JSON integer or Boolean")
-    value = json.loads(raw)
-    expected_type = bool if field == "lightSensor" else int
-    if type(value) is not expected_type:
-        raise ProfileError("value has the wrong JSON type for the selected setting")
+    values = {}
+    for field, raw in edits:
+        if field not in _EDITABLE_SETTINGS or field in values or len(raw) > 16:
+            raise ProfileError("unsupported, duplicate or invalid saved setting assignment")
+        value = json.loads(raw)
+        expected = bool if field == "lightSensor" else int
+        if type(value) is not expected:
+            raise ProfileError("value has the wrong JSON type for the selected setting")
+        values[field] = value
     row = rows[0]
     settings = row["settings"]
-    changed = field not in settings or settings[field] != value
-    settings[field] = value
+    changed = any(field not in settings or settings[field] != value for field, value in values.items())
+    settings.update(values)
     validate_profile_settings(settings, require_backlight=False)
     if changed:
         row["updatedAt"] = now
         store.save(config)
-    return {"saved": True, "changed": changed, "field": field, "value": value}
+    return {"saved": True, "changed": changed, "settings": values}
+
+
+def _edit_setting(store: ProfileStore, id: str, field: str, raw: str, *, now: float) -> dict:
+    result = _edit_settings(store, id, [(field, raw)], now=now)
+    return {"saved": result["saved"], "changed": result["changed"],
+            "field": field, "value": result["settings"][field]}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -135,6 +146,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     setting.add_argument("profile_id")
     setting.add_argument("field", choices=_EDITABLE_SETTINGS)
     setting.add_argument("value", help="JSON integer, or true/false for lightSensor")
+    batch = sub.add_parser("set-settings", help="atomically edit saved settings; never apply them")
+    batch.add_argument("profile_id")
+    batch.add_argument("--set", dest="assignments", action="append", required=True, metavar="FIELD=VALUE")
     rename = sub.add_parser("rename")
     rename.add_argument("profile_id")
     rename.add_argument("name")
@@ -214,6 +228,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = {"exported": True}
         elif args.command == "set-setting":
             result = _edit_setting(store, args.profile_id, args.field, args.value, now=now)
+        elif args.command == "set-settings":
+            assignments = []
+            for item in args.assignments:
+                field, separator, value = item.partition("=")
+                if not separator:
+                    raise ProfileError("expected FIELD=VALUE")
+                assignments.append((field, value))
+            result = _edit_settings(store, args.profile_id, assignments, now=now)
         elif args.command == "rename":
             result = {"saved": editor.rename_profile(args.profile_id, args.name, updated_at=now)}
         elif args.command == "remove":

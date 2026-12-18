@@ -35,6 +35,14 @@ class LiveReadPresenterTests(unittest.TestCase):
             state = ReadControllerState(Connection.CONNECTED, "audio", page, refreshing=refreshing)
             self.assertEqual(reply_view(Reply(1, 1, action, state))[1:], (True, {}, ()))
 
+    def test_selected_page_must_match_completed_projection(self):
+        page = ReadOnlyPage(PageView("picture", ()), {"brightness": 99}, ("video_signal",))
+        state = ReadControllerState(Connection.CONNECTED, "audio", page)
+        status, active, values, labels = reply_view(Reply(2, 3, "page", state))
+        self.assertTrue(active)
+        self.assertIn("不属于当前页面", status)
+        self.assertEqual((values, labels), ({}, ()))
+
     def test_empty_read_and_partial_warning_are_safe_and_explicit(self):
         page = ReadOnlyPage(PageView("picture", ()), {},
                             ("input_source_changed", "PRIVATE_DETAIL", "PRIVATE_OTHER"))

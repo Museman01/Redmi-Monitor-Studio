@@ -114,3 +114,7 @@ To adjust one saved picture setting without applying it to a monitor, use
 `gpro-copilot profiles --file profiles.json set-setting PROFILE_ID brightness 0`.
 The setting name and value must match a supported type and range. Use
 `profiles compare` to review the saved result.
+
+To save multiple settings together, use
+`gpro-copilot profiles --file profiles.json set-settings PROFILE_ID --set brightness=31 --set lightSensor=true`.
+All values must validate before the profile file changes. This is not an apply command.
