@@ -140,6 +140,28 @@ class LocalProfilesTests(unittest.TestCase):
         with patch("redmi_monitor.gpro_profiles_cli._COMPARE_MAX_BYTES", len(encoded) + 2):
             self.assertEqual(_compare_json(config, "p", "q"), encoded)
 
+    def test_export_cli_roundtrip_and_no_overwrite(self):
+        import subprocess
+        import sys
+        self.source.write_text(json.dumps({**_SETTINGS, "future": {"identity": "hidden"}}), encoding="utf-8")
+        self.assertEqual(self.cli("import", "p1", "Private", str(self.source))[0], 0)
+        self.assertEqual(self.cli("import", "p2", "Other", str(self.source))[0], 0)
+        self.assertEqual(self.cli("save-rule", "r1", "p1", "22:00", "06:00")[0], 0)
+        original = self.path.read_bytes()
+        destination = self.path.with_name("new-settings.json")
+        self.assertEqual(self.cli("export", "missing", str(destination))[0], 2)
+        self.assertFalse(destination.exists())
+        result = subprocess.run([sys.executable, "-m", "redmi_monitor.gpro_start", "profiles",
+                                 "--file", str(self.path), "export", "p1", str(destination)],
+                                capture_output=True, check=True)
+        self.assertEqual(json.loads(result.stdout), {"exported": True})
+        self.assertEqual(json.loads(destination.read_bytes()), _SETTINGS)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(self.cli("export", "p1", str(self.path))[0], 2)
+        self.assertEqual(self.cli("export", "p1", str(destination))[0], 2)
+        self.assertEqual(json.loads(destination.read_bytes()), _SETTINGS)
+        self.assertEqual(self.cli("import", "p3", "Imported", str(destination))[0], 0)
+
     def test_existing_symlink_is_refused_before_opening_target(self):
         self.path.symlink_to(self.source)
         before = self.source.read_bytes()

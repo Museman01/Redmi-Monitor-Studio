@@ -44,3 +44,18 @@ class StartTests(unittest.TestCase):
         result = json.loads(output.getvalue())
         self.assertIs(result["simulation_only"], True)
         self.assertEqual((result["scenario"], result["page"]), ("paired", "game"))
+
+    def test_exercises_have_fixed_scenarios_and_use_no_network_or_tk(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), patch(
+                "socket.socket", side_effect=AssertionError("real network forbidden")), patch(
+                "redmi_monitor.gpro_preview.run_tk", side_effect=AssertionError("Tk forbidden")):
+            self.assertEqual(main(["exercise", "all"]), 0)
+        output.getvalue().encode("ascii")
+        report = json.loads(output.getvalue())
+        self.assertIs(report["simulation_only"], True)
+        self.assertEqual(len(report["cases"]), 7)
+        self.assertTrue(all(case["simulation_only"] and case["rows"] for case in report["cases"]))
+        by_name = {case["case"]: case["rows"] for case in report["cases"]}
+        self.assertNotEqual(by_name["agent-upgrade"], by_name["agent-wrong-version"])
+        self.assertNotEqual(by_name["light-mode"], by_name["light-ack-only"])

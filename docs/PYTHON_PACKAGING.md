@@ -75,3 +75,15 @@ gpro-copilot profiles --file profiles.json compare LEFT_ID RIGHT_ID
 ```
 
 An absent field is distinct from a recorded value of zero or false.
+
+For a terminal-only simulation of controls, run `gpro-copilot exercise all`.
+It shows fixture results for audio, brightness, source, light and Agent version
+workflows (including expected failure cases). It does not run those operations
+on a device; a simulated success is not physical verification.
+
+To move one preset without its schedules or device metadata:
+```sh
+gpro-copilot profiles --file profiles.json export ID new-settings.json
+```
+The destination must be new. The saved JSON can be used as the settings input
+to the existing `profiles import` command.

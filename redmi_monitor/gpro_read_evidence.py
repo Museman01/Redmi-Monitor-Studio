@@ -149,7 +149,7 @@ def from_reply(reply: Reply, selected: Scope, *, observed_at: datetime,
     state = reply.state
     current = (
         current_revision == (reply.generation, reply.revision)
-        and reply.action in ("connect", "page")
+        and reply.action == "page"
         and reply.error is None and state is not None
         and state.connection is Connection.CONNECTED
         and state.selected == selected.value and state.page.view.page == selected.value
@@ -157,3 +157,4 @@ def from_reply(reply: Reply, selected: Scope, *, observed_at: datetime,
     )
     projected = state.page.values if current else {}
     return capture(selected, projected, observed_at=observed_at, expected=expected)
+

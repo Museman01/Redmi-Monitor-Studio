@@ -12,7 +12,8 @@ from typing import Sequence
 from .gpro_automation_view import AutomationPreferencesModel, ProfileError
 from .gpro_local_path import local_path, require_regular_or_missing
 from .gpro_profile_store import ProfileStore
-from .gpro_profiles import parse_minute
+from .gpro_profile_backup import _SETTINGS, _write_new
+from .gpro_profiles import parse_minute, validate_profile_settings
 
 _MAX_BYTES = 1024 * 1024
 _REFERENCE_DATE = datetime(2001, 1, 1, tzinfo=timezone.utc)
@@ -97,6 +98,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     compare = sub.add_parser("compare", help="show only differences in saved settings; never write")
     compare.add_argument("left_id")
     compare.add_argument("right_id")
+    export = sub.add_parser("export", help="export only one profile's settings to a new JSON file")
+    export.add_argument("profile_id")
+    export.add_argument("destination", type=local_path, help="explicit new settings JSON file")
     rename = sub.add_parser("rename")
     rename.add_argument("profile_id")
     rename.add_argument("name")
@@ -159,6 +163,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 2
             print(encoded)
             return 0
+        elif args.command == "export":
+            matches = [profile for profile in store.config["profiles"] if profile["id"] == args.profile_id]
+            if len(matches) != 1:
+                print("Could not export: select exactly one saved profile by ID.", file=sys.stderr)
+                return 2
+            settings = {key: value for key, value in matches[0]["settings"].items() if key in _SETTINGS}
+            if settings.get("rgbGains") is not None:
+                settings["rgbGains"] = {key: settings["rgbGains"][key] for key in ("red", "green", "blue")}
+            validate_profile_settings(settings, require_backlight=False)
+            _write_new(args.destination, settings)
+            result = {"exported": True}
         elif args.command == "rename":
             result = {"saved": editor.rename_profile(args.profile_id, args.name, updated_at=now)}
         elif args.command == "remove":
