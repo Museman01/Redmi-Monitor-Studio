@@ -81,8 +81,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if actual and actual[0] == "preferences":
         from .gpro_preferences_cli import main as preferences_main
         return preferences_main(actual[1:])
+    if actual and actual[0] == "demo":
+        from .gpro_preview import main as demo_main
+        return demo_main(actual[1:])
     parser = argparse.ArgumentParser(
-        epilog="Local commands: profiles, profile-backup, rule-day, preferences. Use COMMAND --help for options.",
+        epilog="Commands: profiles, profile-backup, rule-day, preferences, demo. Use COMMAND --help for options.",
         description="Redmi Monitor Studio | portable Python GProCopilot checkpoint (no automatic discovery or writes).")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--demo", action="store_true", help="open the clearly labeled offline desktop demo")

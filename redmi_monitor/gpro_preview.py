@@ -410,7 +410,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--page", choices=tuple(_PAGE_LABELS), default="overview")
     options = parser.parse_args(argv)
     if options.headless:
-        print(json.dumps(asdict(preview_model(options.scenario, options.page)), ensure_ascii=False, indent=2))
+        result = asdict(preview_model(options.scenario, options.page))
+        result["simulation_only"] = True
+        print(json.dumps(result, ensure_ascii=True, indent=2))
         return 0
     try:
         run_tk(options.scenario, options.page, smoke=options.smoke)

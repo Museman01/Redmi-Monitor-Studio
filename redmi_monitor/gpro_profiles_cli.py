@@ -38,6 +38,49 @@ def _load_settings(path: Path) -> dict[str, object]:
     return settings
 
 
+_COMPARE_MAX_BYTES = 64 * 1024
+
+
+def _compare_json(config: dict, left_id: str, right_id: str) -> str:
+    def lookup(id):
+        found = [row["settings"] for row in config["profiles"] if row["id"] == id]
+        if len(found) != 1:
+            raise ProfileError("profile ID must match exactly one profile")
+        return found[0]
+
+    encoder = json.JSONEncoder(ensure_ascii=True, sort_keys=True, allow_nan=False,
+                               separators=(",", ":"))
+    left, right = lookup(left_id), lookup(right_id)
+    chunks = ['{"differences":{']
+    size = len(chunks[0]) + len("}}\n")
+    for key in sorted(left.keys() | right.keys()):
+        before, after = key in left, key in right
+        # JSON encodings preserve bool vs number, including inside RGB or
+        # forward-compatible nested fields; ordinary Python equality does not.
+        if before and after and encoder.encode(left[key]) == encoder.encode(right[key]):
+            continue
+        both = {"left": {"present": before}, "right": {"present": after}}
+        if before:
+            both["left"]["value"] = left[key]
+        if after:
+            both["right"]["value"] = right[key]
+
+        def append(chunk):
+            nonlocal size
+            size += len(chunk)
+            if size > _COMPARE_MAX_BYTES:
+                raise ProfileError("comparison exceeds 64 KiB")
+            chunks.append(chunk)
+
+        if len(chunks) > 1:
+            append(",")
+        append(encoder.encode(key))
+        append(":")
+        for chunk in encoder.iterencode(both):
+            append(chunk)
+    return "".join(chunks) + "}}"
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="gpro-copilot profiles", description=__doc__)
     parser.add_argument("--file", type=local_path, required=True, help="explicit local profile JSON destination")
@@ -51,6 +94,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     clone.add_argument("source_id")
     clone.add_argument("profile_id", help="new local profile ID")
     clone.add_argument("name", help="new profile name")
+    compare = sub.add_parser("compare", help="show only differences in saved settings; never write")
+    compare.add_argument("left_id")
+    compare.add_argument("right_id")
     rename = sub.add_parser("rename")
     rename.add_argument("profile_id")
     rename.add_argument("name")
@@ -105,6 +151,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 2
             editor.add_profile(args.profile_id, args.name, matches[0]["settings"], updated_at=now)
             result = {"saved": True, "profile_id": args.profile_id}
+        elif args.command == "compare":
+            try:
+                encoded = _compare_json(store.config, args.left_id, args.right_id)
+            except ProfileError as error:
+                print(f"Could not compare profiles: {error}. No changes made.", file=sys.stderr)
+                return 2
+            print(encoded)
+            return 0
         elif args.command == "rename":
             result = {"saved": editor.rename_profile(args.profile_id, args.name, updated_at=now)}
         elif args.command == "remove":
@@ -116,7 +170,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = {"saved": editor.remove_rule(args.rule_id)}
         else:
             result = {"saved": editor.enable_rule(args.rule_id, args.command == "enable-rule")}
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, RecursionError):
         print("Could not apply the requested local change; check the inputs and selected file.", file=sys.stderr)
         return 2
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))

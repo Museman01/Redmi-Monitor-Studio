@@ -33,7 +33,7 @@ shim, not a standalone application). For a deterministic desktop-fixture view
 without Tk or a display server, run:
 
 ```sh
-python -m redmi_monitor.gpro_preview --headless --scenario paired --page overview
+gpro-copilot demo --headless --scenario paired --page overview
 ```
 
 The existing `python -m redmi_monitor` diagnostic is unchanged and is also
@@ -66,3 +66,12 @@ gpro-copilot profiles --file profiles.json clone SOURCE_ID NEW_ID "Copy name"
 
 The command copies the saved picture settings only; scheduled rules remain
 bound to the original profile. It does not apply the copied settings.
+
+To review the saved setting differences between two named profiles without
+changing either one, run:
+
+```sh
+gpro-copilot profiles --file profiles.json compare LEFT_ID RIGHT_ID
+```
+
+An absent field is distinct from a recorded value of zero or false.

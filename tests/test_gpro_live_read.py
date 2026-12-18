@@ -9,13 +9,14 @@ from redmi_monitor.gpro_view_state import PageView
 
 class LiveReadPresenterTests(unittest.TestCase):
     def test_read_only_presenter_shows_exact_typed_values_without_physical_identity_claim(self):
-        page = ReadOnlyPage(PageView("audio", ()), {"volume": 0, "muted": False}, ("soundEffect",))
+        page = ReadOnlyPage(PageView("audio", ()), {"volume": 0, "muted": False}, ("sound_effect",))
         state = ReadControllerState(Connection.CONNECTED, "audio", page)
         desc, active, values, missing = reply_view(Reply(1, 3, "page", state))
         self.assertTrue(active)
         self.assertIn("物理显示器型号未独立确认", desc)
         self.assertEqual(values, {"volume": 0, "muted": False})
-        self.assertEqual(missing, ("soundEffect",))
+        self.assertEqual(missing, ("音效设置",))
+        self.assertIn("本次仅取得部分读数", desc)
 
     def test_stale_values_and_raw_exception_text_are_not_displayed(self):
         page = ReadOnlyPage(PageView("audio", ()), {"volume": 99})
@@ -26,6 +27,23 @@ class LiveReadPresenterTests(unittest.TestCase):
             desc, _, values, _ = reply_view(Reply(2, 9, "page", state, error))
             self.assertEqual(values, {})
             self.assertNotIn("SECRET", desc)
+
+
+    def test_connect_or_pending_read_never_displays_cached_observation(self):
+        page = ReadOnlyPage(PageView("audio", ()), {"volume": 99})
+        for action, refreshing in (("connect", False), ("page", True)):
+            state = ReadControllerState(Connection.CONNECTED, "audio", page, refreshing=refreshing)
+            self.assertEqual(reply_view(Reply(1, 1, action, state))[1:], (True, {}, ()))
+
+    def test_empty_read_and_partial_warning_are_safe_and_explicit(self):
+        page = ReadOnlyPage(PageView("picture", ()), {},
+                            ("input_source_changed", "PRIVATE_DETAIL", "PRIVATE_OTHER"))
+        state = ReadControllerState(Connection.CONNECTED, "picture", page)
+        status, active, values, labels = reply_view(Reply(1, 1, "page", state))
+        self.assertTrue(active)
+        self.assertIn("本次没有取得有效读数", status)
+        self.assertEqual(values, {})
+        self.assertEqual(labels, ("读取期间输入源已变化", "部分读数不可用"))
 
 
 class LiveReadIntegratedFixtureTests(unittest.TestCase):

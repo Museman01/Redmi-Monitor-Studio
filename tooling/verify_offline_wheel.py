@@ -71,6 +71,9 @@ def local_command(args):
         raise SystemExit("installed local command failed")
     return json.loads(buffer.getvalue())
 
+preview = local_command(["demo", "--headless", "--scenario", "paired", "--page", "game"])
+if preview.get("simulation_only") is not True or preview.get("page") != "game":
+    raise SystemExit("installed headless preview was not explicitly labeled")
 profile_file = Path.cwd() / "verified-profile.json"
 preferences_file = Path.cwd() / "verified-preferences.json"
 source = Path.cwd() / "fixture-settings.json"
@@ -118,6 +121,10 @@ if sorted(row["id"] for row in cloned["profiles"]) != ["p1", "p2"]:
     raise SystemExit("installed clone did not retain source or add destination")
 if local_command(restored_header + ["rule-at", "03:00"])["profile_id"] != "p1":
     raise SystemExit("installed clone changed the schedule target")
+before_compare = restored.read_bytes()
+if (local_command(restored_header + ["compare", "p1", "p2"]) != {"differences": {}}
+        or restored.read_bytes() != before_compare):
+    raise SystemExit("installed compare did not confirm identical saved settings without writing")
 if local_command(pref_header + ["set", "--theme", "dark"])["theme"] != "dark":
     raise SystemExit("failed saving an installed preference")
 if local_command(pref_header + ["show"])["theme"] != "dark":
@@ -125,7 +132,8 @@ if local_command(pref_header + ["show"])["theme"] != "dark":
 print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": True,
                   "installed_offline_check": evidence, "installed_local_profiles": True,
                   "installed_local_preferences": True, "installed_profile_backup_restore": True,
-                  "installed_whole_day_preview": True, "installed_profile_clone": True}))
+                  "installed_whole_day_preview": True, "installed_profile_clone": True,
+                  "installed_headless_demo": True, "installed_profile_compare": True}))
 """
 
 
