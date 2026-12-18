@@ -1,0 +1,265 @@
+"""Read-only desktop fixture preview for the existing GProCopilot port.
+
+Run `python -m redmi_monitor.gpro_preview` for Tk, or add `--headless`
+for the same presentation model as JSON. No device connection, config store,
+or monitor commands. The paired scenarios mean synthetic pairing only.
+"""
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict, dataclass
+import json
+import sys
+from typing import Sequence
+
+from .gpro_codec import MonitorSnapshot
+from .gpro_dashboard import page_scope, project_page
+from .gpro_refresh import RefreshResult
+from .gpro_view_state import PAGES, Page, ViewInputs, sidebar_sections, sidebar_status
+
+SCENARIOS = {
+    "offline": ("未连接（模拟）", ViewInputs()),
+    "paired": ("已配对（完整能力模拟）", ViewInputs(
+        connected=True, attached=True, has_presets=True, sound_effect=True,
+        colorful_led=True, usb_c_control=True, brightness_controller=True,
+        builtin_brightness_available=True, can_switch_source=True,
+        show_hdr_tone_mapping=True, hdr_dimming_binding_enabled=True, light_mode=2,
+    )),
+    "limited": ("已配对（部分能力模拟）", ViewInputs(connected=True, attached=False)),
+}
+_PAGE_LABELS = {spec.id: spec.title for spec in PAGES}
+_SECTION_LABELS = {
+    "connection": "设备连接", "brightnessVolume": "亮度与音量", "displayMode": "显示模式",
+    "colorSettings": "色彩设置", "imageEnhancement": "画质增强", "inputSource": "输入源",
+    "automation": "自动化", "version": "版本", "currentPreset": "当前预设", "mode": "模式",
+    "brightnessDimming": "亮暗与控光", "brightnessFollow": "亮度跟随", "color": "色彩",
+    "clarityPro": "清晰度与专业画质", "usbC": "USB-C 专业设置", "basicAudio": "基础音频",
+    "enhancement": "音效增强", "equalizer": "均衡器", "gamePresets": "游戏子模式",
+    "crosshair": "准星", "competitiveDisplay": "竞技显示", "screenAssist": "屏幕辅助",
+    "colorfulLed": "炫彩灯", "preview": "预览", "picturePresets": "画质预设",
+    "scheduledTasks": "定时任务", "connectionDeviceInformation": "设备与连接",
+    "update": "更新", "appearanceStartup": "外观与启动", "keyboardShortcuts": "键盘与快捷键",
+}
+_VALUE_LABELS = {
+    "input_source": "输入源 ID", "signal_is_hdr": "真实信号 HDR", "backlight": "背光",
+    "volume": "音量", "muted": "静音", "picture_mode": "画面模式 ID", "brightness": "黑色级别",
+    "contrast": "对比度", "saturation": "饱和度", "color_temp": "色温 ID",
+    "hdr_tone_mapping": "HDR 色调映射 ID", "local_dimming": "精密控光 ID",
+    "usb_c_type": "USB-C 传输速率 ID", "usb_power_supply": "USB-C 充电设置 ID",
+    "sound_mode": "音效模式 ID", "audio_output_device": "音频输出 ID", "dap_surround": "声场展宽",
+    "game_preset_raw": "游戏子模式 ID", "freesync": "FreeSync", "response_time": "灰阶响应时间 ID",
+    "light_mode": "氛围灯模式 ID", "light_illumination": "氛围灯亮度（设备值）",
+    "light_color_temp": "氛围灯照明色温 ID", "light_color_value": "氛围灯纯色 ID",
+}
+_CONTROL_LABELS = {
+    "monitor_backlight": "外接背光", "monitor_volume": "外接音量", "mute": "静音",
+    "picture_mode": "画面模式", "source": "信号源切换", "system_hdr": "系统 HDR",
+    "manage_presets": "管理预设", "picture_controls": "画质控件", "follow": "亮度跟随",
+    "reset_curve": "恢复默认曲线", "hdr_dimming_levels": "HDR/SDR 控光档位",
+    "hdr_tone_mapping": "HDR 色调映射", "rgb_gain": "自定义 RGB 增益",
+    "usb_c_transfer": "USB-C 传输速率", "usb_c_power": "USB-C 供电",
+    "volume": "音量", "sound_effects": "音效控件", "game_controls": "游戏控件",
+    "sync_vrr_switches": "同步 VRR 开关", "mode": "氛围灯模式",
+    "illumination": "氛围灯亮度", "color_temp": "照明色温", "solid_color": "纯色",
+    "new_preset": "新建预设", "new_task": "新增任务",
+}
+_BANNERS = {
+    "control_paused": "显示器控制已暂停",
+    "agent_sound_upgrade": "此模拟 Agent 不支持扩展音效",
+    "picture_mode_unconfirmed": "画面模式未确认",
+    "media_key_permission": "未启用媒体键（本预览不调用系统权限）",
+}
+
+
+@dataclass(frozen=True)
+class PreviewModel:
+    scenario: str
+    status: str
+    status_level: str
+    requested_page: Page
+    page: Page
+    sidebar: tuple[tuple[str | None, tuple[tuple[Page, str, bool], ...]], ...]
+    sections: tuple[str, ...]
+    values: dict[str, int | bool]
+    unavailable: tuple[str, ...]
+    banners: tuple[str, ...]
+    controls: tuple[tuple[str, bool], ...]
+
+
+def _fixture(scenario: str, page: Page) -> RefreshResult | None:
+    if scenario == "offline" or page_scope(page) is None:
+        return None
+    if scenario == "limited":
+        return RefreshResult(MonitorSnapshot(
+            input_source=23, backlight=42, volume=0, muted=False,
+        ), ("videoSignal", "soundEffect", "colorfulLed", "usbCControl"))
+    return RefreshResult(MonitorSnapshot(
+        input_source=23, signal_is_hdr=True, backlight=62, volume=38, muted=False,
+        picture_mode=15, brightness=50, contrast=76, saturation=48, color_temp=1,
+        hdr_tone_mapping=1, local_dimming=3, usb_c_type=4, usb_power_supply=6,
+        sound_mode=0, audio_output_device=0, dap_surround=1,
+        eq_band120=0, eq_band500=-2, eq_band1500=1, eq_band4500=0, eq_band10000=2,
+        game_preset_raw=25, freesync=True, response_time=2, light_mode=2,
+        light_illumination=8, light_color_value=3,
+    ))
+
+
+def preview_model(scenario: str = "offline", requested: Page = "overview") -> PreviewModel:
+    if scenario not in SCENARIOS:
+        raise ValueError("unknown fixture scenario")
+    if requested not in _PAGE_LABELS:
+        raise ValueError("unknown preview page")
+    label, state = SCENARIOS[scenario]
+    # First use the dashboard to resolve offline navigation; never expose the old page snapshot.
+    resolved = project_page(requested, state, None).view.page
+    result = _fixture(scenario, resolved)
+    scope = page_scope(resolved)
+    projection = project_page(resolved, state, (scope, result) if scope is not None and result is not None else None)
+    sidebar = tuple((s.heading, tuple((p.id, p.title, enabled) for p, enabled in s.entries))
+                    for s in sidebar_sections(connected=state.connected))
+    return PreviewModel(scenario, label, sidebar_status(state).level, requested, resolved, sidebar,
+                        projection.view.sections, dict(projection.values), projection.unavailable,
+                        projection.view.banners, tuple((c.id, c.enabled) for c in projection.view.controls))
+
+
+def format_value(field: str, value: int | bool) -> str:
+    """Keep booleans distinct from integer zero and label fixture identifiers as IDs."""
+    if type(value) is bool:
+        return "开启" if value else "关闭"
+    if field in ("backlight", "volume"):
+        return f"{value}%"
+    return str(value)
+
+
+def run_tk(scenario: str, page: Page, *, smoke: bool = False) -> None:
+    # Tk is optional on some Python distributions; the headless CLI does not import it.
+    import tkinter as tk
+    from tkinter import ttk
+
+    root = tk.Tk()
+    if smoke:
+        root.withdraw()
+    root.title("Redmi Monitor Studio · GProCopilot 离线预览")
+    root.minsize(660, 500)
+    root.geometry("850x650")
+    root.columnconfigure(1, weight=1)
+    root.rowconfigure(1, weight=1)
+    header = ttk.Frame(root, padding=12)
+    header.grid(row=0, column=0, columnspan=2, sticky="ew")
+    ttk.Label(header, text="Redmi Monitor Studio", font=("TkDefaultFont", 17, "bold")).pack(side="left")
+    ttk.Label(header, text="离线样例 · 只读").pack(side="left", padx=16)
+    scenario_var = tk.StringVar(value=SCENARIOS[scenario][0])
+    selector = ttk.Combobox(header, state="readonly", textvariable=scenario_var, width=28,
+                            values=[label for label, _ in SCENARIOS.values()])
+    selector.pack(side="right")
+    nav = ttk.Frame(root, padding=(12, 10))
+    nav.grid(row=1, column=0, sticky="nsw")
+    detail = ttk.Frame(root, padding=(10, 8))
+    detail.grid(row=1, column=1, sticky="nsew")
+    detail.columnconfigure(0, weight=1)
+    detail.rowconfigure(2, weight=1)
+    title = ttk.Label(detail, font=("TkDefaultFont", 16, "bold"))
+    title.grid(row=0, column=0, sticky="w")
+    status = ttk.Label(detail)
+    status.grid(row=1, column=0, sticky="w", pady=(4, 10))
+    rows = ttk.Treeview(detail, columns=("value",), show="tree headings")
+    rows.heading("#0", text="项目")
+    rows.heading("value", text="状态 / 样例值")
+    rows.column("#0", minwidth=180, width=230)
+    rows.column("value", minwidth=180, width=300)
+    rows.grid(row=2, column=0, sticky="nsew")
+    scrollbar = ttk.Scrollbar(detail, orient="vertical", command=rows.yview)
+    scrollbar.grid(row=2, column=1, sticky="ns")
+    rows.configure(yscrollcommand=scrollbar.set)
+    current_page = page
+
+    def render(requested: Page) -> None:
+        nonlocal current_page
+        key = next(key for key, (label, _) in SCENARIOS.items() if label == scenario_var.get())
+        model = preview_model(key, requested)
+        current_page = model.page
+        title.configure(text=_PAGE_LABELS[model.page])
+        status.configure(text=f"{model.status}  /  不连接、不写入显示器")
+        for widget in nav.winfo_children():
+            widget.destroy()
+        for heading, entries in model.sidebar:
+            if heading:
+                ttk.Label(nav, text=heading).pack(anchor="w", pady=(12, 2))
+            for id, label, accessible in entries:
+                button = ttk.Button(nav, text=("●  " if id == model.page else "") + label,
+                                    command=lambda id=id: render(id))
+                button.pack(fill="x", pady=2)
+                if not accessible:
+                    button.state(["disabled"])
+        for item in rows.get_children():
+            rows.delete(item)
+        structure = rows.insert("", "end", text="页面分区", open=True)
+        for segment in model.sections:
+            rows.insert(structure, "end", text=_SECTION_LABELS.get(segment, segment))
+        observations = rows.insert("", "end", text="模拟观测", open=True)
+        if not model.values:
+            rows.insert(observations, "end", text="没有设备观测值")
+        for field, value in model.values.items():
+            label = _VALUE_LABELS.get(field)
+            if label is None and field.startswith("eq_band"):
+                label = f"均衡器 {field[7:]} Hz"
+            rows.insert(observations, "end", text=label or field, values=(format_value(field, value),))
+        if model.unavailable or model.banners:
+            messages = rows.insert("", "end", text="状态说明", open=True)
+            for unavailable in model.unavailable:
+                rows.insert(messages, "end", text=unavailable, values=("能力不可用（模拟）",))
+            for banner in model.banners:
+                rows.insert(messages, "end", text=_BANNERS.get(banner, banner))
+        if model.controls:
+            controls = rows.insert("", "end", text="控件（仅展示，不可操作）")
+            for id, _ in model.controls:
+                rows.insert(controls, "end", text=_CONTROL_LABELS.get(id, id), values=("只读预览",))
+
+    selector.bind("<<ComboboxSelected>>", lambda _: render(current_page))
+    render(current_page)
+    if not smoke:
+        root.mainloop()
+        return
+    try:
+        # Exercise actual widgets without displaying a window or requiring a user click.
+        for key, (label, _) in SCENARIOS.items():
+            scenario_var.set(label)
+            for spec in PAGES:
+                render(spec.id)
+                root.update_idletasks()
+                preview = preview_model(key, spec.id)
+                if title.cget("text") != _PAGE_LABELS[preview.page] or len(rows.get_children()) < 2:
+                    raise RuntimeError("preview widgets did not reflect selected page")
+    finally:
+        root.destroy()
+    print("Tk smoke passed: 7 pages × 3 offline scenarios")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="GPro Copilot offline desktop fixture preview")
+    display = parser.add_mutually_exclusive_group()
+    display.add_argument("--headless", action="store_true", help="print the read-only model as JSON, without Tk")
+    display.add_argument("--smoke", action="store_true", help="exercise Tk widgets without a visible window")
+    parser.add_argument("--scenario", choices=tuple(SCENARIOS), default="offline")
+    parser.add_argument("--page", choices=tuple(_PAGE_LABELS), default="overview")
+    options = parser.parse_args(argv)
+    if options.headless:
+        print(json.dumps(asdict(preview_model(options.scenario, options.page)), ensure_ascii=False, indent=2))
+        return 0
+    try:
+        run_tk(options.scenario, options.page, smoke=options.smoke)
+    except ImportError:
+        print("Tk is not available; run with --headless for the offline preview.", file=sys.stderr)
+        return 2
+    except Exception as error:
+        # Do not conceal unrelated programming or fixture errors.
+        if error.__class__.__name__ != "TclError" or not any(
+                text in str(error).lower() for text in ("display", "initialize", "init.tcl")):
+            raise
+        print(f"Tk could not start ({error}); use --headless to inspect the preview.", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

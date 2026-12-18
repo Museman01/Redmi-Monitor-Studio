@@ -42,3 +42,21 @@ class WriteContextTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"fingerprint"):
             self.lease(replace(SELECTION,plan_digest="not-a-digest"))
 
+
+    def test_generation_and_identity_must_be_typed_proven_values(self):
+        for value in (0, -1, True, None):
+            self.assertEqual(eligibility(replace(TARGET, session_generation=value),
+                                         require_signal=True), "unknown_session")
+        self.assertEqual(eligibility(replace(TARGET, identity_verified=1),
+                                     require_signal=True), "identity_unverified")
+        self.assertEqual(eligibility(replace(TARGET, edid=None),
+                                     require_signal=True), "read_only_target")
+
+    def test_signal_requirement_cannot_be_downgraded_after_user_confirmation(self):
+        approval = authorize(SELECTION, explicit_confirmation=True, now=1, deadline=5,
+                             require_signal=True)
+        with self.assertRaisesRegex(ValueError, "signal_policy_changed"):
+            WriteLease(approval, require_signal=False)
+        with self.assertRaisesRegex(ValueError, "invalid_confirmation_window"):
+            authorize(SELECTION, explicit_confirmation=True, now=True, deadline=5,
+                      require_signal=True)
