@@ -11,7 +11,7 @@ import hmac
 import json
 import re
 import time
-from typing import Any, Awaitable, Protocol
+from typing import Any, Awaitable, Protocol, TypeVar
 
 MAX_LINE_BYTES = 1024 * 1024
 _READ_COMMANDS = frozenset({
@@ -19,6 +19,35 @@ _READ_COMMANDS = frozenset({
     "jni.batchGet", "video.info", "soundEffectGet",
 })
 _MAX_ID = (1 << 63) - 1
+
+
+_T = TypeVar("_T")
+
+
+def _discard_result(future: asyncio.Future) -> None:
+    if not future.cancelled():
+        future.exception()
+
+
+async def _wait_read_operation(
+    awaitable: Awaitable[_T], timeout: float,
+) -> _T:
+    """Bound a read await without the older wait_for cancellation/result race."""
+    future = asyncio.ensure_future(awaitable)
+    try:
+        done, _ = await asyncio.wait({future}, timeout=timeout)
+        if not done:
+            raise asyncio.TimeoutError()
+        if future.cancelled():
+            # The inner writer/reply ending is not external page cancellation.
+            raise AgentError("agent read operation cancelled internally")
+        return future.result()
+    finally:
+        if future.done():
+            _discard_result(future)
+        else:
+            future.add_done_callback(_discard_result)
+            future.cancel()
 
 
 class AgentError(Exception):
@@ -182,13 +211,17 @@ class AgentClient:
         return frame
 
     @staticmethod
-    async def _write_object(writer: asyncio.StreamWriter, obj: dict[str, Any]) -> None:
+    async def _write_object(writer: asyncio.StreamWriter, obj: dict[str, Any], *,
+                            request: bool = False) -> None:
         data = json.dumps(obj, ensure_ascii=False, allow_nan=False,
                           separators=(",", ":")).encode("utf-8")
         if len(data) > MAX_LINE_BYTES:
             raise AgentProtocolError("request exceeds line limit")
         writer.write(data + b"\n")
-        await asyncio.wait_for(writer.drain(), 5.0)
+        if request:
+            await _wait_read_operation(writer.drain(), 5.0)
+        else:
+            await asyncio.wait_for(writer.drain(), 5.0)
 
     async def connect(self) -> None:
         async with self._lifecycle:
@@ -311,7 +344,8 @@ class AgentClient:
             pending = asyncio.get_running_loop().create_future()
             self._pending[ident] = pending
             try:
-                await self._write_object(writer, {"t": "req", "id": ident, "cmd": command, "p": params})
+                await self._write_object(writer, {"t": "req", "id": ident, "cmd": command, "p": params},
+                                         request=True)
             except BaseException:
                 self._pending.pop(ident, None)
                 if pending.done() and not pending.cancelled():
@@ -321,7 +355,7 @@ class AgentClient:
                 self._drop(writer, AgentError("agent write transport interrupted"))
                 raise
         try:
-            return await asyncio.wait_for(pending, timeout)
+            return await _wait_read_operation(pending, timeout)
         finally:
             if self._pending.get(ident) is pending:
                 self._pending.pop(ident)
