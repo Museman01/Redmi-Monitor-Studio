@@ -137,8 +137,11 @@ class AutomationPreferencesModel:
 
     def remove_profile(self, id: str) -> bool:
         config = self._edit()
-        if not any(row["id"] == id for row in config["profiles"]):
+        count = sum(row["id"] == id for row in config["profiles"])
+        if not count:
             return False
+        if count != 1:
+            raise ProfileError("profile ID must match exactly one saved profile")
         config["profiles"] = [row for row in config["profiles"] if row["id"] != id]
         config["rules"] = [rule for rule in config["rules"] if rule["profileID"] != id]
         if config.get("activeProfileID") == id:

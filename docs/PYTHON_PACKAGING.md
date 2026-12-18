@@ -133,7 +133,9 @@ To see the ordered picture-setting fields for a saved preset under a hypothetica
 gpro-copilot profile-plan --file profiles.json --profile PROFILE_ID --source dp --signal sdr
 ```
 
-The report is offline, does not dispatch any command, and does not establish compatibility or current signal.
+The planner only reads the selected file and does not contact a monitor. Use a file stored on a local drive if the operation must also avoid network filesystem I/O. The report does not establish compatibility or current signal.
 
 To see which local rules and session markers a profile removal would affect without changing the file:
 `gpro-copilot profiles --file profiles.json preview-remove PROFILE_ID`.
+
+Both preview and deletion reject ambiguous duplicate profile IDs rather than choosing or deleting multiple rows.

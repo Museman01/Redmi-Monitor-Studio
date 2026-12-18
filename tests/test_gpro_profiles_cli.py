@@ -245,6 +245,17 @@ class LocalProfilesTests(unittest.TestCase):
             self.assertEqual(self.path.read_bytes(), original)
         self.assertIs(self.cli("set-setting", "p1", "lightSensor", "true")[1]["value"], True)
 
+    def test_preview_and_remove_both_reject_an_ambiguous_profile_id(self):
+        self.assertEqual(self.cli("import", "p1", "One", str(self.source))[0], 0)
+        self.assertEqual(self.cli("save-rule", "r1", "p1", "22:00", "05:00")[0], 0)
+        data = json.loads(self.path.read_bytes())
+        data["profiles"].append({**data["profiles"][0], "name": "Duplicate ID"})
+        raw = json.dumps(data).encode()
+        self.path.write_bytes(raw)
+        for args in (("preview-remove", "p1"), ("remove", "p1", "--yes")):
+            self.assertEqual(self.cli(*args)[0], 2)
+            self.assertEqual(self.path.read_bytes(), raw)
+
     def test_preview_remove_actual_cli_matches_delete_without_leaking_device_binding(self):
         import subprocess
         import sys
