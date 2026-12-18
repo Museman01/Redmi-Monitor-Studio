@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass
 from enum import Enum
 import hashlib
@@ -220,13 +221,14 @@ class OrdinaryControlService:
         self._gate = asyncio.Lock()
         self._generation = self._number = 0
         self._offer: ControlOffer | None = None
+        self._offer_handle: ControlOffer | None = None
         self._fence: CommitFence | None = None
         self._last_now: float | None = None
 
     def invalidate(self) -> None:
         """Call when the owning UI session changes, closes or revokes its scope."""
         self._generation += 1
-        self._offer = None
+        self._offer_handle = self._offer = None
         if self._fence is not None:
             self._fence.cancel()
 
@@ -255,6 +257,8 @@ class OrdinaryControlService:
         if (type(context.protocol_version) is not int or context.protocol_version != 3
                 or not isinstance(context.instance_id, str) or not context.instance_id.strip()):
             return "unverified_session"
+        if context.target.signal_hdr is not None and type(context.target.signal_hdr) is not bool:
+            return "unverified_signal_state"
         if context.preset_exclusive is not False:
             return "preset_busy"
         if (type(context.operations) is not frozenset or opcode not in context.operations
@@ -275,7 +279,7 @@ class OrdinaryControlService:
                 raise ControlError("unsupported_intent")
             if reason := eligibility(expected_target, require_signal=opcode is Opcode.BACKLIGHT):
                 raise ControlError(reason)
-            self._offer = None
+            self._offer_handle = self._offer = None
             generation = self._generation
             try:
                 initial = await self._transport.read_state()
@@ -305,13 +309,20 @@ class OrdinaryControlService:
             selection = WriteSelection(expected_target, command.opcode.value, digest)
             self._offer = ControlOffer(selection, command, initial, generation, self._number,
                                        command.opcode is Opcode.BACKLIGHT)
-            return self._offer
+            self._offer_handle = deepcopy(self._offer)
+            return self._offer_handle
 
     async def execute(self, offer: ControlOffer, authorization: Authorization) -> ControlOutcome:
         async with self._gate:
             if not self._enabled():
                 return ControlOutcome(Status.BLOCKED, "live_or_disabled_control")
-            if type(offer) is not ControlOffer or self._offer != offer or offer.generation != self._generation:
+            # Equality cannot authorize a command: Python treats True == 1
+            # and str-enum values compare equal to bare strings. Use the
+            # original handle and execute only our separate validated record.
+            if offer is not self._offer_handle or self._offer is None:
+                return ControlOutcome(Status.STALE, "offer_changed")
+            offer = self._offer
+            if offer.generation != self._generation:
                 return ControlOutcome(Status.STALE, "offer_changed")
             if (type(authorization) is not Authorization or authorization.selection != offer.selection
                     or authorization.require_signal is not offer.require_signal):
@@ -325,25 +336,27 @@ class OrdinaryControlService:
             try:
                 preflight = await self._transport.read_state()
             except Exception:
-                self._offer = None
+                self._offer_handle = self._offer = None
                 return ControlOutcome(Status.BLOCKED, "preflight_read_failed")
             if offer.generation != self._generation or not self._enabled():
                 return ControlOutcome(Status.STALE, "scope_changed")
             now = self._now()
-            if (not self._fresh(preflight, now) or preflight.context != offer.initial.context
+            if (not self._fresh(preflight, now)
+                    or self._context_reason(preflight.context, offer.selection.target, offer.command.opcode)
+                    or preflight.context != offer.initial.context
                     or preflight.sequence <= offer.initial.sequence
                     or preflight.observed_at < offer.initial.observed_at
                     or preflight.state_revision != offer.initial.state_revision
                     or _subset(preflight.state, offer.command.opcode)
                     != _subset(offer.initial.state, offer.command.opcode)):
-                self._offer = None
+                self._offer_handle = self._offer = None
                 return ControlOutcome(Status.STALE, "preflight_changed")
             try:
                 lease.begin(offer.selection, now)
             except ValueError:
-                self._offer = None
+                self._offer_handle = self._offer = None
                 return ControlOutcome(Status.BLOCKED, "consent_invalid_or_expired")
-            self._offer = None
+            self._offer_handle = self._offer = None
             fence = CommitFence(lambda: self._commit_current(offer, authorization))
             self._fence = fence
             try:
@@ -355,6 +368,7 @@ class OrdinaryControlService:
                 self._fence = None
             now = self._now()
             if (type(ack) is not Acknowledge or not isinstance(ack.status, AckStatus)
+                    or self._context_reason(ack.context, offer.selection.target, offer.command.opcode)
                     or ack.context != preflight.context or not _finite(ack.recorded_at)
                     or not preflight.observed_at <= ack.recorded_at <= now
                     or type(ack.read_barrier) is not int or ack.read_barrier < preflight.sequence):
@@ -371,7 +385,9 @@ class OrdinaryControlService:
                 return ControlOutcome(Status.UNVERIFIED, "readback_failed", accepted=True)
             if offer.generation != self._generation or not self._enabled():
                 return ControlOutcome(Status.STALE, "scope_changed", accepted=True)
-            if (not self._fresh(observed, self._now()) or observed.context != preflight.context
+            if (not self._fresh(observed, self._now())
+                    or self._context_reason(observed.context, offer.selection.target, offer.command.opcode)
+                    or observed.context != preflight.context
                     or observed.sequence <= ack.read_barrier
                     or observed.observed_at < ack.recorded_at
                     or observed.state_revision <= preflight.state_revision):
