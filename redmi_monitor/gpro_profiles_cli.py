@@ -174,7 +174,7 @@ def _explain_profile_at(config: dict, winner, profile_id: str, minute: int) -> s
         "selected_profile_rules": rows,
     }
     encoded = json.dumps(result, ensure_ascii=True, sort_keys=True)
-    if len(encoded) + 1 > 64 * 1024:
+    if len(encoded) + len("\r\n") > 64 * 1024:  # Allow for Windows stdout.
         raise ProfileError("selected-profile rule preview exceeds 64 KiB")
     return encoded
 

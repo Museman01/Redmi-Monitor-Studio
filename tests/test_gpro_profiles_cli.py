@@ -312,8 +312,44 @@ class LocalProfilesTests(unittest.TestCase):
             {"rule_id": "morning", "priority": 2, "status": "outside_window"},
             {"rule_id": "off", "priority": 3, "status": "disabled"}])
         self.assertTrue(self.cli("rule-at", "05:00", "--profile", "p1")[1]["selected_profile_wins"])
+        unmatched = self.cli("rule-at", "09:00", "--profile", "p1")[1]
+        self.assertIsNone(unmatched["winning_rule_id"])
+        self.assertIsNone(unmatched["winning_profile_id"])
+        self.assertFalse(unmatched["selected_profile_wins"])
         self.assertEqual(self.cli("rule-at", "05:00", "--profile", "missing"), (2, None))
         self.assertEqual(self.path.read_bytes(), original)
+
+    def test_rule_explanation_rejects_duplicate_rules_or_orphan_winner(self):
+        self.assertEqual(self.cli("import", "p1", "One", str(self.source))[0], 0)
+        self.assertEqual(self.cli("save-rule", "r1", "p1", "22:00", "06:00")[0], 0)
+        original = self.path.read_bytes()
+        for invalid in ("duplicate_rule", "orphan_winner"):
+            with self.subTest(invalid=invalid):
+                config = json.loads(original)
+                if invalid == "duplicate_rule":
+                    config["rules"].append(config["rules"][0].copy())
+                else:
+                    config["rules"][0]["profileID"] = "unknown"
+                self.path.write_text(json.dumps(config), encoding="utf-8")
+                before = self.path.read_bytes()
+                self.assertEqual(self.cli("rule-at", "00:30", "--profile", "p1"), (2, None))
+                self.assertEqual(self.path.read_bytes(), before)
+
+    def test_rule_explanation_bounds_ascii_json_with_windows_line_ending(self):
+        from redmi_monitor.gpro_automation_view import ProfileError
+        from redmi_monitor.gpro_profiles_cli import _explain_profile_at
+
+        rule = {"id": "夜", "profileID": "p1", "enabled": False,
+                "window": {"startMinute": 1, "endMinute": 2}}
+        config = {"profiles": [{"id": "p1"}], "rules": [rule]}
+        short = _explain_profile_at(config, None, "p1", 0)
+        self.assertIn(r"\u591c", short)
+        rule["id"] += "a" * (64 * 1024 - len("\r\n") - len(short))
+        exact = _explain_profile_at(config, None, "p1", 0)
+        self.assertEqual(len((exact + "\r\n").encode("ascii")), 64 * 1024)
+        rule["id"] += "a"
+        with self.assertRaisesRegex(ProfileError, "exceeds 64 KiB"):
+            _explain_profile_at(config, None, "p1", 0)
 
     def test_existing_symlink_is_refused_before_opening_target(self):
         self.path.symlink_to(self.source)
