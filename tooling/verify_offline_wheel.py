@@ -161,6 +161,12 @@ if batch.get("settings") != {"brightness": 31, "lightSensor": True}:
 result = local_command(restored_header + ["compare", "p1", "p2"])["differences"]
 if set(result) != {"brightness", "lightSensor"}:
     raise SystemExit("installed batch changed unexpected settings")
+draft = Path.cwd() / "local-shortcut-draft.json"
+shortcuts = local_command(["shortcuts", "add", "8bbce4b7-67ec-4b50-8dfd-a9a536ef859b",
+                           "ambientLightToggle", "F2", "--out", str(draft)])
+if (shortcuts.get("os_registered") is not False or len(shortcuts["bindings"]) != 1
+        or local_command(["shortcuts", "--file", str(draft), "list"]) != shortcuts):
+    raise SystemExit("installed local shortcut draft did not round-trip")
 if local_command(pref_header + ["set", "--theme", "dark"])["theme"] != "dark":
     raise SystemExit("failed saving an installed preference")
 if local_command(pref_header + ["show"])["theme"] != "dark":
@@ -173,7 +179,7 @@ print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": 
                   "installed_fixture_exercises": True, "installed_profile_export_import": True,
                   "installed_local_view": True, "installed_rule_priority": True,
                   "installed_profile_setting_edit": True,
-                  "installed_profile_batch_edit": True}))
+                  "installed_profile_batch_edit": True, "installed_shortcut_draft": True}))
 """
 
 

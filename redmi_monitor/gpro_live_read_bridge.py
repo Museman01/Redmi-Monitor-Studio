@@ -210,6 +210,11 @@ class LiveReadBridge:
                 self._retiring_owner = True
                 try:
                     await self._close_owned()
+                except Exception:
+                    # Keep the previous owner for an explicit disconnect retry.
+                    self._outgoing.put(Reply(req.generation, req.revision, req.action,
+                                             error="disconnect_failed"))
+                    return
                 finally:
                     self._retiring_owner = False
                 if self._closing.is_set() or req.generation != self._generation:
@@ -234,4 +239,5 @@ class LiveReadBridge:
         ):
             state = replace(state, error="read_failed")
         self._outgoing.put(Reply(req.generation, req.revision, req.action, state, error))
+
 

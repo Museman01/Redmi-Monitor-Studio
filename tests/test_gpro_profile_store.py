@@ -1,3 +1,5 @@
+import os
+from unittest.mock import patch
 from pathlib import Path
 import tempfile
 import unittest
@@ -48,3 +50,25 @@ class ProfileStoreTests(unittest.TestCase):
             a.save(a.config|{"rules":[invalid]})
         self.assertEqual(self.path.read_bytes(),original)
 
+
+    def test_external_writer_during_sync_is_not_clobbered(self):
+        original_sync = os.fsync
+        for first_save in (True, False):
+            with self.subTest(first_save=first_save):
+                self.path.unlink(missing_ok=True)
+                writer = ProfileStore(self.path)
+                if not first_save:
+                    writer.save(writer.config)
+                before = writer.config
+                competing = b'{"profiles":[],"rules":[],"applicationIncomplete":false,"foreign":true}'
+
+                def external_write(fd):
+                    original_sync(fd)
+                    self.path.write_bytes(competing)
+
+                with patch("redmi_monitor.gpro_profile_store.os.fsync", side_effect=external_write):
+                    with self.assertRaisesRegex(ProfileStoreError, "changed"):
+                        writer.save(before | {"profiles": [PROFILE]})
+                self.assertEqual(self.path.read_bytes(), competing)
+                self.assertEqual(writer.config, before)
+                self.assertEqual(list(self.path.parent.glob(".gpro-profile-*")), [])
