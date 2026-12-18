@@ -238,3 +238,25 @@ class OrdinaryControlTests(unittest.IsolatedAsyncioTestCase):
         outcome = await self.service.execute(offer, approved(offer, self.fake.clock))
         self.assertIs(outcome.status, Status.REJECTED)
         self.assertEqual(self.fake.calls.count("read_state"), 2)
+
+    async def test_equal_but_forged_offer_does_not_execute_or_consume_consent(self):
+        offer = await self.service.prepare(Backlight(1), expected_target=TARGET)
+        consent = approved(offer, self.fake.clock)
+        for altered in (
+            replace(offer, command=replace(offer.command, fields=(("value", True),))),
+            replace(offer, command=replace(offer.command, opcode="backlight.set")),
+            replace(offer),
+        ):
+            self.assertEqual(altered, offer)
+            self.assertIs((await self.service.execute(altered, consent)).status, Status.STALE)
+        self.assertNotIn("compare_and_send", self.fake.calls)
+        self.assertIs((await self.service.execute(offer, consent)).status, Status.CONFIRMED)
+        params = next(call[1] for call in self.fake.calls if isinstance(call, tuple))
+        self.assertIs(type(params["value"]), int)
+
+    async def test_even_if_returned_handle_is_mutated_only_canonical_command_runs(self):
+        offer = await self.service.prepare(Backlight(1), expected_target=TARGET)
+        approval = approved(offer, self.fake.clock)
+        object.__setattr__(offer.command, "fields", (("value", True),))
+        self.assertIs((await self.service.execute(offer, approval)).status, Status.CONFIRMED)
+        self.assertIs(type(self.fake.state.backlight), int)
