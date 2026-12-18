@@ -325,3 +325,17 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         result = await self.refresh.refresh(RefreshScope.PICTURE)
         self.assertEqual(result.snapshot.input_source, 24)
         self.assertIsNone(result.snapshot.brightness)
+
+    async def test_light_refresh_cannot_import_unrequested_picture_data(self):
+        session = self.session
+        session.global_raw = {SOURCE: "23", "picture_brightness": "42"}
+        before = await self.refresh.refresh(RefreshScope.PICTURE)
+        self.assertEqual(before.snapshot.brightness, 42)
+
+        async def read_with_unrequested_keys(keys, *, namespace="global"):
+            return {"atmosphere_light_illumination": "12", "picture_brightness": "99"}
+
+        session.read_settings = read_with_unrequested_keys
+        light = await self.refresh.refresh(RefreshScope.LIGHT)
+        self.assertEqual(light.snapshot.light_illumination, 12)
+        self.assertEqual(light.snapshot.brightness, 42)

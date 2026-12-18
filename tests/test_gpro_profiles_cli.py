@@ -245,6 +245,39 @@ class LocalProfilesTests(unittest.TestCase):
             self.assertEqual(self.path.read_bytes(), original)
         self.assertIs(self.cli("set-setting", "p1", "lightSensor", "true")[1]["value"], True)
 
+    def test_preview_remove_actual_cli_matches_delete_without_leaking_device_binding(self):
+        import subprocess
+        import sys
+        self.assertEqual(self.cli("import", "p1", "Movie", str(self.source))[0], 0)
+        self.assertEqual(self.cli("import", "p2", "Night", str(self.source))[0], 0)
+        self.assertEqual(self.cli("save-rule", "r1", "p1", "22:00", "06:00")[0], 0)
+        self.assertEqual(self.cli("save-rule", "r2", "p2", "18:00", "20:00")[0], 0)
+        config = json.loads(self.path.read_bytes())
+        config.update(activeProfileID="p1", activeDeviceIdentity="sensitive-device-identifier",
+                      applicationIncomplete=True,
+                      session=dict(ruleID="r2", appliedTargetID="p2", previousProfileID="p1", startedAt=1))
+        self.path.write_text(json.dumps(config), encoding="utf-8")
+        before = self.path.read_bytes()
+        actual = subprocess.run([sys.executable, "-m", "redmi_monitor.gpro_start", "profiles",
+                                 "--file", str(self.path), "preview-remove", "p1"],
+                                capture_output=True, check=True)
+        self.assertEqual(json.loads(actual.stdout), {
+            "dry_run": True, "remove_rule_ids": ["r1"], "clear_active_profile": True,
+            "clear_active_device_binding": True, "reset_application_incomplete": True,
+            "session_action": "clear_previous_profile",
+        })
+        self.assertNotIn(b"sensitive-device-identifier", actual.stdout)
+        self.assertEqual(self.cli("preview-remove", "p2")[1]["session_action"], "clear_session")
+        self.assertEqual(self.cli("preview-remove", "missing"), (2, None))
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.cli("remove", "p1", "--yes")[0], 0)
+        after = json.loads(self.path.read_bytes())
+        self.assertNotIn("activeDeviceIdentity", after)
+        self.assertNotIn("activeProfileID", after)
+        self.assertFalse(after["applicationIncomplete"])
+        self.assertNotIn("previousProfileID", after["session"])
+        self.assertEqual([row["id"] for row in after["rules"]], ["r2"])
+
     def test_existing_symlink_is_refused_before_opening_target(self):
         self.path.symlink_to(self.source)
         before = self.source.read_bytes()

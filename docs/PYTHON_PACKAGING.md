@@ -126,3 +126,14 @@ gpro-copilot shortcuts --file shortcuts.json list
 ```
 Add or remove entries by writing a new output file; existing drafts are not
 overwritten. Native registration and shortcut-driven monitor control are not included.
+
+To see the ordered picture-setting fields for a saved preset under a hypothetical input and signal:
+
+```sh
+gpro-copilot profile-plan --file profiles.json --profile PROFILE_ID --source dp --signal sdr
+```
+
+The report is offline, does not dispatch any command, and does not establish compatibility or current signal.
+
+To see which local rules and session markers a profile removal would affect without changing the file:
+`gpro-copilot profiles --file profiles.json preview-remove PROFILE_ID`.
