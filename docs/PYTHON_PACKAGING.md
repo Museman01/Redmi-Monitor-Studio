@@ -51,7 +51,7 @@ From the checked-out source on the cloud computer:
 python -B tooling/verify_offline_wheel.py
 ```
 
-The verifier builds twice in clean temporary directories, compares the complete archives, checks each RECORD digest, then runs the installed offline application from outside the source directory. It does not retain or publish the wheels. Within the verified Python 3.12.16 / setuptools 84.2.1 / wheel 0.48.0 / pip 26.3 / zlib 1.4 environment and fixed epoch 1797619200, the tested application wheel SHA-256 was `33a2301e0fe4c8353d3346a901ba20fa751072d159d76d2783df1df9ab498363`. Only use `--expect-sha256` against the same application content and toolchain.
+The verifier builds twice in clean temporary directories, compares the complete archives, checks each RECORD digest, then runs the installed offline application from outside the source directory. It also verifies that installed profile and preference commands can save and reload a profile, overnight rule and theme in disposable local files without touching any device. It does not retain or publish the wheels. Within the verified Python 3.12.16 / setuptools 84.2.1 / wheel 0.48.0 / pip 26.3 / zlib 1.4 environment and fixed epoch 1797619200, the tested application wheel SHA-256 was `33a2301e0fe4c8353d3346a901ba20fa751072d159d76d2783df1df9ab498363`. Only use `--expect-sha256` against the same application content and toolchain.
 
 ## Edit a local profile file
 
