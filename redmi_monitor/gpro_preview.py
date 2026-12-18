@@ -13,9 +13,14 @@ import json
 import sys
 from typing import Sequence
 
+from .gpro_automation_preview import FixtureAutomation, build_automation_panel
 from .gpro_codec import MonitorSnapshot
+from .gpro_input_preview import options as input_options
 from .gpro_dashboard import page_scope, project_page
 from .gpro_profile_preview import FIXTURE_LABEL, ProfileActionPreview
+from .gpro_preview_exercises import (
+    Exercise, agent_exercise, audio_exercise, brightness_exercise, input_exercise,
+)
 from .gpro_refresh import RefreshResult
 from .gpro_view_state import PAGES, Page, ViewInputs, sidebar_sections, sidebar_status
 
@@ -174,6 +179,40 @@ def run_tk(scenario: str, page: Page, *, smoke: bool = False) -> None:
     scrollbar.grid(row=2, column=1, sticky="ns")
     rows.configure(yscrollcommand=scrollbar.set)
     current_page = page
+    automation_fixture = FixtureAutomation()
+    root.bind("<Destroy>", lambda e: automation_fixture.close() if e.widget is root else None)
+    automation_panel = build_automation_panel(detail, automation_fixture)
+    automation_panel.grid(row=2, column=0, columnspan=2, sticky="nsew")
+    automation_panel.grid_remove()
+    exercise = ttk.LabelFrame(detail, text="操作演练（仅使用模拟数据）", padding=8)
+    exercise.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+    exercise.grid_remove()
+    exercise_choice = tk.StringVar(value="hdmi-safe")
+    choices = ttk.Combobox(exercise, state="readonly", textvariable=exercise_choice,
+                           values=tuple(option.id for option in input_options()), width=16)
+    demo_result: Exercise | None = None
+
+    def show_exercise() -> None:
+        nonlocal demo_result
+        if current_page == "audio":
+            demo_result = audio_exercise()
+        elif current_page == "game":
+            demo_result = input_exercise(exercise_choice.get())
+        elif current_page == "picture":
+            demo_result = brightness_exercise()
+        elif current_page == "settings":
+            demo_result = agent_exercise(wrong_version=exercise_choice.get() == "wrong-version")
+        else:
+            return
+        if rows.exists("exercise"):
+            rows.delete("exercise")
+        group = rows.insert("", "end", iid="exercise", text=demo_result.title, open=True)
+        for title, explanation in demo_result.rows:
+            rows.insert(group, "end", text=title, values=(explanation,))
+        rows.see(group)
+
+    exercise_button = ttk.Button(exercise, text="运行离线演练", command=show_exercise)
+    exercise_button.pack(side="left")
     action = ProfileActionPreview()
     cases = {
         "正常回读": "verified", "命令被拒绝": "reject", "过期回读": "stale",
@@ -207,8 +246,24 @@ def run_tk(scenario: str, page: Page, *, smoke: bool = False) -> None:
         current_page = model.page
         if current_page == "automation":
             lab.grid()
+            rows.grid_remove()
+            scrollbar.grid_remove()
+            automation_panel.grid()
         else:
             lab.grid_remove()
+            automation_panel.grid_remove()
+            rows.grid()
+            scrollbar.grid()
+        choices.pack_forget()
+        if current_page in {"audio", "game", "picture", "settings"}:
+            exercise.grid()
+            if current_page in {"game", "settings"}:
+                choices.configure(values=(tuple(option.id for option in input_options())
+                                          if current_page == "game" else ("verified", "wrong-version")))
+                exercise_choice.set("hdmi-safe" if current_page == "game" else "verified")
+                choices.pack(side="left", padx=8)
+        else:
+            exercise.grid_remove()
         title.configure(text=_PAGE_LABELS[model.page])
         status.configure(text=f"{model.status}  /  不连接、不写入显示器")
         for widget in nav.winfo_children():
@@ -269,9 +324,18 @@ def run_tk(scenario: str, page: Page, *, smoke: bool = False) -> None:
         recover_demo.invoke()
         if not action.status.verified:
             raise RuntimeError("preview did not verify fresh fixture recovery")
+        created = automation_fixture.add_profile("Tk smoke profile")
+        if not created.ok or not automation_fixture.reload().ok:
+            raise RuntimeError("automation editor did not persist its fixture profile")
+        scenario_var.set(SCENARIOS["paired"][0])
+        for exercised_page in ("audio", "game", "picture", "settings"):
+            render(exercised_page)
+            exercise_button.invoke()
+            if demo_result is None or not demo_result.simulation_only or not rows.get_children("exercise"):
+                raise RuntimeError("exercise did not create labeled fixture results")
     finally:
         root.destroy()
-    print("Tk smoke passed: 7 pages × 3 offline scenarios, plus profile reject/recover")
+    print("Tk smoke passed: 7 pages × 3 offline scenarios, plus profile reject/recover and 5 workflow panels")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
