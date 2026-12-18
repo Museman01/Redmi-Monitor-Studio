@@ -13,11 +13,13 @@ import json
 import sys
 from typing import Sequence
 
+from .gpro_audio_roundtrip_preview import FixtureVolumePanel, build_volume_panel
 from .gpro_automation_preview import FixtureAutomation, build_automation_panel
 from .gpro_codec import MonitorSnapshot
 from .gpro_input_preview import options as input_options
 from .gpro_light_preview import options as light_options
 from .gpro_dashboard import page_scope, project_page
+from .gpro_preferences_preview import FixturePreferences, build_preferences_panel
 from .gpro_profile_preview import FIXTURE_LABEL, ProfileActionPreview
 from .gpro_preview_exercises import (
     Exercise, agent_exercise, audio_exercise, brightness_exercise, input_exercise, light_exercise,
@@ -181,7 +183,16 @@ def run_tk(scenario: str, page: Page, *, smoke: bool = False) -> None:
     rows.configure(yscrollcommand=scrollbar.set)
     current_page = page
     automation_fixture = FixtureAutomation()
-    root.bind("<Destroy>", lambda e: automation_fixture.close() if e.widget is root else None)
+    preference_fixture = FixturePreferences()
+    preference_window = None
+    volume_window = None
+
+    def cleanup(event):
+        if event.widget is root:
+            automation_fixture.close()
+            preference_fixture.close()
+
+    root.bind("<Destroy>", cleanup)
     automation_panel = build_automation_panel(detail, automation_fixture)
     automation_panel.grid(row=2, column=0, columnspan=2, sticky="nsew")
     automation_panel.grid_remove()
@@ -216,6 +227,36 @@ def run_tk(scenario: str, page: Page, *, smoke: bool = False) -> None:
 
     exercise_button = ttk.Button(exercise, text="运行离线演练", command=show_exercise)
     exercise_button.pack(side="left")
+
+    def show_preferences() -> None:
+        nonlocal preference_window
+        if preference_window is not None and preference_window.winfo_exists():
+            if not smoke:
+                preference_window.lift()
+            return
+        preference_window = tk.Toplevel(root)
+        if smoke:
+            preference_window.withdraw()
+        preference_window.title("应用偏好 · 仅离线样例")
+        build_preferences_panel(preference_window, preference_fixture).pack(fill="both", expand=True)
+
+    preference_button = ttk.Button(exercise, text="偏好设置演练", command=show_preferences)
+
+    def show_volume() -> None:
+        nonlocal volume_window
+        if volume_window is not None and volume_window.winfo_exists():
+            if not smoke:
+                volume_window.lift()
+            return
+        volume_window = tk.Toplevel(root)
+        if smoke:
+            volume_window.withdraw()
+        volume_window.title("音量恢复 · 仅离线样例")
+        build_volume_panel(volume_window, FixtureVolumePanel()).pack(fill="both", expand=True)
+
+    volume_button = ttk.Button(exercise, text="音量恢复演练", command=show_volume)
+
+
     action = ProfileActionPreview()
     cases = {
         "正常回读": "verified", "命令被拒绝": "reject", "过期回读": "stale",
@@ -258,11 +299,17 @@ def run_tk(scenario: str, page: Page, *, smoke: bool = False) -> None:
             rows.grid()
             scrollbar.grid()
         choices.pack_forget()
+        preference_button.pack_forget()
+        volume_button.pack_forget()
+        if current_page == "audio":
+            volume_button.pack(side="left", padx=8)
+        if current_page == "settings":
+            preference_button.pack(side="left", padx=8)
         if current_page in {"audio", "game", "picture", "light", "settings"}:
             exercise.grid()
             variants = {
                 "game": tuple(option.id for option in input_options()),
-                "light": tuple(option.id for option in light_options()),
+                "light": ("exact-approved", *[option.id for option in light_options()]),
                 "settings": ("verified", "wrong-version"),
             }.get(current_page)
             if variants:
@@ -340,9 +387,18 @@ def run_tk(scenario: str, page: Page, *, smoke: bool = False) -> None:
             exercise_button.invoke()
             if demo_result is None or not demo_result.simulation_only or not rows.get_children("exercise"):
                 raise RuntimeError("exercise did not create labeled fixture results")
+        preference_button.invoke()
+        if preference_window is None or not preference_window.winfo_children():
+            raise RuntimeError("preferences fixture did not mount")
+        preference_window.destroy()
+        render("audio")
+        volume_button.invoke()
+        if volume_window is None or not volume_window.winfo_children():
+            raise RuntimeError("volume roundtrip fixture did not mount")
+        volume_window.destroy()
     finally:
         root.destroy()
-    print("Tk smoke passed: 7 pages × 3 offline scenarios, plus profile reject/recover and 6 workflow panels")
+    print("Tk smoke passed: 7 pages × 3 offline scenarios, plus profile reject/recover and 6 workflow panels; preferences and volume panels mounted")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

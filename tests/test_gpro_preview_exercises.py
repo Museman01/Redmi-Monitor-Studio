@@ -36,3 +36,9 @@ class PreviewExerciseTests(unittest.TestCase):
         self.assertTrue(result.simulation_only)
         self.assertTrue(all(value == "acknowledged_only" for _, value in result.rows))
         self.assertTrue(any(value == "verified_offline" for _, value in light_exercise("mode-switch").rows))
+
+    def test_lighting_exact_approval_requires_new_independent_read(self):
+        outcomes = dict(light_exercise("exact-approved").rows)
+        self.assertEqual(outcomes["模拟指令确认"], "acknowledged_only")
+        self.assertEqual(outcomes["设置回显不算验证"], "awaiting_newer_independent_readback")
+        self.assertEqual(outcomes["独立模拟回读"], "verified_offline")

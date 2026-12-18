@@ -1,11 +1,15 @@
 """UI-facing mock exercise results. Every observation is supplied by a fixture."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .gpro_agent_preview import AgentWorkflowPreview, FixtureProvision, FixtureTarget, Phase
 from .gpro_audio_preview import demo as audio_demo
 from .gpro_brightness_preview import preview as brightness_demo
 from .gpro_input_preview import run_case
 from .gpro_light_preview import run_case as light_demo
+from .gpro_codec import InputSource
+from .gpro_light_approved import ApprovedLightFixture, FakeLightDevice, FakeLightSample
+from .gpro_light_sim import LightReadback, ReadbackSource, RequestKey
+from .gpro_write_context import WriteLease, WriteTarget, authorize
 
 
 @dataclass(frozen=True)
@@ -66,7 +70,33 @@ def brightness_exercise() -> Exercise:
 
 
 def light_exercise(case: str) -> Exercise:
+    if case == "exact-approved":
+        return _approved_light_exercise()
     result = light_demo(case)
     return Exercise("氛围灯模式与色温演练", tuple(
         (step.event, step.evidence) for step in result.steps
+    ))
+
+def _approved_light_exercise() -> Exercise:
+    target = WriteTarget("preview-fixture", "XMI3009", "1.0.1.33", 1, InputSource.DP,
+                         False, True, True, True)
+    read = LightReadback(RequestKey("1", 10), ReadbackSource.INDEPENDENT_FIXTURE,
+                         0, 9, 1, None)
+    device = FakeLightDevice(FakeLightSample(target, read))
+    flow = ApprovedLightFixture(device)
+    offer = flow.prepare(2)
+    approval = authorize(offer.selection, explicit_confirmation=True, now=0,
+                         deadline=10, require_signal=True)
+    lease = WriteLease(approval, require_signal=True)
+    ack = flow.accept(offer, lease, now=1)
+    newer = replace(read, key=RequestKey("1", 11), color_temp=2)
+    device.sample = FakeLightSample(target, replace(newer, source=ReadbackSource.SETTINGS_MIRROR))
+    mirror = flow.verify(now=2)
+    device.sample = FakeLightSample(target, newer)
+    observed = flow.verify(now=3)
+    return Exercise("氛围灯色温变更验证演练", (
+        ("色温样例", "1 → 2"),
+        ("模拟指令确认", ack.status),
+        ("设置回显不算验证", mirror.status),
+        ("独立模拟回读", observed.status),
     ))
