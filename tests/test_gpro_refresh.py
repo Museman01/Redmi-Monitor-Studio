@@ -224,6 +224,31 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(game.is_desktop_source)
         self.assertEqual((game.mode320hz, game.freesync), (True, True))
 
+    async def test_game_rechecks_desktop_after_jni_with_unchanged_connector(self):
+        s = self.session
+        s.caps = {"jniExec"}
+        s.global_raw = {SOURCE: "23"}
+        s.jni = {HDMI_KEYS[0]: "6", HDMI_KEYS[1]: "3"}
+        initial = await self.refresh.refresh(RefreshScope.GAME)
+        self.assertEqual((initial.snapshot.mode320hz, initial.snapshot.freesync), (True, True))
+        read = s.read_jni_settings
+
+        for final in (True, None):
+            s.state = DeviceState(desktop_active=False)
+
+            async def changes_after_read(keys):
+                values = await read(keys)
+                s.state = DeviceState(desktop_active=final)
+                return values
+
+            s.read_jni_settings = changes_after_read
+            result = await self.refresh.refresh(RefreshScope.GAME)
+            self.assertEqual(result.snapshot.input_source, 23)
+            self.assertIs(result.snapshot.is_desktop_source, final)
+            self.assertEqual((result.snapshot.mode320hz, result.snapshot.freesync), (None, None))
+            self.assertIn("game_desktop_changed" if final is True else "game_desktop_unconfirmed",
+                          result.unavailable)
+
     async def test_independent_optional_failures_dont_hide_picture_or_core_audio(self):
         s = self.session
         s.caps = {"jniExec", "systemSettings", "videoSignal", "soundEffect"}

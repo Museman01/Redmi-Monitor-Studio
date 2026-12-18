@@ -128,7 +128,7 @@ class ReadControllerTests(unittest.IsolatedAsyncioTestCase):
         picture = await self.controller.request("picture")
         self.assertEqual(dict(picture.page.values), {"brightness": 66})
         overview = await self.controller.request("overview")
-        self.assertEqual(dict(overview.page.values), {"volume": 1, "input_source": 23})
+        self.assertEqual(dict(overview.page.values), {"volume": 1, "last_external_source": 23})
         self.assertEqual(self.fake.calls,
                          ["connect", RefreshScope.AUDIO, RefreshScope.PICTURE, RefreshScope.OVERVIEW])
 
@@ -233,7 +233,7 @@ class ReadControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(audio.page.values["eq_band1500"], 3)
         self.assertEqual(picture.page.values["brightness"], 67)
         self.assertIs(overview.page.values["signal_is_hdr"], False)
-        self.assertEqual(overview.page.values["input_source"], 23)
+        self.assertEqual(overview.page.values["last_external_source"], 23)
         disconnected = await controller.disconnect()
         self.assertEqual(disconnected.page.values, {})
         self.assertEqual(fake.calls, ["connect", "state", "sound", "global", "video",

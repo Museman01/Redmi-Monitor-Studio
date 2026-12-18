@@ -233,6 +233,7 @@ class MonitorRefresher:
         unavailable: list[str] = []
         anchored = scope in _ANCHORED_SCOPES
         source: int | None = None
+        game_port_sampled = False
 
         async def optional(name: str, read: Callable[[], Awaitable[_TYPE]]) -> _TYPE | None:
             try:
@@ -276,6 +277,7 @@ class MonitorRefresher:
             # is not on Desktop. An absent/failed Desktop observation is unknown.
             port = source if updates[F.IS_DESKTOP_SOURCE] is False else None
             channel_keys = input_read_keys(port) if port is not None else ()
+            game_port_sampled = bool(channel_keys)
             raw_jni = await optional("game_jni", lambda: session.read_jni_settings(
                 [*channel_keys, _SOURCE_PRESET_KEY]))
             if raw_jni is not None:
@@ -308,6 +310,16 @@ class MonitorRefresher:
             video = await optional("video_signal", session.video_signal_info)
             if video is not None:
                 updates.update(MonitorCodec.decode_video_signal(video))
+
+        if game_port_sampled:
+            state = await optional("desktop_recheck", lambda: session.read_state(include_desktop=True))
+            desktop_latest = MonitorCodec.decode_state(state).get(F.IS_DESKTOP_SOURCE) if state is not None else None
+            if desktop_latest is not False:
+                # The last external connector id won't reveal a move to Desktop.
+                # Drop dependent observations when the sampled source can't be confirmed.
+                updates.update(dict.fromkeys(_SOURCE_FIELDS))
+                updates[F.IS_DESKTOP_SOURCE] = desktop_latest
+                unavailable.append("game_desktop_changed" if desktop_latest is True else "game_desktop_unconfirmed")
 
         if scope in (RefreshScope.OVERVIEW, RefreshScope.GAME, RefreshScope.SOURCE):
             desktop_now = updates[F.IS_DESKTOP_SOURCE]
