@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Sequence
 
+from .gpro_codec import InputSource
 from .gpro_live_read_bridge import LiveReadBridge, Reply
 from .gpro_read_controller import Connection
 from .gpro_read_evidence import Scope, from_reply
@@ -67,6 +68,21 @@ def reply_view(reply: Reply) -> tuple[str, bool, dict[str, object], tuple[str, .
     elif missing:
         status += "本次仅取得部分读数。"
     return status, True, values, missing
+
+
+def display_observation(field: str, value: object) -> tuple[str, str]:
+    """Format verified values for the UI, never for evidence or state updates."""
+    if field == "input_source" and type(value) is int:
+        try:
+            name = InputSource(value).label
+        except ValueError:
+            name = f"未知输入源（{value}）"
+        return "当前输入源", name
+    if field == "signal_is_hdr" and type(value) is bool:
+        return "输入信号（Agent 回读）", "HDR" if value else "SDR"
+    if field == "mode320hz" and type(value) is bool:
+        return "320 Hz 模式（设备设置，非实测刷新率）", "开" if value else "关"
+    return field, ("开" if value else "关") if type(value) is bool else str(value)
 
 
 def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke: bool = False) -> None:
@@ -211,8 +227,8 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke:
                 status.set(description)
                 wipe_table()
                 for name, value in values.items():
-                    formatted = ("开" if value else "关") if type(value) is bool else str(value)
-                    table.insert("", "end", text=name, values=(formatted,))
+                    label, formatted = display_observation(name, value)
+                    table.insert("", "end", text=label, values=(formatted,))
                 for name in unavailable:
                     table.insert("", "end", text=name, values=("此次未取得读数",))
                 if (ready and reply.action == "page" and current_revision == (reply.generation, reply.revision)

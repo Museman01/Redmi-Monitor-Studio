@@ -8,10 +8,11 @@ chosen Python distribution for the desktop preview.
 
 ## Build without network access
 
-The declared Python minimum is 3.10; the clean install and runnable smoke were
-verified with Python 3.12. Run from the repository root. The build interpreter
-must already have setuptools 77 or later and wheel; the installed application
-does not require either as a runtime dependency.
+The declared Python minimum is 3.10. The offline test suite was run on Linux
+with actual Python 3.10, 3.11, 3.12 and 3.13, and the included installer was
+verified on 3.10 through 3.12. This does not verify Windows installation. Run
+from the repository root. The build interpreter must already have setuptools
+77 or later and wheel; the application needs neither as a runtime dependency.
 
 ```sh
 python -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir ../gpro-wheels .
@@ -174,3 +175,14 @@ gpro-copilot brightness-curve --file curves.json --display DISPLAY_KEY --bucket 
 The reset command creates a new file, never altering the source, other curves,
 OS preferences, or a monitor. Use explicit paths on a local drive. The source
 must already contain a curve in the portable Codable format.
+
+To add a measured calibration sample to a new copy of that file:
+
+```sh
+gpro-copilot brightness-curve --file curves.json --display DISPLAY_KEY --bucket sdr add-sample calibrated.json --internal-percent 51 --backlight 72
+```
+
+The command merges the selected sample using the same neighbor and monotonic
+rules as the portable curve policy, reports the previous and new value at that
+point, and never overwrites a saved file or applies to the monitor. The old
+value can be null if that curve could not be evaluated.

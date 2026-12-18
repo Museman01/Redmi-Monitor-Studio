@@ -1,12 +1,13 @@
-"""Review or reset one saved local brightness curve without a monitor or OS settings."""
+"""Review, reset, or add a sample to a saved local brightness curve without a monitor or OS settings."""
 from __future__ import annotations
 
 import argparse
 import json
+from math import isfinite
 import sys
 from typing import Sequence
 
-from .gpro_brightness_policy import calibrated_backlight, decode_store, encode_store, set_curve
+from .gpro_brightness_policy import add_sample, calibrated_backlight, decode_store, encode_store, set_curve
 from .gpro_local_path import local_path
 from .gpro_profile_backup import _write_new
 from .gpro_profile_store import _read_existing
@@ -42,6 +43,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("show", help="compare the saved and default curve at five brightness points")
     reset = commands.add_parser("reset", help="make a new copy with only the selected curve reset")
     reset.add_argument("destination", type=local_path, help="explicit new JSON file (never overwrite)")
+    sample = commands.add_parser("add-sample", help="merge an explicit sample into a new local copy")
+    sample.add_argument("destination", type=local_path, help="explicit new JSON file (never overwrite)")
+    sample.add_argument("--internal-percent", type=float, required=True)
+    sample.add_argument("--backlight", type=int, required=True, help="external backlight 1–100")
     args = parser.parse_args(argv)
     try:
         store = _curves(_read_existing(args.file))
@@ -59,13 +64,31 @@ def main(argv: Sequence[str] | None = None) -> int:
             updated = set_curve(store, args.display, args.bucket, ())
             _write_new(args.destination, json.loads(encode_store(updated)))
             result.update(reset_copy_saved=True, new_sample_count=0, default_curve=defaults)
+        elif args.action == "add-sample":
+            pct, backlight = args.internal_percent, args.backlight
+            if not isfinite(pct) or not 0 <= pct <= 100 or not 1 <= backlight <= 100:
+                raise ValueError("sample outside brightness domain")
+            position = pct / 100
+            learned = add_sample(curve, position, backlight)
+            try:
+                before = calibrated_backlight(curve, position, args.bucket)
+            except (ValueError, ArithmeticError):
+                # The sample may repair a numerically unstable old spline.
+                before = None
+            after = calibrated_backlight(learned, position, args.bucket)
+            if after != backlight:
+                raise ValueError("selected curve does not preserve the requested calibration point")
+            result.update(sample_copy_saved=True, new_sample_count=len(learned),
+                          sample={"internal_percent": pct, "before": before, "after": after})
+            updated = set_curve(store, args.display, args.bucket, learned)
+            _write_new(args.destination, json.loads(encode_store(updated)))
         else:
             result["comparison"] = [
                 {**row, "saved": calibrated_backlight(curve, pct / 100, args.bucket)}
                 for pct, row in zip(positions, defaults)
             ]
     except (OSError, ValueError, TypeError, RecursionError, ArithmeticError):
-        print("Could not review or reset the selected local curve. No existing file was changed.", file=sys.stderr)
+        print("Could not process the selected local curve. No existing file was changed.", file=sys.stderr)
         return 2
     print(json.dumps(result, ensure_ascii=True, sort_keys=True))
     return 0

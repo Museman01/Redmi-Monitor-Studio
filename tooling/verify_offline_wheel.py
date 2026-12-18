@@ -223,6 +223,14 @@ if (comparison["comparison"][2]["saved"] != 60
         or curve_file.read_bytes() != curve_bytes
         or json.loads(reset_file.read_bytes()) != curve_fixture):
     raise SystemExit("installed curve reset did not preserve nonselected saved data")
+added_file = Path.cwd() / "added-curve-sample.json"
+sample_report = local_command(curve_header + ["add-sample", str(added_file),
+                                              "--internal-percent", "51", "--backlight", "72"])
+curve_fixture["displays"]["fixture"]["sdr"] = [{"internalBrightness": 0.51, "backlight": 72}]
+if (not sample_report.get("sample_copy_saved") or sample_report["sample"]["after"] != 72
+        or curve_file.read_bytes() != curve_bytes
+        or json.loads(added_file.read_bytes()) != curve_fixture):
+    raise SystemExit("installed sample copy did not preserve other curves and source")
 if local_command(pref_header + ["set", "--theme", "dark"])["theme"] != "dark":
     raise SystemExit("failed saving an installed preference")
 if local_command(pref_header + ["show"])["theme"] != "dark":
@@ -238,7 +246,7 @@ print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": 
                   "installed_profile_batch_edit": True, "installed_shortcut_draft": True,
                   "installed_saved_profile_plan": True, "installed_remove_preview": True,
                   "installed_rule_explanation": True, "installed_local_update_check": True,
-                  "installed_local_curve_reset": True}))
+                  "installed_local_curve_reset": True, "installed_local_curve_sample": True}))
 """
 
 

@@ -1,7 +1,7 @@
 import unittest
 
 from redmi_monitor.gpro_dashboard import ReadOnlyPage
-from redmi_monitor.gpro_live_read import reply_view
+from redmi_monitor.gpro_live_read import display_observation, reply_view
 from redmi_monitor.gpro_live_read_bridge import Reply
 from redmi_monitor.gpro_read_controller import Connection, ReadControllerState
 from redmi_monitor.gpro_view_state import PageView
@@ -54,6 +54,14 @@ class LiveReadPresenterTests(unittest.TestCase):
         self.assertEqual(labels, ("读取期间输入源已变化", "部分读数不可用"))
 
 
+    def test_signal_and_requested_320_mode_remain_distinct(self):
+        self.assertEqual(display_observation("signal_is_hdr", False), ("输入信号（Agent 回读）", "SDR"))
+        self.assertEqual(display_observation("signal_is_hdr", True), ("输入信号（Agent 回读）", "HDR"))
+        self.assertIn("非实测刷新率", display_observation("mode320hz", True)[0])
+        self.assertEqual(display_observation("input_source", 23), ("当前输入源", "HDMI 1"))
+        self.assertEqual(display_observation("input_source", 99), ("当前输入源", "未知输入源（99）"))
+
+
 class LiveReadIntegratedFixtureTests(unittest.TestCase):
     def test_real_agent_stack_on_injected_fixture_without_socket(self):
         import time
@@ -83,7 +91,12 @@ class LiveReadIntegratedFixtureTests(unittest.TestCase):
                     bridge.request(selected)
                     reply = wait(bridge)
                     self.assertEqual(reply.state.selected, selected)
-                    self.assertEqual(reply_view(reply)[2][field], expected)
+                    displayed = reply_view(reply)[2]
+                    self.assertEqual(displayed[field], expected)
+                    if "input_source" in displayed:
+                        self.assertEqual(display_observation("input_source", displayed["input_source"])[1], "DP")
+                    if "signal_is_hdr" in displayed:
+                        self.assertEqual(display_observation("signal_is_hdr", displayed["signal_is_hdr"])[1], "SDR")
                 bridge.disconnect()
                 self.assertEqual(reply_view(wait(bridge))[1:3], (False, {}))
             finally:
