@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Build the trusted local project twice, validate & import its wheel, no index.
+
+Run: python tooling/verify_offline_wheel.py [--source /path/to/checkout]
+      [--expect-sha256 HEX]
+Wheel/build/install directories are temporary. Only JSON is emitted to stdout.
+Pin the complete builder toolchain externally for a cross-run digest comparison.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import csv
+from hashlib import sha256
+from io import StringIO
+import json
+from pathlib import Path, PurePosixPath
+import os
+import re
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+import zlib
+
+EPOCH = "1797619200"
+LICENSE = "third_party/gprocopilot/LICENSE"
+PROJECT_FILES = frozenset({"pyproject.toml", LICENSE})
+SCRIPT_CHECK = """
+from contextlib import redirect_stdout
+from importlib import import_module, metadata
+from io import StringIO
+from pathlib import Path
+import json
+import sys
+
+target = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(target))
+distributions = [
+    d for d in metadata.distributions(path=[str(target)])
+    if d.metadata["Name"] == "redmi-monitor-studio"
+]
+if len(distributions) != 1:
+    raise SystemExit("not exactly one installed project distribution")
+entry_points = {
+    e.name: e for e in distributions[0].entry_points if e.group == "console_scripts"
+}
+if set(entry_points) != {"gpro-copilot", "redmi-monitor"}:
+    raise SystemExit("unexpected installed console entry points")
+for expected_module in ("redmi_monitor", "redmi_monitor.gpro_start", "redmi_monitor.__main__"):
+    module = import_module(expected_module)
+    if not Path(module.__file__).resolve().is_relative_to(target):
+        raise SystemExit("import escaped isolated install")
+for entry in entry_points.values():
+    if not callable(entry.load()):
+        raise SystemExit("installed console entry point is not callable")
+capture = StringIO()
+with redirect_stdout(capture):
+    status = entry_points["gpro-copilot"].load()(["--offline-check"])
+evidence = json.loads(capture.getvalue())
+if (status != 0 or evidence.get("ok") is not True or evidence.get("simulation_only") is not True
+        or evidence.get("disconnect") != "cleared"
+        or evidence.get("read_scopes") != ["overview", "picture", "audio", "game", "light"]):
+    raise SystemExit("installed offline application did not complete its read fixture")
+print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": True,
+                  "installed_offline_check": evidence}))
+"""
+
+
+def snapshot(source: Path) -> dict[str, bytes]:
+    """Copy only explicitly required metadata and project Python sources."""
+    source = source.resolve()
+    package = source / "redmi_monitor"
+    candidates = [source / path for path in sorted(PROJECT_FILES)]
+    candidates.extend(path for path in sorted(package.rglob("*.py"))
+                      if "__pycache__" not in path.relative_to(package).parts)
+    if not package.is_dir() or len(candidates) <= len(PROJECT_FILES):
+        raise ValueError("source checkout is missing the Python package")
+    data: dict[str, bytes] = {}
+    for path in candidates:
+        relative = path.relative_to(source)
+        if (not path.is_file() or any((source / Path(*relative.parts[:i])).is_symlink()
+                                      for i in range(1, len(relative.parts) + 1))
+                or not path.resolve().is_relative_to(source)):
+            raise ValueError(f"not a regular in-tree source file: {relative}")
+        data[relative.as_posix()] = path.read_bytes()
+    if "redmi_monitor/__init__.py" not in data:
+        raise ValueError("package root module is missing")
+    return data
+
+
+def materialize(source_files: dict[str, bytes], destination: Path) -> None:
+    for name, data in source_files.items():
+        path = destination / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        path.chmod(0o644)
+
+
+def clean_env(seed: str) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PIP_", "PYTHON"))}
+    env.update({
+        "SOURCE_DATE_EPOCH": EPOCH, "LC_ALL": "C", "TZ": "UTC",
+        "PYTHONHASHSEED": seed, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1",
+        "PIP_NO_INDEX": "1", "PIP_CONFIG_FILE": os.devnull, "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+    })
+    return env
+
+
+def _run(args: list[str], cwd: Path, seed: str = "43") -> str:
+    mode_options = {"umask": 0o022} if os.name == "posix" else {}
+    complete = subprocess.run([sys.executable, *args], cwd=cwd, env=clean_env(seed),
+                              check=False, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", **mode_options)
+    if complete.returncode:
+        raise RuntimeError(f"offline subprocess failed ({complete.returncode}):\n{complete.stdout}{complete.stderr}")
+    return complete.stdout
+
+
+def build(source_files: dict[str, bytes], root: Path, name: str, seed: str) -> Path:
+    source = root / f"source-{name}"
+    out = root / f"output-{name}"
+    out.mkdir()
+    materialize(source_files, source)
+    _run(["-m", "pip", "wheel", ".", "--no-index", "--no-deps", "--no-build-isolation",
+          "--no-cache-dir", "--wheel-dir", str(out)], source, seed)
+    wheels = tuple(out.glob("*.whl"))
+    if len(wheels) != 1:
+        raise ValueError("each build must produce exactly one wheel")
+    return wheels[0]
+
+
+def validate_wheel(wheel: Path, expected_modules: frozenset[str]) -> dict[str, object]:
+    with ZipFile(wheel) as archive:
+        members = archive.infolist()
+        names = [entry.filename for entry in members]
+        if len(names) != len(set(names)) or archive.testzip() is not None:
+            raise ValueError("wheel has corrupt or duplicate members")
+        if any((path := PurePosixPath(name)).is_absolute() or ".." in path.parts or
+               str(path) != name or "\\" in name for name in names):
+            raise ValueError("wheel contains unsafe paths")
+        record_names = [name for name in names if name.endswith(".dist-info/RECORD")]
+        if len(record_names) != 1:
+            raise ValueError("wheel must provide exactly one dist-info RECORD")
+        record = record_names[0]
+        dist = record.removesuffix("RECORD")
+        allowed_dist_files = frozenset(dist + name for name in (
+            "METADATA", "WHEEL", "entry_points.txt", "top_level.txt", "RECORD", f"licenses/{LICENSE}",
+        ))
+        if set(names) != expected_modules | allowed_dist_files:
+            raise ValueError("wheel contents differ from explicit module and metadata allowlist")
+        rows = list(csv.reader(StringIO(archive.read(record).decode("utf-8"))))
+        if (any(len(row) != 3 for row in rows) or len(rows) != len(names)
+                or {row[0] for row in rows} != set(names)):
+            raise ValueError("wheel RECORD does not cover each archive member exactly once")
+        manifest = []
+        for name, digest, size in rows:
+            data = archive.read(name)
+            digest_bytes = sha256(data).digest()
+            expected = base64.urlsafe_b64encode(digest_bytes).rstrip(b"=").decode("ascii")
+            if name == record:
+                if digest or size:
+                    raise ValueError("wheel RECORD must leave its own hash and size blank")
+            elif digest != "sha256=" + expected or size != str(len(data)):
+                raise ValueError(f"invalid wheel RECORD entry: {name}")
+            manifest.append((name, digest_bytes.hex()))
+        return {
+            "member_count": len(members),
+            "member_manifest_sha256": sha256(json.dumps(manifest, separators=(",", ":")).encode()).hexdigest(),
+        }
+
+
+def run(source: Path, expected: str | None = None) -> dict[str, object]:
+    source_files = snapshot(source)
+    expected_modules = frozenset(name for name in source_files if name.startswith("redmi_monitor/"))
+    with TemporaryDirectory(prefix="gpro-private-wheel-") as temp:
+        root = Path(temp).resolve()
+        first = build(source_files, root, "a", "43")
+        second = build(source_files, root, "second-different-path", "87")
+        info = validate_wheel(first, expected_modules)
+        validate_wheel(second, expected_modules)
+        a, b = first.read_bytes(), second.read_bytes()
+        digest = sha256(a).hexdigest()
+        if first.name != second.name or a != b:
+            raise ValueError(f"offline wheel mismatch: {digest} != {sha256(b).hexdigest()}")
+        if expected is not None and digest != expected:
+            raise ValueError(f"unexpected wheel SHA-256: {digest} != {expected}")
+        install = root / "installed"
+        outside = root / "outside"
+        outside.mkdir()
+        _run(["-m", "pip", "install", "--no-index", "--no-deps", "--no-cache-dir", "--no-compile",
+              "--target", str(install), str(first)], outside)
+        import_evidence = json.loads(_run(["-I", "-B", "-c", SCRIPT_CHECK, str(install)], outside))
+        toolchain = json.loads(_run(
+            ["-I", "-B", "-c",
+             "from importlib.metadata import version; import json;"
+             " print(json.dumps({n:version(n) for n in ('pip','setuptools','wheel')}))"], outside,
+        ))
+        return {
+            "epoch": int(EPOCH), "wheel": first.name, "sha256": digest,
+            "byte_identical": True, "record_verified": True,
+            **info, **import_evidence,
+            "toolchain": {**toolchain, "python": sys.version.split()[0], "zlib": zlib.ZLIB_RUNTIME_VERSION},
+        }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--expect-sha256", type=str)
+    args = parser.parse_args(argv)
+    if args.expect_sha256 is not None and not re.fullmatch("[0-9a-f]{64}", args.expect_sha256):
+        parser.error("--expect-sha256 must be 64 lowercase hexadecimal characters")
+    try:
+        print(json.dumps(run(args.source, args.expect_sha256), indent=2, sort_keys=True))
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f"offline verification failed: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
