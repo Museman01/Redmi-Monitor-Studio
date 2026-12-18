@@ -19,6 +19,7 @@
   let page = $state<Page>('overview')
   let demo = $state(!native)
   let labOpened = $state(false)
+  let lanOpened = $state(false)
   const loaded = loadPreferences()
   let theme = $state<Theme>(loaded.value.theme)
   let effects = $state<Effects>(loaded.value.effects)
@@ -298,7 +299,7 @@
         <button class="quiet" onclick={() => theme = theme === 'dark' ? 'light' : 'dark'} aria-label="切换深浅色">
           {@render icon('M12 3a9 9 0 1 0 9 9A7 7 0 0 1 12 3z')}
         </button>
-        <label class="mode-switch"><input class="toggle" type="checkbox" bind:checked={demo} onchange={()=>{invalidate();page='overview'}} disabled={busy}/> 模拟模式</label>
+        <label class="mode-switch"><input class="toggle" type="checkbox" bind:checked={demo} onchange={()=>{invalidate();page='overview';lanOpened=false}} disabled={busy}/> 模拟模式</label>
       </div>
     </header>
 
@@ -384,6 +385,16 @@
         {:catch}
           <p class="error" role="alert">加载失败，请重新打开页面。</p>
         {/await}
+              <details class="panel extra" ontoggle={e=>{if(e.currentTarget.open)lanOpened=true}}>
+          <summary>显示器自带局域网遥控</summary>
+          {#if lanOpened}{#await import('./LanRemote.svelte')}
+            <p class="hint">正在加载…</p>
+          {:then module}
+            <module.default disabled={busy}/>
+          {:catch}
+            <p class="error" role="alert">无法加载局域网遥控。</p>
+          {/await}{/if}
+        </details>
       {:else if page === 'overview'}
         <section class="panel hero">
           <div class="hero-info">

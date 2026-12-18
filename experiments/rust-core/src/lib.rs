@@ -171,3 +171,5 @@ mod tests {
         assert_eq!(buf.append(b"\nnext\n").unwrap(), vec![b"next".to_vec()]);
     }
 }
+
+pub mod lan_remote;

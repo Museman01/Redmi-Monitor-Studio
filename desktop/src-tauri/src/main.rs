@@ -57,6 +57,28 @@ async fn diagnose(address: String, retry: Option<bool>, state: tauri::State<'_, 
 }
 
 #[tauri::command]
+async fn inspect_lan_remote(ip: String, busy: tauri::State<'_, DeviceBusy>) -> Result<Value, String> {
+    let _guard = device_guard(busy.inner())?;
+    let epoch = lifecycle::epoch();
+    tauri::async_runtime::spawn_blocking(move || {
+        let observed = redmi_wire_core::lan_remote::inspect(&ip, || lifecycle::unchanged(epoch))?;
+        if !lifecycle::unchanged(epoch) { return Err("连接已失效，请重新读取。".into()); }
+        Ok(observed)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn step_lan_volume(ip: String, name: String, expected: u64, up: bool, confirmed: bool,
+  busy: tauri::State<'_, DeviceBusy>) -> Result<u64, String> {
+    if !confirmed { return Err("请确认目标和音量操作。".into()); }
+    let _guard = device_guard(busy.inner())?;
+    let epoch = lifecycle::epoch();
+    tauri::async_runtime::spawn_blocking(move || {
+        redmi_wire_core::lan_remote::change_volume(&ip, &name, expected, up, || lifecycle::unchanged(epoch))
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn discover_adb(busy:tauri::State<'_,DeviceBusy>) -> Result<Value, String> {
     let _guard=device_guard(busy.inner())?;
     tauri::async_runtime::spawn_blocking(|| {
@@ -332,7 +354,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
+        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }
