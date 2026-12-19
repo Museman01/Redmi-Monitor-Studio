@@ -79,3 +79,25 @@ Uses the Rust saved-profile decoder's 1 MiB input limit and 128-level nesting
 limit; malformed Unicode (including lone JSON surrogates) is rejected, even in
 excluded fields. Output is UTF-8 JSON, at most 1 MiB. This is not backup, import,
 apply, or monitor access.
+
+### Back up or inspect a portable profile library (offline)
+
+    cargo run --manifest-path experiments/rust-core/Cargo.toml -- profile-backup backup profiles.json new-backup.json
+    cargo run --manifest-path experiments/rust-core/Cargo.toml -- profile-backup inspect new-backup.json
+
+The version-1 archive keeps named profiles, approved settings and rules in
+their original order. It excludes device identity, active bindings, baseline,
+session and other extensions, and clears the incomplete-application flag.
+Inspect validates the portable archive and reports counts without writing.
+Neither command applies settings or runs a schedule. Restore, import and merge
+are not implemented here.
+
+Use an explicit regular local input and an unused destination in an existing
+directory on a filesystem that supports hard links. Input and output each
+have a 1 MiB limit; the parser rejects duplicate JSON keys, invalid Unicode
+and nesting beyond the shared Rust decoder limit. The backup matches Python's
+version-1 archive structure; equivalent date floats may use different JSON
+spellings. Name uniqueness uses full Unicode 15.0 case folding (as in
+CPython 3.12); earlier or later Python versions may fold some names differently.
+See [Unicode license](../../third_party/unicode-casefold/LICENSE).
+No error includes selected file paths or library content.

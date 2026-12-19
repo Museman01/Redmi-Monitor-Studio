@@ -8,6 +8,8 @@
 //! extension JSON but drops unknown fields. It does not validate references or
 //! ID uniqueness (a separate requirement for computing a rule-day projection).
 
+pub mod archive;
+
 use std::{borrow::Cow, collections::HashMap, fmt};
 
 pub const MAX_BYTES: usize = 1024 * 1024;
@@ -154,7 +156,14 @@ fn bounded_text(data: &[u8]) -> Result<Cow<'_, str>, DecodeError> {
 }
 
 fn parse_document(text: &str) -> Result<Json<'_>, DecodeError> {
-    let mut parser = Parser(text);
+    parse_with_float_policy(text, true)
+}
+
+// Python's archive reader blocks NaN/Infinity tokens but allows an exponent to
+// overflow in excluded extensions. Schema checks still require finite dates;
+// this exception does not apply to the regular saved-library decoder.
+fn parse_with_float_policy(text: &str, require_finite: bool) -> Result<Json<'_>, DecodeError> {
+    let mut parser = Parser(text, require_finite);
     let value = parser.value(0)?;
     if parser.peek().is_some() {
         return Err(DecodeError::InvalidJson);
@@ -166,15 +175,6 @@ fn parse_document(text: &str) -> Result<Json<'_>, DecodeError> {
 /// The full library is validated before selection. As in Python, extensions
 /// are excluded, but explicit nulls and exact integer values are preserved.
 pub fn export_settings(data: &[u8], id: &str) -> Result<Vec<u8>, DecodeError> {
-    // Sorted allowlist from pinned redmi_monitor/gpro_profile_backup.py.
-    const PORTABLE: &[&str] = &[
-        "backlight", "blackStretch", "brightness", "colorSpace", "colorTemp",
-        "contrast", "dynamicDefinition", "freesync", "gamma", "gammaOffset",
-        "hdmiRgbRange", "hdrToneMapping", "hue", "lightSensor", "localDimming",
-        "lowBlueLight", "pictureMode", "responseTime", "rgbGains", "saturation",
-        "sharpness",
-    ];
-
     let text = bounded_text(data)?;
     let document = parse_document(&text)?;
     let validated = config(&document)?;
@@ -186,30 +186,46 @@ pub fn export_settings(data: &[u8], id: &str) -> Result<Vec<u8>, DecodeError> {
     let rows = required(document.object("profile config")?, "profiles")?.array("profiles")?;
     let settings = required(rows[index].object("profile")?, "settings")?.object("settings")?;
 
-    // The approved values are all scalars except RGB gains. Serialize from
-    // the validated JSON tokens to retain presence and avoid a lossy f64 or
-    // i64 conversion for Python's arbitrary precision integer settings.
-    let mut out = String::from("{");
-    for &key in PORTABLE {
-        let Some(value) = settings.get(key) else { continue };
-        push_key(&mut out, key);
-        match value {
-            Json::Object(rgb) if key == "rgbGains" => {
-                out.push('{');
-                for channel in ["blue", "green", "red"] {
-                    push_key(&mut out, channel);
-                    push_scalar(&mut out, required(rgb, channel)?)?;
-                }
-                out.push('}');
-            }
-            value => push_scalar(&mut out, value)?,
-        }
-    }
-    out.push_str("}\n");
+    let mut out = String::new();
+    push_settings(&mut out, settings)?;
+    out.push('\n');
     if out.len() > MAX_BYTES {
         return Err(DecodeError::TooLarge);
     }
     Ok(out.into_bytes())
+}
+
+// Sorted allowlist from pinned redmi_monitor/gpro_profile_backup.py.
+const PORTABLE: &[&str] = &[
+    "backlight", "blackStretch", "brightness", "colorSpace", "colorTemp",
+    "contrast", "dynamicDefinition", "freesync", "gamma", "gammaOffset",
+    "hdmiRgbRange", "hdrToneMapping", "hue", "lightSensor", "localDimming",
+    "lowBlueLight", "pictureMode", "responseTime", "rgbGains", "saturation",
+    "sharpness",
+];
+
+fn push_settings(out: &mut String, settings: &Object<'_>) -> Result<(), DecodeError> {
+    // The approved values are all scalars except RGB gains. Serialize from
+    // the validated JSON tokens to retain presence and avoid a lossy f64 or
+    // i64 conversion for Python's arbitrary precision integer settings.
+    out.push('{');
+    for &key in PORTABLE {
+        let Some(value) = settings.get(key) else { continue };
+        push_key(out, key);
+        match value {
+            Json::Object(rgb) if key == "rgbGains" => {
+                out.push('{');
+                for channel in ["blue", "green", "red"] {
+                    push_key(out, channel);
+                    push_scalar(out, required(rgb, channel)?)?;
+                }
+                out.push('}');
+            }
+            value => push_scalar(out, value)?,
+        }
+    }
+    out.push('}');
+    Ok(())
 }
 
 // The keys are code-owned ASCII literals, never raw input.
@@ -291,7 +307,7 @@ enum Json<'a> {
     Null,
 }
 
-struct Parser<'a>(&'a str);
+struct Parser<'a>(&'a str, bool);
 
 impl<'a> Parser<'a> {
     fn peek(&mut self) -> Option<u8> {
@@ -348,7 +364,7 @@ impl<'a> Parser<'a> {
         let raw = &start[..start.len() - self.0.len()];
         if float {
             let number = raw.parse::<f64>().map_err(|_| DecodeError::InvalidJson)?;
-            if !number.is_finite() {
+            if self.1 && !number.is_finite() {
                 return Err(DecodeError::NonFinite);
             }
             Ok(Json::Float(number))
