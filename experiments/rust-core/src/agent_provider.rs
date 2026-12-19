@@ -5,6 +5,8 @@
 
 #[cfg(feature = "agent-verified-tls")]
 pub mod tls;
+#[cfg(feature = "agent-verified-tls")]
+pub mod deployment;
 
 use crate::{
     agent_client_proof::{authenticate_client, ClientToken, PendingProofChannel, MAX_AUTH_LINE},

@@ -89,3 +89,27 @@ fn localhost_tls_checks_the_provisioned_name_before_accepting_agent_credentials(
         server.join().unwrap();
     }
 }
+
+#[test]
+fn deployment_admits_only_a_bounded_non_secret_versioned_record() {
+    use redmi_wire_core::agent_provider::deployment::Deployment;
+    let valid = serde_json::json!({
+        "version":1,"agentHost":"monitor.invalid","agentPort":9911,"deviceId":ID,
+        "socket":"127.0.0.1:9911","tlsName":"agent-bridge.invalid",
+        "privateCaDerHex":ROOT.iter().map(|b|format!("{b:02x}")).collect::<String>()
+    });
+    let selected = Deployment::parse(&serde_json::to_vec(&valid).unwrap()).unwrap();
+    assert_eq!(selected.scope.device_id.as_str(),ID);
+    assert_eq!(selected.private_ca_der,ROOT);
+    for (key,value) in [
+        ("version",serde_json::json!(2)), ("socket",serde_json::json!("host.invalid:9911")),
+        ("tlsName",serde_json::json!("127.0.0.1")), ("privateCaDerHex",serde_json::json!("303")),
+        ("token",serde_json::json!("not permitted")),
+    ] {
+        let mut candidate=valid.clone();
+        candidate[key]=value;
+        assert!(Deployment::parse(&serde_json::to_vec(&candidate).unwrap()).is_err());
+    }
+    let with_duplicate=serde_json::to_string(&valid).unwrap().replacen('{',"{\"version\":1,",1);
+    assert!(Deployment::parse(with_duplicate.as_bytes()).is_err());
+}

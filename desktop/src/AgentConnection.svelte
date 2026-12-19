@@ -7,7 +7,7 @@
   import { acceptsAgentSelectionStatus, parseAgentSelectionStatus,
     type AgentSelectionAction, type AgentSelectionStatus } from './agentSelectionStatus'
 
-  let { supported }: { supported: boolean } = $props()
+  let { supported, showReplay = true }: { supported: boolean; showReplay?: boolean } = $props()
   let selection = $state<AgentSelectionStatus | null>(null)
   // Keep the last accepted snapshot even if a failed refresh hides it.
   let watermark: AgentSelectionStatus | null = null
@@ -190,4 +190,4 @@
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   {/if}
 </details>
-<AgentControlReplay {supported} />
+{#if showReplay}<AgentControlReplay {supported} />{/if}
