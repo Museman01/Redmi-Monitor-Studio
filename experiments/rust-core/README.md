@@ -2,6 +2,36 @@
 
 Rust implementation of BLE wire encoding, bounded framing, strict JSON response validation, typed device profiles, verified controls, BLE session lifecycle and ADB subprocess diagnostics. JSON uses serde and serde_json; duplicate keys are rejected at every depth. Temporary files prevent subprocess output-pipe deadlocks.
 
+### D05: offline connection and overview replay
+
+`offline_overview::OfflineOverview` projects a synthetic connection feed and
+atomic overview refreshes into a read-only snapshot. It follows the pinned
+GProCopilot v1.0.6 overview/card order and connection distinctions, and Python
+`gpro_dashboard.py`, `gpro_view_state.py`, and `gpro_refresh.py` at `46e0193`
+for scoped, partial observations. It is a Rust library entry point, not a CLI
+or a Windows view.
+
+- A monitor/session change takes a new generation. Sequence connection updates
+  and refresh starts in one monotonically increasing revision space per
+  generation. New work supersedes old tickets; only an overview ticket from
+  that exact model can publish an overview. Another page's start invalidates
+  the overview but cannot populate it. Disconnect drops the report completely.
+- Waiting and stale are separate from offline. Stale carries only the old
+  report stamp, not reusable values. A completed partial refresh exposes
+  missing, failed, unsupported and unconfirmed values separately; it does not
+  fill gaps from older results.
+- Input source comes from agreeing before/after fixture samples. A matching
+  port mirror without a desktop discriminator is only a last-external hint;
+  changing or unconfirmed active source suppresses source-bound picture and
+  signal values. Signal HDR outranks an explicitly labeled picture-mode
+  inference. Backlight mirror comparison uses only the two members of one
+  supplied state body; native volume is not converted to a percentage.
+- Every report and its connection/capability context is synthetic. Automation
+  and version are section markers only. This does not bind shell controls,
+  device setup, source switching, host attachment, OS HDR, builtin brightness,
+  or automation; neither fixture connection status nor capability metadata
+  grants authority to do any of them. No transport or hardware was exercised.
+
 ## Run
 
     cargo test --manifest-path experiments/rust-core/Cargo.toml
