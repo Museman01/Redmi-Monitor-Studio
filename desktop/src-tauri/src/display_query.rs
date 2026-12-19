@@ -86,11 +86,11 @@ mod platform {
         }
     }
 
-    fn binding_key(adapter: LUID, id: u32, path: &str) -> String {
-        format!("{:016x}", BINDING_KEY.hash_one((adapter.HighPart, adapter.LowPart, id, path)))
+    fn binding_key(adapter: LUID, id: u32, path: &str, epoch: u64) -> String {
+        format!("{:016x}", BINDING_KEY.hash_one((adapter.HighPart, adapter.LowPart, id, path, epoch)))
     }
 
-    fn color(adapter: LUID, id: u32, path: &str, include_control: bool) -> Value {
+    fn color(adapter: LUID, id: u32, path: &str, include_control: bool, epoch: u64) -> Value {
         let code = match modern_color(adapter, id) {
             Ok(current) => {
                 let mut out = json!({"mode":active_mode(current.active_mode),
@@ -98,7 +98,7 @@ mod platform {
                     "bitsPerChannel":current.bits_per_channel,"api":"advanced_color_2","error":null});
                 if include_control && !path.is_empty() {
                     if let Some(enabled) = control_state(current.flags, current.active_mode) {
-                        out["hdrControl"] = json!({"binding":binding_key(adapter, id, path),"enabled":enabled});
+                        out["hdrControl"] = json!({"binding":binding_key(adapter, id, path, epoch),"enabled":enabled});
                     }
                 }
                 return out;
@@ -208,6 +208,7 @@ mod platform {
     }
 
     pub(super) fn query(include_binding:bool) -> Result<Value, String> {
+        let epoch = crate::lifecycle::epoch();
         let mut seen = BTreeSet::new();
         let mut outputs = Vec::new();
         let ActiveTopology { paths, modes } = active_topology()?;
@@ -223,11 +224,14 @@ mod platform {
             let allow_hdr = !include_binding && target.targetAvailable != 0 && !label.is_empty();
             if label.is_empty() { label = "Unknown display".into(); }
             let mut output = json!({"id":output_id(adapter,id), "name":label,
-                "color":color(adapter,id,&binding,allow_hdr),
+                "color":color(adapter,id,&binding,allow_hdr,epoch),
                 "nameError":info.err()});
             if !include_binding { output["signal"] = display_signal(path, &modes); }
             if include_binding && !binding.is_empty() { output["binding"] = json!(binding); }
             outputs.push(output);
+        }
+        if !crate::lifecycle::unchanged(epoch) {
+            return Err("系统电源状态已变化，请刷新列表".into());
         }
         Ok(json!(outputs))
     }
@@ -251,13 +255,17 @@ mod platform {
             return Err("HDR 请求无效，请刷新列表".into());
         }
         let _lock = HDR_WRITE_LOCK.try_lock().map_err(|_| "另一项 HDR 切换尚未完成")?;
+        let epoch = crate::lifecycle::epoch();
         let (adapter, target, path) = find_target(id)?;
-        if binding_key(adapter, target, &path) != binding {
-            return Err("显示输出已变化，未切换 HDR。请刷新列表".into());
+        if binding_key(adapter, target, &path, epoch) != binding {
+            return Err("显示输出或电源状态已变化，未切换 HDR。请刷新列表".into());
         }
         let before = modern_color(adapter, target).map_err(|_| "无法读取独立 HDR 状态，未切换")?;
         if control_state(before.flags, before.active_mode) != Some(expected) {
             return Err("HDR 状态或权限已变化，未切换。请刷新列表".into());
+        }
+        if !crate::lifecycle::unchanged(epoch) {
+            return Err("系统电源状态已变化，未切换 HDR。请刷新列表".into());
         }
         let packet = SetHdr { header: header(SET_HDR_STATE, size_of::<SetHdr>(), adapter, target),
             flags: u32::from(enabled) };
@@ -270,6 +278,9 @@ mod platform {
         // retry reads, never writes; don't touch any other output if it moved.
         for _ in 0..5 {
             std::thread::sleep(Duration::from_millis(200));
+            if !crate::lifecycle::unchanged(epoch) {
+                break;
+            }
             let Ok((next_adapter, next_target, next_path)) = find_target(id) else { continue; };
             if next_path != path {
                 break;
@@ -303,8 +314,9 @@ mod platform {
             assert_eq!(control_state(HDR_SUPPORTED | HDR_USER_ENABLED, 0), None);
             assert_eq!(control_state(HDR_SUPPORTED, 99), None);
             let adapter = LUID { HighPart: 0, LowPart: 7 };
-            assert_ne!(binding_key(adapter, 1, "a"), binding_key(adapter, 2, "a"));
-            assert_ne!(binding_key(adapter, 1, "a"), binding_key(adapter, 1, "b"));
+            assert_ne!(binding_key(adapter, 1, "a", 0), binding_key(adapter, 2, "a", 0));
+            assert_ne!(binding_key(adapter, 1, "a", 0), binding_key(adapter, 1, "b", 0));
+            assert_ne!(binding_key(adapter, 1, "a", 0), binding_key(adapter, 1, "a", 1));
         }
         #[test]
         fn display_name_decoding() { assert_eq!(name(&[65,66,0,67]),"AB"); assert_eq!(name(&[]),""); }
