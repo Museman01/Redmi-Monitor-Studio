@@ -147,9 +147,7 @@ impl ProvisionedDevices {
         store: &mut S,
         requested: &DeviceScope,
     ) -> Result<ScopedCredential<S::Handle>, IdentityError> {
-        if self.0.get(&requested.device_id) != Some(&requested.endpoint) {
-            return Err(IdentityError::OutsideProvisionedScope);
-        }
+        self.require_scope(requested)?;
         let record = store
             .load(&requested.device_id)
             .map_err(|err| match err {
@@ -161,6 +159,13 @@ impl ProvisionedDevices {
             return Err(IdentityError::InvalidRecord);
         }
         Ok(ScopedCredential(record))
+    }
+
+    pub(crate) fn require_scope(&self, scope: &DeviceScope) -> Result<(), IdentityError> {
+        if self.0.get(&scope.device_id) != Some(&scope.endpoint) {
+            return Err(IdentityError::OutsideProvisionedScope);
+        }
+        Ok(())
     }
 }
 

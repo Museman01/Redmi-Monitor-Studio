@@ -244,6 +244,9 @@ of a session in `MonitorSession.swift`. There is no `AgentClientAuth.swift` in
 that pinned tree. Neither storage implementation nor session/authentication
 logic is ported here.
 
+[Windows Agent credential source seam](docs/windows-agent-credential-source.md):
+opt-in source contract only, with no native store or persisted format.
+
 ### D02: Offline Agent provisioning and upgrade replay
 
 `agent_provision_lifecycle` previews the no-change/connect/start/install/update

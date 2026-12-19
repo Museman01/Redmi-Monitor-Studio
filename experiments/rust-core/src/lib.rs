@@ -192,6 +192,8 @@ pub mod display_catalog;
 pub mod source_switch;
 pub mod shell_state;
 pub mod agent_identity;
+#[cfg(feature = "windows-agent-credential-source")]
+pub mod windows_agent_credential_source;
 pub mod ambient_light;
 pub mod automation_supervisor;
 pub mod agent_provision_lifecycle;
