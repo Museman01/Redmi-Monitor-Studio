@@ -57,6 +57,60 @@ fn exact(status: &Status, revision: u64, generation: u64, phase: Phase) -> Resul
     status.selected_id.ok_or(Error::InvalidCandidate)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum WriteError {
+    Selection(Error),
+    Application(super::ApplyError),
+}
+
+/// Explicit backend-only settings transaction. The app deserializes no grant
+/// and offers no IPC route to this method.
+impl<D, C, S, P> Worker<D, C, S, P>
+where D: ExactDeadlineDriver, C: FnMut() -> u64, S: ScopedCredentialSource,
+    P: AuthenticatedProvider<S::Handle, Channel = ExactDeadlineChannel<D>>,
+{
+    pub fn apply(
+        &mut self, owner: &SelectionOwner, revision: u64, generation: u64,
+        target: super::control::Control, allowed: super::control::Allowed,
+        authority: &mut dyn super::control_authority::ControlAuthority,
+        settle: Option<&mut dyn super::control_authority::SourceSettle>,
+    ) -> Result<super::control::Outcome, WriteError> {
+        use super::control_authority::{ControlAuthority, Dispatch};
+        struct Current<'a> {
+            owner: &'a SelectionOwner,
+            receipt: &'a VerifiedGeneration,
+            inner: &'a mut dyn ControlAuthority,
+        }
+        impl ControlAuthority for Current<'_> {
+            fn permits(&mut self, request: &Dispatch<'_>) -> bool {
+                self.owner.is_current(self.receipt) && self.inner.permits(request)
+                    && self.owner.is_current(self.receipt)
+            }
+        }
+
+        self.retire_if_obsolete(owner);
+        let scope = exact(&owner.status().map_err(WriteError::Selection)?, revision, generation, Phase::ProviderVerified)
+            .map_err(WriteError::Selection)?;
+        let receipt = self.active.as_ref().ok_or(WriteError::Selection(Error::ProviderUnavailable))?;
+        if !owner.is_current(receipt) { return Err(WriteError::Selection(Error::StaleGeneration)); }
+        let session = receipt.session().map_err(WriteError::Selection)?;
+        let mut guard = Current { owner, receipt, inner: authority };
+        let result = self.dashboard.apply_control(
+            session, (revision, generation, scope), target, allowed, &mut guard,
+            || owner.is_current(receipt), settle,
+        );
+        if !owner.is_current(receipt) {
+            self.retire_if_obsolete(owner);
+            return Err(WriteError::Selection(Error::StaleGeneration));
+        }
+        if !self.dashboard.is_ready(session) {
+            let _ = owner.retired(receipt);
+            self.retire_if_obsolete(owner);
+        }
+        result.map_err(WriteError::Application)
+    }
+}
+
 impl<D, C, S, P> ReadWorker for Worker<D, C, S, P>
 where D: ExactDeadlineDriver, C: FnMut() -> u64, S: ScopedCredentialSource,
     P: AuthenticatedProvider<S::Handle, Channel = ExactDeadlineChannel<D>>,

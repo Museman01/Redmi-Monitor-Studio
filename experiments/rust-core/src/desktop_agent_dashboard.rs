@@ -3,6 +3,7 @@
 //! acquisition, retry loop, Tauri command, or startup wiring lives here.
 
 pub mod control;
+pub mod control_authority;
 pub mod control_replay;
 pub mod owner;
 pub mod worker;
@@ -196,6 +197,56 @@ impl<D: ExactDeadlineDriver, Clock: FnMut() -> u64> DesktopDashboard<D, Clock> {
         }
     }
 
+    /// Backend-only entry point: explicit intent, fresh state, separate
+    /// authorization, and a correlated new readback. No retry and no existing
+    /// desktop route calls this on hardware. Never reconcile from the ACK.
+    pub(crate) fn apply_control(
+        &mut self, session: DashboardSession, selection: (u64, u64, usize),
+        target: control::Control, allowed: control::Allowed,
+        authority: &mut dyn control_authority::ControlAuthority, still_current: impl Fn() -> bool,
+        mut settle: Option<&mut dyn control_authority::SourceSettle>,
+    ) -> Result<control::Outcome, ApplyError> {
+        use control::{Ack, Control, Outcome, Plan};
+        let source = matches!(target, Control::Input(_));
+        if source && settle.is_none() { return Err(ApplyError::SettleUnavailable); }
+        if !still_current() { return Err(ApplyError::Dashboard(DashboardError::Retired)); }
+        let before = project(self.refresh_group(session, source)?, selection);
+        let plan = Plan::prepare(&before, target, allowed).map_err(ApplyError::Plan)?;
+        self.latest = None;
+        let response = self.bridge.control(session.generation, selection.1, &plan, authority);
+        let ack = match response {
+            Ok(ack) => ack,
+            Err(error @ (SessionError::ControlDenied | SessionError::Read(ReadError::Unsupported))) => {
+                return Err(ApplyError::Dashboard(DashboardError::Session(error)));
+            }
+            Err(_) => {
+                let _ = self.cancel();
+                return Ok(Outcome::Unknown);
+            }
+        };
+        if ack != Ack::Accepted { return Ok(plan.reconcile(ack, None)); }
+        if let Some(waiter) = settle.as_mut().filter(|_| source) {
+            const WAIT: u64 = crate::source_switch::ReadbackIntent::DELAY_MS;
+            let since = self.now()?;
+            let deadline = since.checked_add(WAIT + 400).ok_or(DashboardError::Clock)?;
+            let waited = waiter.wait_for_source(std::time::Duration::from_millis(WAIT), deadline);
+            let end = self.now()?;
+            if !waited || end < since + WAIT || end >= deadline {
+                let _ = self.cancel();
+                return Ok(Outcome::Unknown);
+            }
+        }
+        if !still_current() {
+            let _ = self.cancel();
+            return Ok(Outcome::Unknown);
+        }
+        let observed = match self.refresh_group(session, source) {
+            Ok(state) => project(state, selection),
+            Err(_) => return Ok(Outcome::Unknown),
+        };
+        Ok(plan.reconcile(ack, Some(&observed)))
+    }
+
     /// Cached result is available only for the current unexpired owner receipt.
     /// This does not perform I/O or attest to connection health.
     pub fn latest(&mut self, session: DashboardSession) -> Result<Option<&DashboardRead>, DashboardError> {
@@ -254,6 +305,8 @@ impl<D: ExactDeadlineDriver, Clock: FnMut() -> u64> DesktopDashboard<D, Clock> {
         Ok(read)
     }
 
+    pub(crate) fn is_ready(&mut self, session: DashboardSession) -> bool { self.check(session).is_ok() }
+
     fn check(&mut self, session: DashboardSession) -> Result<(), DashboardError> {
         if self.active != Some(session) || self.controller.phase() != (Phase::Ready { session: session.session }) {
             return Err(DashboardError::Retired);
@@ -280,6 +333,26 @@ impl<D: ExactDeadlineDriver, Clock: FnMut() -> u64> DesktopDashboard<D, Clock> {
 
     fn now(&self) -> Result<u64, DashboardError> {
         self.clock.sample().ok_or(DashboardError::Clock)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApplyError {
+    Dashboard(DashboardError),
+    Plan(control::Blocked),
+    SettleUnavailable,
+}
+
+impl From<DashboardError> for ApplyError {
+    fn from(value: DashboardError) -> Self { Self::Dashboard(value) }
+}
+
+fn project(data: &DashboardRead, (revision, generation, selected_id): (u64, u64, usize)) -> worker::ReadSnapshot {
+    let basic = data.basic;
+    worker::ReadSnapshot {
+        revision, generation, selected_id, backlight: basic.backlight, volume: basic.volume,
+        volume_max: basic.volume_max, muted: basic.muted, active_input: data.active_input,
+        signal_hdr: match data.signal_hdr { Card::Observed(value) => Some(value), _ => None },
     }
 }
 

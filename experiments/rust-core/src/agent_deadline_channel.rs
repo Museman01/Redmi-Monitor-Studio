@@ -123,6 +123,12 @@ impl<S: Read + Write + TransportDeadline, Clock: FnMut() -> Option<u64>> Deadlin
         })))
     }
 
+    fn send_prepared_control(
+        &mut self, request: crate::agent_trusted_session::ControlRequest<'_>, deadline: u64,
+    ) -> Result<(), ProviderError> {
+        self.send(request.bytes(), request.not_before_ms(), deadline).map_err(provider_error)
+    }
+
     fn send(&mut self, mut bytes: &[u8], floor: u64, deadline: u64) -> io::Result<()> {
         let timed = self.0.0.get_mut();
         if bytes.is_empty() || bytes.len() > MAX_ORDINARY_REQUEST_BYTES {

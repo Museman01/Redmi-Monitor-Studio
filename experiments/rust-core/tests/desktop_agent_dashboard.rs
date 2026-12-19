@@ -19,6 +19,7 @@ struct Trace {
     ms: Cell<u64>,
     requests: RefCell<Vec<Value>>,
     dropped: Cell<usize>,
+    write_qualified: Cell<bool>,
     advance_at_request: Cell<Option<(usize, u64)>>,
 }
 struct Driver {
@@ -32,12 +33,15 @@ impl Drop for Driver {
 }
 
 impl ExactDeadlineDriver for Driver {
+    fn write_transport_supported(&self) -> bool { self.trace.write_qualified.get() }
     fn read_before(&mut self, buf: &mut [u8], budget: &OperationBudget<'_>) -> io::Result<usize> {
-        assert_eq!(budget.remaining()?.as_millis(), 2_000);
+        let delay = budget.remaining()?.as_millis();
+        assert!(delay == 2_000 || (self.trace.write_qualified.get() && delay == 4_000));
         self.bytes.read(buf)
     }
     fn write_before(&mut self, buf: &[u8], budget: &OperationBudget<'_>) -> io::Result<usize> {
-        assert_eq!(budget.remaining()?.as_millis(), 2_000);
+        let delay = budget.remaining()?.as_millis();
+        assert!(delay == 2_000 || (self.trace.write_qualified.get() && delay == 4_000));
         self.pending.extend_from_slice(buf);
         Ok(buf.len())
     }
@@ -609,4 +613,95 @@ fn mailbox_uses_thread_local_provider_and_full_scope_credential_without_backgrou
     mailbox.notify_retire();
     assert!(mailbox.read(1, picked.generation).is_err());
     assert_eq!(count.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn dashboard_write_requires_live_scope_and_transport_permission_then_reads_a_new_frame() {
+    use redmi_wire_core::desktop_agent_dashboard::{
+        control::{Allowed, Control, Observed, Outcome},
+        control_authority::{ControlAuthority, Dispatch},
+        owner::SelectionOwner,
+        worker::{ReadWorker, Worker},
+    };
+    struct Authority { generation: u64, approve: bool }
+    impl ControlAuthority for Authority {
+        fn permits(&mut self, d: &Dispatch<'_>) -> bool {
+            assert_eq!(d.scope(), &scope("monitor.example"));
+            assert_eq!(d.generation(), self.generation);
+            assert_eq!(d.control(), Control::Volume(28));
+            self.approve
+        }
+    }
+
+    for (approved, driver, expected, sent) in [
+        (true, true, Some(Outcome::Mismatch(Observed::Volume(16))), 3),
+        (true, false, Some(Outcome::Unknown), 1),
+        (false, true, None, 1),
+    ] {
+        let mut rig = Rig::new(br#"{"t":"res","id":1,"ok":true,"b":{"volume":15,"max":60,"muted":true,"desktopActive":true}}
+{"t":"res","id":2,"ok":true,"b":{"volume":28,"max":60,"muted":false}}
+{"t":"res","id":3,"ok":true,"b":{"volume":16,"max":60,"muted":false,"desktopActive":true}}
+"#);
+        rig.trace.write_qualified.set(driver);
+        rig.provider.caps = json!({"videoSignal":false,"soundEffect":false});
+        let owner = SelectionOwner::default();
+        owner.replace_catalog(1, Some(vec![rig.selected])).unwrap();
+        let picked = owner.select(1, owner.status().unwrap().generation, 0).unwrap();
+        let mut worker = Worker::new(with_exact_clock(&rig.clock).unwrap(), rig.store, rig.provider);
+        let connected = worker.connect(&owner, 1, picked.generation).unwrap();
+        let mut authority = Authority { generation: connected.generation, approve: approved };
+        let result = worker.apply(&owner, 1, connected.generation, Control::Volume(28),
+            Allowed { volume: true, ..Default::default() }, &mut authority, None);
+        assert_eq!(result.ok(), expected);
+        let queries = rig.trace.requests.borrow();
+        assert_eq!(queries.len(), sent);
+        if sent == 3 {
+            assert_eq!(queries[1], json!({"t":"req","id":2,"cmd":"volume.set","p":{"value":28,"unmute":true}}));
+            assert_eq!(queries[2], json!({"t":"req","id":3,"cmd":"state","p":{"desktop":true}}));
+        }
+    }
+}
+
+#[test]
+fn source_control_observes_external_input_only_after_the_ack_and_settle_barrier() {
+    use redmi_wire_core::desktop_agent_dashboard::{
+        control::{Allowed, Control, ExternalInput, Observed, Outcome},
+        control_authority::{ControlAuthority, Dispatch, SourceSettle},
+        owner::SelectionOwner,
+        worker::{ReadWorker, Worker},
+        ActiveInput,
+    };
+    struct Allow;
+    impl ControlAuthority for Allow {
+        fn permits(&mut self, d: &Dispatch<'_>) -> bool { d.control() == Control::Input(ExternalInput::Hdmi1) }
+    }
+    struct Settle(Rc<Trace>);
+    impl SourceSettle for Settle {
+        fn wait_for_source(&mut self, minimum: std::time::Duration, _: u64) -> bool {
+            assert_eq!(self.0.requests.borrow().last().unwrap()["cmd"], "source.switch");
+            self.0.ms.set(self.0.ms.get() + minimum.as_millis() as u64);
+            true
+        }
+    }
+    let mut rig = Rig::new(br#"{"t":"res","id":1,"ok":true,"b":{"desktopActive":false}}
+{"t":"res","id":2,"ok":true,"b":{"mitv.tvplayer.hdmi.last.source":"29"}}
+{"t":"res","id":3,"ok":true,"b":{"desktopActive":false}}
+{"t":"res","id":4,"ok":true,"b":{"input":23}}
+{"t":"res","id":5,"ok":true,"b":{"desktopActive":false}}
+{"t":"res","id":6,"ok":true,"b":{"mitv.tvplayer.hdmi.last.source":"23"}}
+{"t":"res","id":7,"ok":true,"b":{"desktopActive":false}}
+"#);
+    rig.trace.write_qualified.set(true);
+    rig.provider.caps = json!({"videoSignal":false,"soundEffect":false,"sourceSwitch":true});
+    let owner = SelectionOwner::default();
+    owner.replace_catalog(1, Some(vec![rig.selected])).unwrap();
+    let picked = owner.select(1, owner.status().unwrap().generation, 0).unwrap();
+    let mut worker = Worker::new(with_exact_clock(&rig.clock).unwrap(), rig.store, rig.provider);
+    worker.connect(&owner, 1, picked.generation).unwrap();
+    let outcome = worker.apply(&owner, 1, picked.generation, Control::Input(ExternalInput::Hdmi1),
+        Allowed { input: true, ..Default::default() }, &mut Allow, Some(&mut Settle(rig.trace.clone()))).unwrap();
+    assert_eq!(outcome, Outcome::Confirmed(Observed::Input(ActiveInput::Hdmi1)));
+    let sent = rig.trace.requests.borrow();
+    assert_eq!(sent.len(), 7);
+    assert_eq!(sent[3], json!({"t":"req","id":4,"cmd":"source.switch","p":{"input":23}}));
 }

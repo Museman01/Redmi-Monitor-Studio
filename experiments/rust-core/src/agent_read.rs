@@ -137,6 +137,7 @@ pub enum Read<'a> {
 pub enum Capability {
     StateEvents,
     SystemSettings,
+    SourceSwitch,
     JniExec,
     VideoSignal,
     SoundEffect,
@@ -148,6 +149,7 @@ impl Capability {
         match self {
             Self::StateEvents => ("stateEvents", true),
             Self::SystemSettings => ("systemSettings", false),
+            Self::SourceSwitch => ("sourceSwitch", false),
             Self::JniExec => ("jniExec", true),
             Self::VideoSignal => ("videoSignal", false),
             Self::SoundEffect => ("soundEffect", false),

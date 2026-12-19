@@ -5,7 +5,11 @@ use crate::agent_deadline_channel::ClockDomain;
 use crate::agent_identity::{DeviceScope, IdentityError, KnownDeviceStore, LegacyCredentialSource, ProvisionedDevices, ScopedCredentialSource};
 use crate::agent_read::{parse_hello, read_request, Capability, HelloCaps, Namespace, Read, ReadError};
 use crate::agent_read_stream::{ReplyFrame, ReplyStream, StreamReadError};
-use serde_json::value::RawValue;
+use serde_json::{json, value::RawValue, Value};
+use crate::desktop_agent_dashboard::{
+    control::{Ack, Control, Plan},
+    control_authority::{ControlAuthority, Dispatch},
+};
 use std::fmt;
 use std::io::BufRead;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -60,6 +64,7 @@ pub enum SessionError {
     Frame,
     NoMatchingReply,
     Exhausted,
+    ControlDenied,
 }
 
 /// Trust boundary. Implementations must use an established trusted provider,
@@ -114,6 +119,11 @@ pub trait AuthenticatedChannel {
         self.send_line(request.bytes(), deadline_ms)
     }
 
+    /// Read-only or older drivers do not send control requests by default.
+    fn send_control(&mut self, _request: ControlRequest<'_>, _deadline_ms: u64) -> Result<(), ProviderError> {
+        Err(ProviderError::Unavailable)
+    }
+
     /// Supplies a freshly observed bridge time before handing either buffered
     /// or new transport bytes to the ordinary reply decoder.
     fn prepare_ordinary_read(&mut self, _not_before_ms: u64, _deadline_ms: u64) -> Result<(), ProviderError> {
@@ -142,6 +152,22 @@ impl OrdinaryRequest<'_> {
 
     /// Bridge-observed lower bound in the shared deadline clock domain.
     pub fn not_before_ms(&self) -> u64 { self.not_before_ms }
+}
+
+/// A bounded, typed write after approval of the exact selected operation.
+pub struct ControlRequest<'a> {
+    bytes: &'a [u8],
+    not_before_ms: u64,
+}
+
+impl ControlRequest<'_> {
+    pub fn bytes(&self) -> &[u8] { self.bytes }
+    pub fn not_before_ms(&self) -> u64 { self.not_before_ms }
+}
+
+enum Operation<'a> {
+    Read(OrdinaryRead),
+    Write { selection_generation: u64, plan: &'a Plan, authority: &'a mut dyn ControlAuthority },
 }
 
 struct Selected {
@@ -313,17 +339,32 @@ impl<C: AuthenticatedChannel, Clock: FnMut() -> u64> SessionBridge<C, Clock> {
         generation: u64,
         operation: OrdinaryRead,
     ) -> Result<ReadObservation, SessionError> {
+        self.exchange(generation, Operation::Read(operation))
+    }
+
+    pub(crate) fn control(
+        &mut self, generation: u64, selection_generation: u64, plan: &Plan, authority: &mut dyn ControlAuthority,
+    ) -> Result<Ack, SessionError> {
+        match self.exchange(generation, Operation::Write { selection_generation, plan, authority }) {
+            Ok(_) => Ok(Ack::Accepted),
+            Err(SessionError::Read(ReadError::Rejected | ReadError::NotExecuted)) => Ok(Ack::Rejected),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn exchange(&mut self, generation: u64, operation: Operation<'_>) -> Result<ReadObservation, SessionError> {
         if generation != self.generation { return Err(SessionError::StaleSelection); }
         let scope = self.selected.as_ref().ok_or(SessionError::NotReady)?.scope.clone();
         let mut ready = self.ready.take().ok_or(SessionError::NotReady)?;
-        let now = self.now()?;
-        if now >= ready.expires_at { return Err(SessionError::Expired); }
-        let deadline = now.checked_add(OPERATION_MS).ok_or(SessionError::Clock)?
-            .min(ready.expires_at);
-        // Legacy hello without capabilities allows baseline reads only.
-        let needed = match operation {
-            OrdinaryRead::VideoInfo => Some(Capability::VideoSignal),
-            OrdinaryRead::SoundEffect => Some(Capability::SoundEffect),
+        let started = self.now()?;
+        if started >= ready.expires_at { return Err(SessionError::Expired); }
+        let source_switch = matches!(&operation, Operation::Write { plan, .. } if matches!(plan.target(), Control::Input(_)));
+        let budget = if source_switch { crate::source_switch::SwitchIntent::TIMEOUT_MS } else { OPERATION_MS };
+        let deadline = started.checked_add(budget).ok_or(SessionError::Clock)?.min(ready.expires_at);
+        let needed = match &operation {
+            Operation::Read(OrdinaryRead::VideoInfo) => Some(Capability::VideoSignal),
+            Operation::Read(OrdinaryRead::SoundEffect) => Some(Capability::SoundEffect),
+            _ if source_switch => Some(Capability::SourceSwitch),
             _ => None,
         };
         if needed.is_some_and(|cap| !ready.caps.advertises(cap)) {
@@ -331,13 +372,27 @@ impl<C: AuthenticatedChannel, Clock: FnMut() -> u64> SessionBridge<C, Clock> {
             return Err(SessionError::Read(ReadError::Unsupported));
         }
         let id = ready.next_id;
-        let envelope = read_request(operation.into(), id, &ready.caps)
-            .map_err(SessionError::Read)?;
+        if id < 1 || id == i64::MAX { return Err(SessionError::Exhausted); }
+        let envelope = match &operation {
+            Operation::Read(read) => read_request((*read).into(), id, &ready.caps).map_err(SessionError::Read)?,
+            Operation::Write { plan, .. } => control_envelope(id, plan),
+        };
         let mut request = serde_json::to_vec(&envelope).map_err(|_| SessionError::Frame)?;
         request.push(b'\n');
-        ready.channel.send_ordinary(
-            OrdinaryRequest { bytes: &request, not_before_ms: now }, deadline,
-        ).map_err(SessionError::Provider)?;
+        match operation {
+            Operation::Read(_) => {
+                ready.channel.send_ordinary(OrdinaryRequest { bytes: &request, not_before_ms: started }, deadline)
+            }
+            Operation::Write { selection_generation, plan, authority } => {
+                if !authority.permits(&Dispatch { scope: &scope, generation: selection_generation, control: plan.target() }) {
+                    self.ready = Some(ready);
+                    return Err(SessionError::ControlDenied);
+                }
+                let now = self.now()?;
+                Self::check_time(now, ready.expires_at, deadline)?;
+                ready.channel.send_control(ControlRequest { bytes: &request, not_before_ms: now }, deadline)
+            }
+        }.map_err(SessionError::Provider)?;
         ready.next_id += 1;
         for _ in 0..=MAX_UNMATCHED {
             let before_read = self.now()?;
@@ -390,5 +445,13 @@ impl<C: AuthenticatedChannel, Clock: FnMut() -> u64> SessionBridge<C, Clock> {
         if now >= expires { return Err(SessionError::Expired); }
         if now >= deadline { return Err(SessionError::Deadline); }
         Ok(())
+    }
+}
+
+fn control_envelope(id: i64, plan: &Plan) -> Value {
+    match plan.target() {
+        Control::Backlight(value) => json!({"t":"req","id":id,"cmd":"backlight.set","p":{"value":value}}),
+        Control::Volume(value) => json!({"t":"req","id":id,"cmd":"volume.set","p":{"value":value,"unmute":plan.unmute() == Some(true)}}),
+        Control::Input(input) => json!({"t":"req","id":id,"cmd":"source.switch","p":{"input":input.as_source() as u8}}),
     }
 }

@@ -97,7 +97,7 @@ pub struct VerifiedGeneration {
 }
 
 impl VerifiedGeneration {
-    fn session(&self) -> Result<DashboardSession, Error> {
+    pub(crate) fn session(&self) -> Result<DashboardSession, Error> {
         let state = self.owner.lock().map_err(|_| Error::Lock)?;
         if state.generation != self.generation || state.phase != Phase::ProviderVerified {
             return Err(Error::StaleGeneration);
