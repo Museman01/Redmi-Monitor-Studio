@@ -5,6 +5,7 @@ pub mod response;
 pub mod session;
 pub mod adb;
 pub mod brightness_curve;
+pub mod brightness_sync;
 pub mod compare_read;
 pub mod edid;
 pub mod local_file;
