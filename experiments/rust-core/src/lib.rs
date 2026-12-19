@@ -190,3 +190,4 @@ pub mod agent_audio;
 pub mod agent_read;
 pub mod display_catalog;
 pub mod source_switch;
+pub mod shell_state;
