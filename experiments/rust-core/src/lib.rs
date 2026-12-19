@@ -202,3 +202,4 @@ pub mod shortcuts;
 pub mod offline_update_policy;
 pub mod media_key_policy;
 pub mod connection_controller;
+pub mod preferences_policy;
