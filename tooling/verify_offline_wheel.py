@@ -121,6 +121,19 @@ if (log_summary != {"levels": {"INFO": 0, "WARN": 1, "ERROR": 0}, "legacy_lines"
                     "unclassified_lines": 0, "partial_tail_omitted": False, "tail_only": False}
         or log_file.read_bytes() != log_bytes):
     raise SystemExit("installed local log aggregation did not preserve source or omit message data")
+fixture_capture = Path.cwd() / "captured-fixture-settings.json"
+fixture_library = Path.cwd() / "captured-fixture-library.json"
+capture_result = local_command(["capture-profile-fixture", str(fixture_capture), "--include-backlight"])
+fixture_settings = json.loads(fixture_capture.read_bytes())
+local_command(["profiles", "--file", str(fixture_library), "import", "fixture-cap", "Simulated fixture",
+               str(fixture_capture)])
+fixture_profile = json.loads(fixture_library.read_bytes())["profiles"][0]
+if (capture_result != {"simulation_only": True, "settings_file_written": True,
+                       "scenario": "hdr-custom", "backlight_included": True}
+        or fixture_profile["settings"] != fixture_settings or fixture_settings["pictureMode"] != 15
+        or fixture_settings["hdrToneMapping"] != 0 or fixture_settings["backlight"] != 75
+        or fixture_settings["rgbGains"] != {"red": 600, "green": 700, "blue": 800}):
+    raise SystemExit("installed fixture capture did not produce complete importable profile settings")
 profile_file = Path.cwd() / "verified-profile.json"
 preferences_file = Path.cwd() / "verified-preferences.json"
 source = Path.cwd() / "fixture-settings.json"
@@ -431,7 +444,7 @@ print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": 
                   "installed_whole_day_preview": True, "installed_rule_day_comparison": True,
         "installed_schedule_transition_preview": True, "installed_profile_clone": True,
                   "installed_headless_demo": True, "installed_shell_lifecycle_preview": True, "installed_profile_compare": True,
-                  "installed_fixture_exercises": True, "installed_schedule_wake_exercise": True, "installed_picture_wire_fixture": True, "installed_agent_pin_rejection": True, "installed_profile_export_import": True,
+                  "installed_fixture_exercises": True, "installed_schedule_wake_exercise": True, "installed_picture_wire_fixture": True, "installed_agent_pin_rejection": True, "installed_profile_export_import": True, "installed_fixture_profile_capture": True,
                   "installed_local_view": True, "installed_rule_priority": True,
                   "installed_profile_setting_edit": True,
                   "installed_profile_batch_edit": True, "installed_shortcut_draft": True,
