@@ -63,6 +63,8 @@ fn frame(frame: &FixtureFrame) -> Value {
             json!({
                 "backlight": reading(report.brightness_volume.backlight, Value::from),
                 "volumeNative": reading(report.brightness_volume.volume, Value::from),
+                "volumeMax": reading(report.brightness_volume.volume_max, Value::from),
+                "muted": reading(report.brightness_volume.muted, Value::from),
                 "hdr": reading(report.display_mode.hdr, Value::from),
                 "source": reading(report.input_source.active, |source| Value::from(label(source))),
                 "pictureMode": picture_mode,
@@ -131,7 +133,9 @@ mod tests {
         assert_eq!(frame["tray"]["matchesMain"], true);
         assert_eq!(frame["tray"]["backlight"], frame["current"]["backlight"]["value"]);
         assert_eq!(frame["tray"]["volumePercent"], 30);
-        assert_eq!(frame["current"]["volumeNative"]["value"], 15);
+        assert_eq!(frame["current"]["volumeNative"], json!({ "status": "observed", "value": 15 }));
+        assert_eq!(frame["current"]["volumeMax"], json!({ "status": "observed", "value": 50 }));
+        assert_eq!(frame["current"]["muted"], json!({ "status": "observed", "value": false }));
         assert_eq!(frame["current"]["hdr"]["value"], false);
         assert_eq!(frame["current"]["pictureMode"]["mode"], 4);
         assert_eq!(frame["current"]["audioStatus"], "Complete");
@@ -147,7 +151,9 @@ mod tests {
         assert_eq!(frame["tray"]["backlight"], Value::Null);
         assert_eq!(frame["tray"]["volumePercent"], Value::Null);
         assert_eq!(frame["current"]["backlight"], json!({ "status": "hint", "value": 42 }));
-        assert_eq!(frame["current"]["volumeNative"]["status"], "read-failed");
+        for field in ["volumeNative", "volumeMax", "muted"] {
+            assert_eq!(frame["current"][field], json!({ "status": "read-failed", "value": null }));
+        }
         assert_eq!(frame["current"]["pictureMode"]["status"], "DependencyUnknown");
         assert_eq!(frame["current"]["crosshairGate"], "NoContext");
     }

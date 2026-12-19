@@ -15,6 +15,8 @@ export type FixtureFrame = {
   current: null | {
     backlight: Reading<number>
     volumeNative: Reading<number>
+    volumeMax: Reading<number>
+    muted: Reading<boolean>
     hdr: Reading<boolean>
     source: Reading<string>
     pictureMode: { status: string; mode: number | null }
@@ -46,6 +48,11 @@ const statuses: Record<Reading<unknown>['status'], string> = {
 export function formatReading(reading: Reading<string | number | boolean>): string {
   const status = statuses[reading.status]
   return reading.value === null ? status : `${String(reading.value)}（${status}）`
+}
+
+export function formatSwitchReading(reading: Reading<boolean>): string {
+  const status = statuses[reading.status]
+  return reading.value === null ? status : `${reading.value ? '开' : '关'}（${status}）`
 }
 
 export const brightnessScenarios = ['ack-only', 'matching-readback', 'mismatched-readback'] as const

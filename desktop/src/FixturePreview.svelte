@@ -1,6 +1,6 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core'
-  import { brightnessScenarios, formatReading, replayFixture, scenarios, simulateBrightness } from './fixturePreview'
+  import { brightnessScenarios, formatReading, formatSwitchReading, replayFixture, scenarios, simulateBrightness } from './fixturePreview'
   import type { BrightnessReport, BrightnessScenario, FixtureReport, Scenario } from './fixturePreview'
 
   let { native }: { native: boolean } = $props()
@@ -74,9 +74,12 @@
         <div class="control-row"><span>信号源</span><output>{formatReading(frame.current.source)}</output></div>
         <div class="control-row"><span>背光</span><output>{formatReading(frame.current.backlight)}</output></div>
         <div class="control-row"><span>音量（原始档位）</span><output>{formatReading(frame.current.volumeNative)}</output></div>
-        <div class="control-row"><span>HDR</span><output>{formatReading(frame.current.hdr)}</output></div>
+        <div class="control-row"><span>音量上限（原始档位）</span><output>{formatReading(frame.current.volumeMax)}</output></div>
+        <div class="control-row"><span>静音</span><output>{formatSwitchReading(frame.current.muted)}</output></div>
+        <div class="control-row"><span>HDR</span><output>{formatSwitchReading(frame.current.hdr)}</output></div>
         <div class="control-row"><span>画质模式</span><output>{frame.current.pictureMode.mode ?? frame.current.pictureMode.status}</output></div>
         <div class="control-row"><span>音效数据</span><output>{frame.current.audioStatus}</output></div>
+        <div class="control-row"><span>游戏模式</span><output>{frame.current.gameMode === null ? '未知' : frame.current.gameMode ? '开' : '关'}</output></div>
         <div class="control-row"><span>准星可用性</span><output>{frame.current.crosshairGate}</output></div>
       {:else}
         <p>模拟连接已断开；已丢弃断开前发起的过期结果。</p>
