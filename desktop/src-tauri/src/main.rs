@@ -188,6 +188,11 @@ fn preview_fixture_brightness(scenario: String) -> Result<Value, String> {
     fixture_preview::brightness(&scenario)
 }
 
+#[tauri::command]
+fn preview_fixture_volume(scenario: String) -> Result<Value, String> {
+    fixture_preview::volume(&scenario)
+}
+
 // This state is distinct from the actual ADB session. No transport is reachable here.
 #[tauri::command]
 async fn offline_lab(request: Value, state: tauri::State<'_, Arc<Mutex<LabStore>>>) -> Result<Value, String> {
@@ -452,7 +457,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, target_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, preview_fixture_session, preview_fixture_brightness, load_desktop_preferences, save_desktop_preferences, offline_lab, plan_current_rule_event, preview_civil_rule_event, agent_selection_status, select_agent_candidate, cancel_agent_selection, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
+        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, target_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, preview_fixture_session, preview_fixture_brightness, preview_fixture_volume, load_desktop_preferences, save_desktop_preferences, offline_lab, plan_current_rule_event, preview_civil_rule_event, agent_selection_status, select_agent_candidate, cancel_agent_selection, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }

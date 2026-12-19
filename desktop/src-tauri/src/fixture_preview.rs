@@ -118,6 +118,33 @@ pub fn brightness(name: &str) -> Result<Value, String> {
     }))
 }
 
+pub fn volume(name: &str) -> Result<Value, String> {
+    let scenario = match name {
+        "ack-only" => Scenario::AckOnly,
+        "matching-readback" => Scenario::Confirmed,
+        "mismatched-readback" => Scenario::MismatchedValue,
+        "wrong-readback-id" => Scenario::ForeignReadback,
+        _ => return Err("不支持的虚构音量场景".into()),
+    };
+    let report = roundtrip::volume::run(scenario).map_err(|_| "虚构音量演练失败")?;
+    let status = match report.outcome {
+        Outcome::Ack(Progress::AwaitingObservation) => "awaiting-readback",
+        Outcome::Readback(Progress::Confirmed(Intent::Volume(_))) => "confirmed",
+        Outcome::Readback(Progress::Mismatch(Intent::Volume(_))) => "mismatched",
+        Outcome::Readback(Progress::Unverified) => "unverified",
+        _ => return Err("虚构音量演练结果异常".into()),
+    };
+    Ok(json!({
+        "fixtureOnly": true,
+        "scenario": name,
+        "baseline": report.baseline,
+        "requested": report.requested,
+        "afterAck": report.observed_after_ack,
+        "current": report.final_observed,
+        "status": status,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,6 +219,22 @@ mod tests {
         for name in ["", "ACK-ONLY", "ack-only ", "backlight.set", "48", "fixture.json"] {
             assert!(brightness(name).is_err(), "accepted {name:?}");
         }
+    }
+
+    #[test]
+    fn volume_projects_only_separate_correlated_readback() {
+        for (scenario, current, status) in [
+            ("ack-only", Some(26), "awaiting-readback"),
+            ("matching-readback", Some(48), "confirmed"),
+            ("mismatched-readback", Some(39), "mismatched"),
+            ("wrong-readback-id", None, "unverified"),
+        ] {
+            assert_eq!(volume(scenario).unwrap(), json!({
+                "fixtureOnly": true, "scenario": scenario, "baseline": 26,
+                "requested": 48, "afterAck": 26, "current": current, "status": status,
+            }));
+        }
+        assert!(volume("volume.set").is_err());
     }
 
     #[test]

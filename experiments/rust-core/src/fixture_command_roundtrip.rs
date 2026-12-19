@@ -185,3 +185,5 @@ pub fn run(scenario: Scenario) -> Result<Report, DrillError> {
     report.final_observed = reducer.view().backlight.observed;
     Ok(report)
 }
+
+pub mod volume;
