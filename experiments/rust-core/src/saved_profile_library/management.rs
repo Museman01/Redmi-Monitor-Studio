@@ -1,4 +1,4 @@
-//! Explicit preset edits and activation previews on supplied bytes only.
+//! Explicit in-memory preset edits, activation previews, and scoped file export.
 //!
 //! References: Python gpro_profile_store, gpro_profiles_cli,
 //! gpro_automation_view and gpro_profile_plan_cli at
@@ -9,7 +9,9 @@
 
 use std::{
     collections::{BTreeMap, HashSet},
-    fmt,
+    ffi::OsStr,
+    fmt, fs, io,
+    path::Path,
     sync::Arc,
 };
 
@@ -20,9 +22,10 @@ use super::{
     bounded_text, decode, parse_document, settings, DecodeError, Profile, SavedProfileLibrary,
     DATE_LIMIT, MAX_BYTES, PORTABLE,
 };
-use crate::{picture::DynamicRange, saved_profile_plan, Source};
+use crate::{local_file, picture::DynamicRange, saved_profile_plan, Source};
 
 const BASELINE_ID: &str = "__baseline__";
+const EXPORT_DRAFT_PREFIX: &str = ".gpro-library-";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditError {
@@ -72,6 +75,34 @@ impl std::error::Error for EditError {}
 impl From<DecodeError> for EditError {
     fn from(error: DecodeError) -> Self {
         Self::InvalidDocument(error)
+    }
+}
+
+/// Export either rejected the snapshot or could not publish the selected name.
+#[derive(Debug)]
+pub enum ExportError {
+    Snapshot(EditError),
+    InvalidDestination,
+    Io(io::Error),
+}
+
+impl fmt::Display for ExportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Snapshot(error) => write!(f, "{error}"),
+            Self::InvalidDestination => f.write_str("expected a new ordinary file directly inside the selected export directory"),
+            Self::Io(error) => write!(f, "could not publish preset library: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for ExportError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Snapshot(error) => Some(error),
+            Self::Io(error) => Some(error),
+            Self::InvalidDestination => None,
+        }
     }
 }
 
@@ -292,6 +323,62 @@ impl Editor {
         Ok(true)
     }
 
+    /// Publish the exact committed bytes at one explicitly selected new file.
+    ///
+    /// Both paths must be absolute, with native separators and no redundant
+    /// separators or dot components. A non-root scope cannot end with a
+    /// separator. The destination must be a direct child of the supplied,
+    /// already-existing ordinary directory; private staging names are reserved.
+    /// Symlinks/reparse
+    /// points and existing destination entries (including dangling links) are
+    /// refused. There is no default path, alternate name, or archive projection.
+    /// This full snapshot can contain local device state as well as presets.
+    ///
+    /// Use a trusted stationary directory (including its ancestors) not subject
+    /// to concurrent renames/replacement. Like the shared local-file writer,
+    /// this operation does not detect mounts or promise crash durability.
+    pub fn export_new(
+        &self,
+        expected: &Revision,
+        scope: &Path,
+        destination: &Path,
+    ) -> Result<(), ExportError> {
+        self.require_revision(expected).map_err(ExportError::Snapshot)?;
+        self.check_uniqueness().map_err(ExportError::Snapshot)?;
+        let filename = destination.file_name().ok_or(ExportError::InvalidDestination)?;
+        if !canonical_scope_spelling(scope)
+            || !local_file::is_explicit_local_path(destination.as_os_str())
+            || destination.parent().map(Path::as_os_str) != Some(scope.as_os_str())
+            || destination.as_os_str() != scope.join(filename).as_os_str()
+            || !ordinary_name(filename)
+            || filename.as_encoded_bytes().get(..EXPORT_DRAFT_PREFIX.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(EXPORT_DRAFT_PREFIX.as_bytes()))
+        {
+            return Err(ExportError::InvalidDestination);
+        }
+
+        // Inspect top-down, refusing even symlink/reparse aliases that would
+        // canonicalize back into the scope. Then use the selected spelling
+        // only (Windows canonicalization would introduce a device prefix).
+        let ancestors: Vec<_> = scope.ancestors().collect();
+        for parent in ancestors.into_iter().rev() {
+            let info = fs::symlink_metadata(parent).map_err(ExportError::Io)?;
+            if !info.is_dir() || info.file_type().is_symlink() {
+                return Err(ExportError::InvalidDestination);
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+                if info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    return Err(ExportError::InvalidDestination);
+                }
+            }
+        }
+        local_file::write_new(destination, self.bytes(), MAX_BYTES, EXPORT_DRAFT_PREFIX)
+            .map_err(ExportError::Io)
+    }
+
     /// Hypothetical application only. The baseline is an explicitly selected
     /// saved profile, not the current device or a guessed active baseline.
     /// This report cannot mark a preset active or authorize a later operation.
@@ -352,6 +439,57 @@ impl Editor {
         }
         Ok(name)
     }
+}
+
+// Validate the raw spelling before Path can normalize repeated separators
+// or interior "." components. Root is the only valid trailing separator;
+// Windows additionally requires an ordinary absolute drive path (not UNC,
+// verbatim, device namespace, root-relative, or drive-relative).
+fn canonical_scope_spelling(scope: &Path) -> bool {
+    let raw = scope.as_os_str().as_encoded_bytes();
+    #[cfg(windows)]
+    let prefix_len = match raw {
+        [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic() => 3,
+        _ => return false,
+    };
+    #[cfg(not(windows))]
+    let prefix_len = match raw {
+        [b'/', ..] => 1,
+        _ => return false,
+    };
+    let rest = &raw[prefix_len..];
+    #[cfg(windows)]
+    if rest.contains(&b'/') {
+        return false;
+    }
+    // Use ordinary_name on OS strings (not decoded path bytes), preserving
+    // non-Unicode native names while rejecting incompatible characters.
+    rest.is_empty()
+        || (rest.split(|&byte| byte == std::path::MAIN_SEPARATOR as u8)
+            .all(|part| !part.is_empty() && part != b"." && part != b"..")
+            && scope.components().all(|part| match part {
+                std::path::Component::Normal(name) => ordinary_name(name),
+                _ => true,
+            }))
+}
+
+// Refuse stream/device syntax, alternate separators, and trailing-dot/space
+// aliases across hosts rather than silently exporting under a different name.
+fn ordinary_name(name: &OsStr) -> bool {
+    let bytes = name.as_encoded_bytes();
+    if bytes.last().is_none_or(|b| matches!(b, b'.' | b' '))
+        || bytes.iter().any(|b| *b < 32 || b"\\/:*?\"<>|".contains(b))
+    {
+        return false;
+    }
+    let stem = name.to_string_lossy();
+    let stem = stem.split('.').next().unwrap_or("").trim_end_matches(' ').to_ascii_uppercase();
+    !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        && !["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix).is_some_and(|suffix| {
+                matches!(suffix, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+            })
+        })
 }
 
 fn trim(text: &str) -> &str {
