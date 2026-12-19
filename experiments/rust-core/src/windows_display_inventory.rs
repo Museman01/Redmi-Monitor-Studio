@@ -1,5 +1,6 @@
 //! Opt-in D04 snapshot boundary. No control, routing, or authorization.
 use std::time::{Duration, Instant};
+pub mod selected;
 
 pub const MAX_PATHS: usize = 64;
 const MAX_AGE: Duration = Duration::from_secs(1);

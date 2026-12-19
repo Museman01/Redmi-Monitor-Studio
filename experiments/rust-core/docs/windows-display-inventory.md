@@ -43,3 +43,32 @@ cargo check --locked --offline --lib --features windows-display-inventory --targ
 [name]: https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_target_device_name
 [target]: https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_path_target_info
 [flags]: https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_target_device_name_flags
+
+## Explicit interface correlation (typed ingress only)
+
+Microsoft documents the CCD [monitor interface path][name], an exact-path
+[SetupDiOpenDeviceInterfaceW][open-interface] lookup and
+[SetupDiGetDeviceInterfaceDetailW][details] for obtaining the exposing device
+node. They do not establish a documented raw binary EDID device-property
+contract for that exact device node. The separately documented
+[WMI raw EDID methods][wmi-edid] take a WMI monitor instance, and the examined
+contracts do not specify an exact CCD-interface-to-WMI-instance mapping. No
+native reader was added; do not guess a WMI instance name, registry value, or
+native numeric encoding. The locked windows-sys 0.61.2 bindings supply the
+SetupAPI signatures, not a provenance contract for the EDID bytes.
+
+The pure `selected` module accepts a caller's explicit target key and exact
+opaque CCD interface spelling. A trusted provider must independently bind its
+binary EDID observation to that interface and bracket it with complete CCD
+captures. Multiple unrelated, attributable paths are allowed with explicit
+selection; duplicates, competing aliases, unknown active paths, changes to
+the selected target, forced or unavailable targets, and stale/out-of-order
+data are refused. Captures are not atomic; a change and reversal between
+observations cannot be ruled out. Property and saved bytes independently pass
+the existing bounded EDID parser before comparing vendor/product only.
+Typed inputs are a provenance contract, not authentication or OS access.
+The existing native inventory, CLI and preview do not call this module.
+
+[open-interface]: https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupdiopendeviceinterfacew
+[details]: https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupdigetdeviceinterfacedetailw
+[wmi-edid]: https://learn.microsoft.com/en-us/windows/win32/wmicoreprov/wmimonitordescriptormethods
