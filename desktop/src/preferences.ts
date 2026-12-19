@@ -89,6 +89,7 @@ export function loadPreferences(): { value: Preferences; warning: string } {
     lastVerifiedRaw = raw
     return { value, warning: '' }
   } catch {
+    lastVerifiedRaw = null
     try{
       const backup=localStorage.getItem(backupKey)
       if(backup!==null)return {value:parsePreferences(backup),warning:'已恢复上一次有效配置。'}

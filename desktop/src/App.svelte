@@ -83,13 +83,34 @@
     window.addEventListener('pagehide', flushPreferences)
     document.addEventListener('visibilitychange', hidden)
     const networkChanged=()=>{if(native)void reconcileConnection(true)}
+    const onKeydown = (event: KeyboardEvent) => {
+      if (event.isComposing) return
+      const target = event.target as HTMLElement | null
+      const editable = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
+      if (event.key === 'Escape') {
+        if (feedbackMessage) clearFeedback()
+        if (backupMessage) backupMessage = ''
+        if (presetError) presetError = ''
+        return
+      }
+      if (!editable && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key >= '1' && event.key <= '7') {
+        const targetPage = pages[Number(event.key) - 1]?.[0]
+        if (targetPage) {
+          event.preventDefault()
+          page = targetPage
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeydown)
     window.addEventListener('online',networkChanged)
     window.addEventListener('offline',networkChanged)
     return () => {
+      window.removeEventListener('keydown', onKeydown)
       window.removeEventListener('pagehide', flushPreferences)
       document.removeEventListener('visibilitychange', hidden)
       window.removeEventListener('online',networkChanged)
       window.removeEventListener('offline',networkChanged)
+      clearFeedback()
     }
   })
   let address = $state('')
@@ -130,23 +151,33 @@
   const brightnessPresets: readonly [string, number][] = [['夜间', 25], ['办公', 45], ['日间', 75]]
   let previousPicture = $state<ReturnType<typeof picture> | null>(null)
   let feedbackMessage = $state('')
+  let feedbackTimer: number | undefined
+  function clearFeedback() {
+    feedbackMessage = ''
+    if (feedbackTimer !== undefined) { window.clearTimeout(feedbackTimer); feedbackTimer = undefined }
+  }
+  function setFeedback(text: string) {
+    feedbackMessage = text
+    if (feedbackTimer !== undefined) window.clearTimeout(feedbackTimer)
+    feedbackTimer = window.setTimeout(() => { feedbackMessage = ''; feedbackTimer = undefined }, 6000)
+  }
   function preset(name: string) {
     const match = allPresets.find(p => p.name === name)
     if (!match) return
     previousPicture = picture(device)
     Object.assign(device, match.picture)
-    feedbackMessage = '已应用“' + name + '”预设。'
+    setFeedback('已应用“' + name + '”预设。')
   }
   function undoPicture() {
     if (!previousPicture) return
     Object.assign(device, previousPicture)
     previousPicture = null
-    feedbackMessage = '已撤销上一次画质变更。'
+    setFeedback('已撤销上一次画质变更。')
   }
   function resetDemo() {
     previousPicture = picture(device)
     device = { ...initial }
-    feedbackMessage = '已重置模拟设置。'
+    setFeedback('已重置模拟设置。')
   }
   function stepRange(event: KeyboardEvent, current: number, min: number, max: number, apply: (v: number) => void) {
     if (!event.shiftKey) return
@@ -369,8 +400,11 @@
             <div class="connect-row"><input id="address" placeholder="192.168.2.100:5555" bind:value={address} oninput={invalidate} disabled={busy}/><button class="primary" type="submit" disabled={!native || busy || !address.trim()}>{busy ? '正在连接…' : connection?'重新连接':'连接'}</button></div>
           </form>
           {#await import('./AgentConnection.svelte')}
+            <p class="hint">正在加载 Agent 模块…</p>
           {:then module}
             <module.default supported={native}/>
+          {:catch}
+            <p class="error" role="alert">无法加载 Agent 连接模块。</p>
           {/await}
           <details class="extra"><summary>连接选项</summary><label class="mode-switch"><input type="checkbox" class="toggle" bind:checked={retryConnection} disabled={busy||!native}/> 连接失败时重试</label></details>
           {#if connection}<button style="margin-top:12px" disabled={busy} onclick={disconnectDevice}>断开连接</button>{/if}
@@ -467,7 +501,7 @@
         </div>
         <h2 class="section-title">画质预设</h2>
         <div class="preset-list">{#each allPresets as p}<button class:selected={selectedPreset === p.name} onclick={() => preset(p.name)}>{p.name}</button>{/each}</div>
-        {#if feedbackMessage}<p class="hint" role="status">{feedbackMessage}{#if previousPicture} <button type="button" class="link-btn" onclick={undoPicture}>撤销</button>{/if}</p>{/if}
+        {#if feedbackMessage}<p class="hint" role="status">{feedbackMessage}{#if previousPicture} <button type="button" class="link-btn" onclick={undoPicture}>撤销</button>{/if} <button type="button" class="link-btn" aria-label="关闭提示" onclick={clearFeedback}>关闭</button></p>{/if}
       {:else if page === 'display'}
         <section class="panel controls">
           <div class="panel-heading"><div><h2>图像</h2></div></div>
@@ -524,7 +558,7 @@
           {/if}
         </details>
       {:else}
-        <section class="panel controls"><div class="panel-heading"><div><h2>外观</h2></div></div><div class="control-row"><label for="theme">主题</label><select id="theme" bind:value={theme}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div><div class="control-row"><label for="effects">视觉效果</label><select id="effects" bind:value={effects}><option value="glass">透明与动画（默认）</option><option value="lite">关闭模糊与动画</option></select></div>{#if demo}<div class="control-row"><span>重置模拟设置</span><button onclick={resetDemo}>重置</button></div>{#if feedbackMessage}<p class="hint" role="status">{feedbackMessage}{#if previousPicture} <button type="button" class="link-btn" onclick={undoPicture}>撤销</button>{/if}</p>{/if}{/if}</section>
+        <section class="panel controls"><div class="panel-heading"><div><h2>外观</h2></div></div><div class="control-row"><label for="theme">主题</label><select id="theme" bind:value={theme}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div><div class="control-row"><label for="effects">视觉效果</label><select id="effects" bind:value={effects}><option value="glass">透明与动画（默认）</option><option value="lite">关闭模糊与动画</option></select></div>{#if demo}<div class="control-row"><span>重置模拟设置</span><button onclick={resetDemo}>重置</button></div>{#if feedbackMessage}<p class="hint" role="status">{feedbackMessage}{#if previousPicture} <button type="button" class="link-btn" onclick={undoPicture}>撤销</button>{/if} <button type="button" class="link-btn" aria-label="关闭提示" onclick={clearFeedback}>关闭</button></p>{/if}{/if}</section>
         <section class="panel">
           <div class="panel-heading"><div><h2>本地配置</h2></div></div>
           <button onclick={exportBackup}>导出配置</button>
