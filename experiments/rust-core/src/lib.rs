@@ -4,6 +4,7 @@ pub mod control;
 pub mod response;
 pub mod saved_rule_day;
 pub mod saved_profile_library;
+pub mod saved_profile_plan;
 pub mod session;
 pub mod adb;
 pub mod agent_apk;
