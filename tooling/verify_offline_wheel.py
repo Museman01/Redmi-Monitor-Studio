@@ -203,6 +203,17 @@ plan = local_command(["profile-plan", "--file", str(restored), "--profile", "p1"
 if (plan.get("hardware_verified") is not False or plan.get("simulation_only") is not True
         or "pictureMode" not in plan["ordered_fields"] or "backlight" not in plan["skipped_fields"]):
     raise SystemExit("installed saved-profile plan did not preserve fixture scope")
+before_plan_diff = restored.read_bytes()
+plan_diff = local_command(["profile-plan", "--file", str(restored), "--from-profile", "p1",
+                           "--profile", "p2", "--source", "dp", "--signal", "sdr"])
+plan_changes = [row for row in plan_diff["field_comparisons"] if row["status"] == "changed"]
+if (plan_diff.get("comparison_basis") != "saved_values_only_not_a_write_filter"
+        or [row["field"] for row in plan_diff["field_comparisons"]] != plan_diff["ordered_fields"]
+        or plan_changes != [
+            {"field": "lightSensor", "status": "changed", "saved_baseline": False, "saved_target": True},
+            {"field": "brightness", "status": "changed", "saved_baseline": 40, "saved_target": 31},
+        ] or restored.read_bytes() != before_plan_diff):
+    raise SystemExit("installed profile plan comparison lost order, values, or local file integrity")
 before_remove_preview = restored.read_bytes()
 removal = local_command(restored_header + ["preview-remove", "p1"])
 if (removal.get("dry_run") is not True or removal["remove_rule_ids"] != ["r1"]
@@ -293,6 +304,54 @@ if (audit["comparison"] != "mismatch" or audit["physical_acceptance_verified"] i
         {"volume": "mismatch", "muted": "pass", "backlight": "unknown"}
         or recorded.read_bytes() != recorded_raw or manual.read_bytes() != manual_raw):
     raise SystemExit("installed evidence comparison misreported values or changed its inputs")
+from functools import partial
+from unittest.mock import patch
+from redmi_monitor import gpro_inspect
+from redmi_monitor.gpro_demo import _OfflineAgent
+from redmi_monitor.gpro_refresh import MonitorRefresher
+from redmi_monitor.gprocopilot import AgentClient
+
+requests, peers = [], []
+fixture_id, fixture_token, fixture_host = "ab" * 16, "de" * 32, "192.168.2.15"
+
+class PackagePeer(_OfflineAgent):
+    def write(self, frame):
+        doc = json.loads(frame)
+        if doc["t"] == "req":
+            requests.append(doc["cmd"])
+        super().write(frame)
+
+def make_paired_reader(host, port, credentials):
+    if (host, port, credentials.device_id) != (fixture_host, 39876, fixture_id):
+        raise AssertionError("fixture inspector changed the explicitly selected target")
+    async def connect(host, port, *, limit):
+        fixture = PackagePeer(credentials)
+        peers.append(fixture)
+        return await fixture.open_connection("offline.invalid", 1, limit=limit)
+    return MonitorRefresher(AgentClient(host, port, credentials, connector=connect))
+
+with patch.object(gpro_inspect, "main", partial(gpro_inspect.main,
+                  prompt_token=lambda _: fixture_token, make_refresher=make_paired_reader)), patch(
+        "asyncio.open_connection", side_effect=AssertionError("installed inspector must stay in memory")):
+    report = local_command(["inspect", "--host", fixture_host, "--device-id", fixture_id,
+                            "--evidence", "audio"])
+serial = json.dumps(report)
+if (set(report) != {"format_version", "scope", "observed_at_utc", "comparison", "fields"}
+        or report["scope"] != "audio" or report["format_version"] != 1
+        or any(secret in serial for secret in (fixture_host, fixture_id, fixture_token))
+        or requests != ["state", "soundEffectGet"] or len(peers) != 1 or not peers[0].is_closing()):
+    raise SystemExit("installed fixture inspector misreported scope, output or session closure")
+observation = {row["field"]: row["observed"] for row in report["fields"]}
+if observation.get("volume") != 42 or observation.get("muted") is not False or "sound_mode" in observation:
+    raise SystemExit("installed fixture inspector did not preserve allowed readback")
+paired_file = Path.cwd() / "fixture-inspector-report.json"
+paired_expected = Path.cwd() / "fixture-inspector-expected.json"
+paired_file.write_text(serial, encoding="utf-8")
+paired_expected.write_text(json.dumps({"volume": 42, "muted": False}), encoding="utf-8")
+paired_comparison = local_command(["compare-read", "--report", str(paired_file), "--expected", str(paired_expected)])
+if (paired_comparison["comparison"] != "pass" or paired_comparison["physical_acceptance_verified"] is not False
+        or paired_file.read_text(encoding="utf-8") != serial):
+    raise SystemExit("packaged inspector report could not be compared without changing its source")
 if local_command(pref_header + ["set", "--theme", "dark"])["theme"] != "dark":
     raise SystemExit("failed saving an installed preference")
 if local_command(pref_header + ["show"])["theme"] != "dark":
@@ -307,11 +366,13 @@ print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": 
                   "installed_local_view": True, "installed_rule_priority": True,
                   "installed_profile_setting_edit": True,
                   "installed_profile_batch_edit": True, "installed_shortcut_draft": True,
-                  "installed_saved_profile_plan": True, "installed_remove_preview": True,
+                  "installed_saved_profile_plan": True, "installed_saved_profile_plan_diff": True,
+                  "installed_remove_preview": True,
                   "installed_rule_explanation": True, "installed_local_update_check": True,
                   "installed_local_curve_reset": True, "installed_local_curve_sample": True,
                   "installed_local_profile_merge": True, "installed_evidence_comparison": True,
-                  "installed_log_summary": True, "installed_edit_rule": True}))
+                  "installed_log_summary": True, "installed_edit_rule": True,
+                  "installed_inspector_fixture_report": True}))
 """
 
 
