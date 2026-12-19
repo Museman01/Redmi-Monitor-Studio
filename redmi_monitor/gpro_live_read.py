@@ -108,6 +108,12 @@ def display_observation(field: str, value: object) -> tuple[str, str]:
         return "氛围灯照明色温", f"{TEMPERATURE_K[value]} K"
     if field == "light_color_value" and type(value) is int and 0 <= value < len(COLOR_LABELS):
         return "氛围灯纯色", COLOR_LABELS[value]
+    if field == "volume_max" and type(value) is int:
+        return "设备音量上限（Agent 回读，非音量百分比）", str(value)
+    if field == "xiaomi_backlight" and type(value) is int:
+        return "小米背光镜像（Agent 设置读数）", str(value)
+    if field == "backlight_mirror_status" and type(value) is str:
+        return "背光设置对照（非实测亮度）", {"match": "一致", "mismatch": "不一致", "unknown": "未能比对"}.get(value, "未知")
     if field == "signal_is_hdr" and type(value) is bool:
         return "输入信号（Agent 回读）", "HDR" if value else "SDR"
     if field == "mode320hz" and type(value) is bool:

@@ -83,7 +83,7 @@ _GAME_FIELDS = (
 _LIGHT_FIELDS = (F.LIGHT_MODE, F.LIGHT_ILLUMINATION, F.LIGHT_COLOR_TEMP, F.LIGHT_COLOR_VALUE)
 _SOURCE_FIELDS = frozenset((*_PICTURE_FIELDS, *_GAME_FIELDS,
                             F.SIGNAL_IS_HDR, F.IS_DESKTOP_SOURCE))
-_DEVICE_STATE_FIELDS = (F.VOLUME, F.MUTED, F.BACKLIGHT)
+_DEVICE_STATE_FIELDS = (F.VOLUME, F.MUTED, F.BACKLIGHT, F.VOLUME_MAX, F.STATE_BACKLIGHT, F.XIAOMI_BACKLIGHT)
 _AUDIO_FIELDS = (
     F.SOUND_MODE, F.AUDIO_OUTPUT_DEVICE, F.DAP_SURROUND, F.DAP_DIALOGUE_ENHANCE,
     F.DAP_BASS_ENHANCE, F.EQ_BAND120, F.EQ_BAND500, F.EQ_BAND1500,
@@ -297,6 +297,7 @@ class MonitorRefresher:
                 if not desktop:
                     decoded_state.pop(F.IS_DESKTOP_SOURCE, None)
                 updates.update(decoded_state)
+                updates.update(MonitorCodec.decode_state_diagnostics(state))
 
         if scope is RefreshScope.AUDIO and caps.sound_effect:
             sound = await optional("sound_effect", session.read_sound_effect)

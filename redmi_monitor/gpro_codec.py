@@ -43,6 +43,9 @@ class MonitorField(str, Enum):
     BLACK_STRETCH = "black_stretch"
     HDMI_RGB_RANGE = "hdmi_rgb_range"
     VOLUME = "volume"
+    VOLUME_MAX = "volume_max"
+    STATE_BACKLIGHT = "state_backlight"
+    XIAOMI_BACKLIGHT = "xiaomi_backlight"
     MUTED = "muted"
     SOUND_MODE = "sound_mode"
     AUDIO_OUTPUT_DEVICE = "audio_output_device"
@@ -240,6 +243,10 @@ class MonitorSnapshot:
     light_illumination: int | None = None
     light_color_temp: int | None = None
     light_color_value: int | None = None
+
+    volume_max: int | None = None
+    state_backlight: int | None = None
+    xiaomi_backlight: int | None = None
 
     def __getitem__(self, field: MonitorField) -> MonitorValue | None:
         return getattr(self, field.value)
@@ -478,6 +485,19 @@ class MonitorCodec:
             (F.MUTED, state.muted if type(state.muted) is bool else None),
             (F.BACKLIGHT, _backlight(state.backlight) if type(state.backlight) is int else None),
             (F.IS_DESKTOP_SOURCE, state.desktop_active if type(state.desktop_active) is bool else None),
+        ) if value is not None}
+
+    @staticmethod
+    def decode_state_diagnostics(state: DeviceState) -> Updates:
+        """Keep supplemental Agent.state values apart from canonical fields."""
+        native_max = state.volume_max
+        if (type(native_max) is not int or not 1 <= native_max <= 100
+                or (type(state.volume) is int and not 0 <= state.volume <= native_max)):
+            native_max = None
+        return {field: value for field, value in (
+            (F.VOLUME_MAX, native_max),
+            (F.STATE_BACKLIGHT, _backlight(state.backlight) if type(state.backlight) is int else None),
+            (F.XIAOMI_BACKLIGHT, _backlight(state.xiaomi_backlight) if type(state.xiaomi_backlight) is int else None),
         ) if value is not None}
 
     @staticmethod

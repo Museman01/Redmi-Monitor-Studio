@@ -59,3 +59,9 @@ The Ambient Light page shows the monitor's operator brightness levels 1–15.
 V1 comparison files still use the original Agent value 0–14; subtract one
 from a separately observed level if recording it as an expected value.
 Unavailable or out-of-range dependent values are not shown or inferred.
+
+Overview and Audio can show the native volume scale's reported maximum, not
+a percentage. Overview can compare the two backlight settings from the same
+Agent state response; matching values are not proof of actual screen brightness.
+If either side is unavailable, it does not substitute a value from a different
+read. These diagnostics are not included in the v1 evidence report.
