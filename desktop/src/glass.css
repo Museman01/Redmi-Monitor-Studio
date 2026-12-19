@@ -14,6 +14,7 @@
   --ease: cubic-bezier(.2,.75,.25,1);
   --duration: 160ms;
   background: var(--canvas);
+  scrollbar-color: var(--rim) transparent;
 }
 .shell[data-theme="dark"] {
   --material: rgba(37,44,57,.86);
@@ -50,7 +51,7 @@
 .hero { border-radius: 24px; background: linear-gradient(125deg, var(--material-strong), var(--material)); }
 .hero-info { min-width: 0; }
 .mark { border-radius: 12px; border-color: var(--rim); background: var(--material-strong); box-shadow: inset 0 1px 0 var(--sheen); }
-.toolbar { border-bottom: 0; }
+.toolbar { border-bottom: 0; position: sticky; top: 0; z-index: 4; background: color-mix(in srgb, var(--base) 88%, transparent); }
 .toolbar-right { gap: 8px; padding: 4px 9px; border: 1px solid var(--rim); border-radius: 999px; background: var(--material-strong); box-shadow: inset 0 1px 0 var(--sheen); }
 @supports (backdrop-filter: blur(8px)) {
   .shell[data-effects="glass"] .toolbar-right { background: var(--material); backdrop-filter: blur(8px) saturate(1.12); }
@@ -83,6 +84,7 @@ input[type=range]::-webkit-slider-thumb {
   box-shadow: 0 2px 4px var(--depth), inset 0 1px 0 var(--sheen);
   transition: transform var(--duration) var(--ease);
 }
+input[type=range]:hover:not(:disabled)::-webkit-slider-thumb { border-color: var(--accent); }
 input[type=range]:active::-webkit-slider-thumb { transform: scale(1.12); }
 input[type=range]::-moz-range-track { height: 6px; background: var(--track); border-radius: 999px; }
 input[type=range]::-moz-range-progress { height: 6px; background: var(--accent); border-radius: 999px; }
@@ -108,6 +110,7 @@ input[type=checkbox].toggle {
   backdrop-filter: none; box-shadow: none;
 }
 .shell[data-effects="lite"] .hero { background: var(--panel); }
+.shell[data-effects="lite"] .toolbar { background: var(--base); }
 .shell[data-effects="lite"] button:active:not(:disabled),
 .shell[data-effects="lite"] select:active:not(:disabled),
 .shell[data-effects="lite"] .toggle:active:not(:disabled) { transform: none; background: var(--active); }
@@ -130,3 +133,7 @@ input[type=checkbox].toggle {
 .shell[data-visible="false"] { --duration:0ms; }
 .shell[data-visible="false"] .toolbar-right { backdrop-filter:none !important; }
 .shell[data-visible="false"] *, .shell[data-visible="false"] *::before, .shell[data-visible="false"] *::after { transition:none !important; animation:none !important; }
+
+/* CSS-variable-driven static monitor preview feedback (no JS animation loop or extra blur). */
+.monitor-screen { opacity: var(--screen-level, 1); }
+.monitor-art[data-hdr="on"] .monitor-bezel { stroke: var(--accent); stroke-opacity: .6; stroke-width: 1.5; }

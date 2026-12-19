@@ -78,12 +78,18 @@ export function parsePreferences(text: string): Preferences {
     presets
   }
 }
+let lastVerifiedRaw: string | null = null
+
 export function loadPreferences(): { value: Preferences; warning: string } {
   if (offlinePreview) return { value: defaults(), warning: '' }
   try {
     const raw = localStorage.getItem(storageKey)
-    return { value: raw === null ? defaults() : parsePreferences(raw), warning: '' }
+    if (raw === null) return { value: defaults(), warning: '' }
+    const value = parsePreferences(raw)
+    lastVerifiedRaw = raw
+    return { value, warning: '' }
   } catch {
+    lastVerifiedRaw = null
     try{
       const backup=localStorage.getItem(backupKey)
       if(backup!==null)return {value:parsePreferences(backup),warning:'已恢复上一次有效配置。'}
@@ -96,9 +102,12 @@ export function savePreferences(serialized: string): void {
   const previous=localStorage.getItem(storageKey)
   if(previous===serialized)return
   if(previous!==null){
-    let valid=false
-    try{parsePreferences(previous);valid=true}catch{}
+    let valid=previous===lastVerifiedRaw
+    if(!valid){
+      try{parsePreferences(previous);valid=true}catch{}
+    }
     if(valid)localStorage.setItem(backupKey,previous)
   }
   localStorage.setItem(storageKey, serialized)
+  lastVerifiedRaw = serialized
 }
