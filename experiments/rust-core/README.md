@@ -154,3 +154,30 @@ component, checks file identity and size/mtime around the read, and does not
 detect network mounts or symlinks in ancestor directories. Only the canonical
 `--file` spelling is supported (including `--file=PATH`); usage and I/O errors
 are generic and do not echo user input.
+
+### Offline display control catalog (D06 slice)
+
+`display_catalog::project` models the pinned GProCopilot v1.0.6 DisplayView
+and ControlOptionCatalog for picture modes, brightness/contrast/backlight,
+local dimming, HDR tone mapping, color temperature/gamut/RGB, and picture
+detail controls. Catalog labels/order are presentation rules, not proof of
+hardware support. Options and slider bounds intersect the caller's negotiated
+capabilities; missing capabilities, unresolved dependencies, inactive controls,
+empty domains, and missing or out-of-domain readbacks stay distinct. Hidden
+scenes can retain their display label without becoming selectable.
+
+An explicitly observed signal takes precedence over the preset, as in the
+pinned Python snapshot. With neither a signal nor a recognized Python scene,
+this projection leaves HDR unresolved instead of displaying SDR by default;
+upstream scene labels alone (e.g. 44) do not prove the signal. Inputs must all
+come from the same already-scoped observation. Writability is metadata only.
+No UI, hardware verification, gamma, USB-C, automations, or transport is
+implemented by this module.
+
+Dependency inference requires a recognized readback consistent with the
+parent's negotiated capability. Explicit observed HDR still wins over preset
+inference, and out-of-domain scene labels remain display-only when the mode
+domain is otherwise available. The pinned decoder's hidden color IDs 4/5 are
+known non-custom readings, not new selectable options. Missing parent support,
+contradictory evidence, and unknown IDs do not activate dependent controls.
+The caller must omit stale observations; this pure function cannot date them.
