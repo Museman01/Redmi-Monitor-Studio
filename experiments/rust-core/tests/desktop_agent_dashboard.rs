@@ -705,3 +705,26 @@ fn source_control_observes_external_input_only_after_the_ack_and_settle_barrier(
     assert_eq!(sent.len(), 7);
     assert_eq!(sent[3], json!({"t":"req","id":4,"cmd":"source.switch","p":{"input":23}}));
 }
+
+#[test]
+fn dashboard_picture_levels_read_is_fixed_and_never_guesses_missing_values() {
+    use redmi_wire_core::desktop_agent_dashboard::{
+        owner::SelectionOwner,
+        worker::{ReadWorker, Worker},
+    };
+    let rig = Rig::new(br#"{"t":"res","id":1,"ok":true,"b":{"picture_brightness":"0","picture_contrast":70,"picture_saturation":"101","picture_sharpness":false}}
+"#);
+    let owner = SelectionOwner::default();
+    owner.replace_catalog(1, Some(vec![rig.selected])).unwrap();
+    let picked = owner.select(1, owner.status().unwrap().generation, 0).unwrap();
+    let mut worker = Worker::new(with_exact_clock(&rig.clock).unwrap(), rig.store, rig.provider);
+    assert!(worker.read_picture(&owner, 1, picked.generation).is_err());
+    assert!(rig.trace.requests.borrow().is_empty());
+    worker.connect(&owner, 1, picked.generation).unwrap();
+    let picture = worker.read_picture(&owner, 1, picked.generation).unwrap().levels;
+    assert_eq!((picture.brightness, picture.contrast, picture.saturation, picture.sharpness), (Some(0), Some(70), None, None));
+    assert_eq!(*rig.trace.requests.borrow(), vec![json!({"t":"req","id":1,"cmd":"setting.getBatch","p":{"keys":["picture_brightness","picture_contrast","picture_saturation","picture_sharpness"],"ns":"global"}})]);
+    owner.cancel(1, picked.generation).unwrap();
+    assert!(worker.read_picture(&owner, 1, picked.generation).is_err());
+    assert_eq!(rig.trace.requests.borrow().len(), 1);
+}

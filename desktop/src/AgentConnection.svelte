@@ -17,6 +17,8 @@
     muted: boolean | null; signalHdr: boolean | null; activeInput: ActiveInput | null
   }
   let observation = $state<AgentObservation | null>(null)
+  type PictureLevels = { brightness: number | null; contrast: number | null; saturation: number | null; sharpness: number | null }
+  let picture = $state<PictureLevels | null>(null)
   let chosen = $state('')
   let busy = $state(false)
   let error = $state('')
@@ -35,6 +37,7 @@
     if (action !== 'status' && (!snapshot || (action === 'select' && id === undefined))) return
     busy = true
     observation = null
+    picture = null
     error = ''
     try {
       const raw = action === 'status' ? await invoke<unknown>('agent_selection_status') :
@@ -72,13 +75,24 @@
       || (v.volume !== null && v.volumeMax !== null && v.volume > v.volumeMax)) return null
     return {backlight: v.backlight, volume: v.volume, volumeMax: v.volumeMax, muted: v.muted, signalHdr: v.signalHdr, activeInput: v.activeInput}
   }
-  async function operate(kind: 'connect' | 'read') {
+  function decodePicture(raw: unknown, expected: AgentSelectionStatus): PictureLevels | null {
+    if (!raw || typeof raw !== 'object') return null
+    const v = raw as Record<string, unknown>
+    if (v.revision !== expected.revision || v.generation !== expected.generation || v.selectedId !== expected.selectedId
+      || !v.levels || typeof v.levels !== 'object') return null
+    const levels = v.levels as Record<string, unknown>
+    const {brightness, contrast, saturation, sharpness} = levels
+    if (!readNumber(brightness, 0) || !readNumber(contrast, 0) || !readNumber(saturation, 0) || !readNumber(sharpness, 0)) return null
+    return {brightness, contrast, saturation, sharpness}
+  }
+  async function operate(kind: 'connect' | 'read' | 'picture') {
     const snapshot = selection
     if (!supported || busy || !snapshot || snapshot.selectedId === null
       || snapshot.phase !== (kind === 'connect' ? 'pending' : 'provider_verified')) return
     const request = ++ticket
     busy = true
-    observation = null
+    if (kind === 'connect' || kind === 'read') observation = null
+    if (kind === 'connect' || kind === 'picture') picture = null
     error = ''
     const stamp = {revision: snapshot.revision, generation: snapshot.generation}
     try {
@@ -93,19 +107,24 @@
         watermark = updated
         selection = updated
       } else {
-        const value = decodeRead(await invoke<unknown>('refresh_agent_dashboard', stamp), snapshot)
+        const raw = await invoke<unknown>(kind === 'picture' ? 'read_agent_picture' : 'refresh_agent_dashboard', stamp)
         if (request !== ticket) return
-        if (!value) throw Error('invalid observation')
+        const levels = kind === 'picture' ? decodePicture(raw, snapshot) : null
+        const value = kind === 'read' ? decodeRead(raw, snapshot) : null
+        if (!value && !levels) throw Error('invalid observation')
         const current = parseAgentSelectionStatus(await invoke<unknown>('agent_selection_status'))
         if (request !== ticket) return
         if (!current || !acceptsAgentSelectionStatus('status', snapshot, current)
           || current.revision !== snapshot.revision || current.generation !== snapshot.generation
           || current.phase !== 'provider_verified' || current.selectedId !== snapshot.selectedId) throw Error('selection changed')
-        observation = value
+        if (kind === 'picture') picture = levels
+        else observation = value
       }
     } catch {
       if (request !== ticket) return
       selection = null
+      observation = null
+      picture = null
       chosen = ''
       error = kind === 'connect' ? '未能连接，请重新查看状态。' : '未取得当前读取结果，请重新查看状态。'
     } finally { if (request === ticket) busy = false }
@@ -132,7 +151,10 @@
         </select>
         <button disabled={busy || chosen === ''} onclick={() => act('select')}>选择 Agent 目标</button>
         {#if selection.phase === 'pending'}<button disabled={busy} onclick={() => operate('connect')}>连接所选 Agent</button>{/if}
-        {#if selection.phase === 'provider_verified'}<button disabled={busy} onclick={() => operate('read')}>读取 Agent 状态</button>{/if}
+        {#if selection.phase === 'provider_verified'}
+          <button disabled={busy} onclick={() => operate('read')}>读取 Agent 状态</button>
+          <button disabled={busy} onclick={() => operate('picture')}>读取图像参数</button>
+        {/if}
         {#if selection.selectedId !== null}<button disabled={busy} onclick={() => act('cancel')}>取消 Agent 选择</button>{/if}
       {/if}
     {/if}
@@ -143,6 +165,13 @@
       <div class="control-row"><span>静音</span><output>{switchLabel(observation.muted)}</output></div>
       <div class="control-row"><span>当前输入</span><output>{observation.activeInput === null ? '未知' : inputs[observation.activeInput]}</output></div>
       <div class="control-row"><span>信号 HDR</span><output>{switchLabel(observation.signalHdr)}</output></div>
+    {/if}
+    {#if picture}
+      <p class="hint">图像亮度与背光是不同的设置。未返回的参数显示为未知。</p>
+      <div class="control-row"><span>图像亮度</span><output>{picture.brightness ?? '未知'}</output></div>
+      <div class="control-row"><span>对比度</span><output>{picture.contrast ?? '未知'}</output></div>
+      <div class="control-row"><span>饱和度</span><output>{picture.saturation ?? '未知'}</output></div>
+      <div class="control-row"><span>锐度</span><output>{picture.sharpness ?? '未知'}</output></div>
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   {/if}

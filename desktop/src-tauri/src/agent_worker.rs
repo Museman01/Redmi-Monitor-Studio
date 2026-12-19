@@ -7,7 +7,7 @@ use redmi_wire_core::{
     desktop_agent_dashboard::{
         owner::{SelectionOwner, Status},
         with_exact_clock,
-        worker::{thread::Mailbox, ReadSnapshot, Worker},
+        worker::{thread::Mailbox, PictureSnapshot, ReadSnapshot, Worker},
     },
 };
 use std::io;
@@ -51,6 +51,10 @@ impl AgentWorker {
 
     pub fn read(&self, revision: u64, generation: u64) -> Result<ReadSnapshot, String> {
         self.mailbox()?.read(revision, generation).map_err(|_| "Agent 状态未取得或选择已失效".into())
+    }
+
+    pub fn read_picture(&self, revision: u64, generation: u64) -> Result<PictureSnapshot, String> {
+        self.mailbox()?.read_picture(revision, generation).map_err(|_| "Agent 图像设置未取得或选择已失效".into())
     }
 
     pub fn notify_retire(&self) {
