@@ -148,6 +148,10 @@ impl OperationBudget<'_> {
 /// avoid late dispatch, and fail if unsupported. The wrapper cannot preempt
 /// blocking calls or turn relative socket options into that guarantee.
 pub trait ExactDeadlineDriver {
+    /// An independently qualified transport can opt in. This is not a user
+    /// grant, and the bridge still requires a separate per-operation check.
+    fn write_transport_supported(&self) -> bool { false }
+
     fn read_before(&mut self, buf: &mut [u8], budget: &OperationBudget<'_>) -> io::Result<usize>;
     fn write_before(&mut self, buf: &[u8], budget: &OperationBudget<'_>) -> io::Result<usize>;
     fn flush_before(&mut self, budget: &OperationBudget<'_>) -> io::Result<()>;
@@ -239,6 +243,17 @@ impl<D: ExactDeadlineDriver> AuthenticatedChannel for ExactDeadlineChannel<D> {
         deadline: u64,
     ) -> Result<(), ProviderError> {
         self.channel.send_ordinary(request, deadline)
+    }
+
+    fn send_control(
+        &mut self,
+        request: crate::agent_trusted_session::ControlRequest<'_>,
+        deadline: u64,
+    ) -> Result<(), ProviderError> {
+        if !self.channel.0.0.get_ref().stream.driver.write_transport_supported() {
+            return Err(ProviderError::Unavailable);
+        }
+        self.channel.send_prepared_control(request, deadline)
     }
 
     fn prepare_ordinary_read(&mut self, floor: u64, deadline: u64) -> Result<(), ProviderError> {

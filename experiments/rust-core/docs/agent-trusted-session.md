@@ -21,8 +21,8 @@ one injected monotonic clock throughout but cannot interrupt a blocking
 provider.
 
 Ordinary ping, state, video information and sound effects plus the one fixed
-global last-input key are available. There are no writes, arbitrary keys or
-subscriptions. Advanced video and audio reads require explicit advertised
+global last-input key are available. The renderer has no Agent write route;
+arbitrary keys and subscriptions are not exposed. Advanced video and audio reads require explicit advertised
 capability. The desktop distinguishes a saved input hint from active input
 by checking desktop status before and after the setting lookup. A supplied non-object caps value is rejected.
 The bounded inbound decoder handles LF/CRLF and propagates matched payloads
@@ -56,6 +56,15 @@ Manager handle to stay on its owning thread and preserves the full endpoint
 plus device ID for each lookup, without translating it to an ID-only lookup.
 The default app still starts with no external provider and an empty catalog.
 An installed client key is not peer verification or write authorization.
+
+The backend-only settings transaction supports backlight, native volume, and
+external input. It takes fresh state, requires an explicitly qualified driver
+and a local operation grant for the exact target, and treats ACK as transport
+acceptance only. It separately reads state after the ACK and confirms only
+matching values. Source switch additionally requires its advertised capability
+and the pinned settle interval. A refused or uncertain write is never retried.
+The shipping desktop does not install the write authority, and has no renderer
+IPC for this operation.
 
 Only fictional, in-memory Rust fixtures exercise the provider boundary; they
 do not establish interoperability with a physical device or verify any
