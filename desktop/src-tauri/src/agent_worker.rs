@@ -62,6 +62,22 @@ impl AgentWorker {
         })
     }
 
+    /// Install an explicitly owner-provisioned TLS endpoint or dedicated
+    /// relay. No config is read by the default app, and the UI cannot alter
+    /// the route, DNS identity or private trust anchor.
+    #[cfg(windows)]
+    #[allow(dead_code)]
+    pub fn install_tls(
+        owner: &SelectionOwner, revision: u64, scope: DeviceScope, route: std::net::SocketAddr,
+        name: String, private_ca_der: Vec<u8>,
+    ) -> io::Result<Self> {
+        let authorized_scope = scope.clone();
+        Self::install_native(owner, revision, scope, move || {
+            redmi_wire_core::agent_provider::tls::Connector::new(authorized_scope, route, name, private_ca_der)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Agent TLS provisioning rejected"))
+        })
+    }
+
     fn mailbox(&self) -> Result<&Mailbox, String> {
         self.0.as_ref().ok_or_else(|| "没有配置可信的 Agent 服务".into())
     }

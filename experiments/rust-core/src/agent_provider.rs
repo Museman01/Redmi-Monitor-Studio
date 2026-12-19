@@ -3,6 +3,9 @@
 //! this layer uses the existing interoperable client proof and does not treat
 //! wire claims as peer attestation or start discovery/reconnection.
 
+#[cfg(feature = "agent-verified-tls")]
+pub mod tls;
+
 use crate::{
     agent_client_proof::{authenticate_client, ClientToken, PendingProofChannel, MAX_AUTH_LINE},
     agent_deadline_channel::{ExactDeadlineChannel, ExactDeadlineClock, ExactDeadlineDriver, OperationBudget},
