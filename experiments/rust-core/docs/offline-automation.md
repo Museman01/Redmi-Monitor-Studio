@@ -77,3 +77,30 @@ transport/session security, polling, disconnected operation queues,
 retry dispatch, native brightness/VRR/HDR notifications, or persistence.
 Run its fake-clock/device-observation integration tests with
 `cargo test --offline --locked --test automation_supervisor`.
+
+## Civil-time display preview
+
+`schedule_policy::civil::CivilPreview` is callable by the desktop host without
+enabling a scheduler or mutating any device policy. Supply trusted resolved
+local calendar labels and the host's UTC offset for the actual instant,
+including the specific offset during a fall-back fold. The host must supply
+monotonically sequenced events from that trusted source, and explicitly
+advance the zone/observer generation when the Windows timezone rules or event
+source change. The adapter does not read or validate the host's timezone
+database and must not be fed unsourced wall-clock text. The current Windows
+virtual lab time observer is separate and has not been rewired.
+
+Gregorian validation gives the scheduler consecutive day numbers even through
+month/year boundaries. A new generation's first valid observation only sets a
+baseline; old delivery sequences and wrong generations cannot advance it.
+The normal clock suppresses repeated local minutes (including fall-back) and
+UTC regression; unresolved folds and nonexistent labels cannot preview. An
+explicit resume on an established baseline previews only the current window,
+including a fallback fold if resolved, once per observed UTC minute. There is
+no scan or replay of time skipped by sleep, clock changes or DST. This follows
+the pinned Swift/Python current-window reconciliation while keeping distinct
+the desktop observer's conservative duplicate policy. The returned rule is a
+read-only winner, not execution, gate authority, or a pending preset.
+
+Fixtures supply all dates/offsets/events in memory; no actual clock, native
+notification, device access or settings change is required.
