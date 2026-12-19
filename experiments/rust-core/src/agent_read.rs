@@ -13,7 +13,7 @@ use crate::response::strict_json;
 use serde_json::{json, value::RawValue, Value};
 use std::collections::{BTreeMap, VecDeque};
 
-const MAX_LINE: usize = 1024 * 1024;
+pub(crate) const MAX_LINE: usize = 1024 * 1024;
 const MAX_ID: i64 = i64::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,7 +277,7 @@ impl FixtureSession {
     }
 }
 
-fn reply(wire: &[u8], expected_id: i64) -> Result<Option<Box<RawValue>>, ReadError> {
+pub(crate) fn reply(wire: &[u8], expected_id: i64) -> Result<Option<Box<RawValue>>, ReadError> {
     let frame = line(wire)?;
     let kind = string(frame.get("t")).ok_or(ReadError::Malformed)?;
     // Events are ignored by this synchronous boundary and never satisfy a request.
