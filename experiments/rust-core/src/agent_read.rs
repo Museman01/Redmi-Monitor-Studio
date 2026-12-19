@@ -140,6 +140,7 @@ pub enum Capability {
     JniExec,
     VideoSignal,
     SoundEffect,
+    ColorfulLed,
 }
 
 impl Capability {
@@ -150,6 +151,7 @@ impl Capability {
             Self::JniExec => ("jniExec", true),
             Self::VideoSignal => ("videoSignal", false),
             Self::SoundEffect => ("soundEffect", false),
+            Self::ColorfulLed => ("colorfulLed", true),
         }
     }
 }
