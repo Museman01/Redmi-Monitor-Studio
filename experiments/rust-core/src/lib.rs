@@ -15,6 +15,7 @@ pub mod lab;
 pub mod lab_store;
 pub mod event_gate;
 pub mod gatt;
+pub mod hdr_policy;
 pub mod picture;
 pub const MAX_COMMAND: usize = 119;
 pub const MAX_RESPONSE: usize = 512;
