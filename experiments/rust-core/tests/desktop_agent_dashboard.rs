@@ -401,3 +401,79 @@ fn deadline_crossing_during_an_optional_read_discards_the_entire_group() {
     assert_eq!(f.trace.requests.borrow().len(), 2);
     assert_eq!(f.trace.dropped.get(), 1);
 }
+
+#[test]
+fn desktop_owner_selects_only_provisioned_row_and_worker_verifies_once() {
+    use redmi_wire_core::desktop_agent_dashboard::owner::{Error, Phase, SelectionOwner};
+    let owner = SelectionOwner::default();
+    let mut rig = Rig::new(b"");
+    assert_eq!(owner.select(0, 0, 0).err(), Some(Error::ProviderUnavailable));
+    assert_eq!(owner.status().unwrap().phase, Phase::Disconnected);
+    owner.replace_catalog(1, Some(vec![rig.selected.clone()])).unwrap();
+    let catalog = owner.status().unwrap();
+    assert_eq!(owner.select(0, catalog.generation, 0).err(), Some(Error::StaleRevision));
+    assert_eq!(owner.select(1, catalog.generation, 1).err(), Some(Error::InvalidCandidate));
+    let picked = owner.select(1, catalog.generation, 0).unwrap();
+    assert_eq!(picked.phase, Phase::Pending);
+    assert_eq!(rig.provider.attempts, 0);
+    let mut dashboard = with_exact_clock(&rig.clock).unwrap();
+    let receipt = owner.establish(picked.generation, &mut dashboard, &mut rig.store, &mut rig.provider)
+        .ok().unwrap();
+    assert_eq!(rig.provider.attempts, 1);
+    assert_eq!(owner.status().unwrap().phase, Phase::ProviderVerified);
+    assert_eq!(owner.establish(picked.generation, &mut dashboard, &mut rig.store, &mut rig.provider).err(), Some(Error::NotPending));
+    assert_eq!(rig.provider.attempts, 1);
+    assert!(owner.is_current(&receipt));
+    let foreign = SelectionOwner::default();
+    assert_eq!(foreign.retired(&receipt), Err(Error::StaleGeneration));
+    assert!(owner.is_current(&receipt));
+    assert_eq!(owner.status().unwrap().phase, Phase::ProviderVerified);
+    assert_eq!(foreign.status().unwrap().phase, Phase::Disconnected);
+    let changed = owner.select(1, picked.generation, 0).unwrap();
+    assert!(!owner.is_current(&receipt));
+    assert_eq!(owner.refresh(&receipt, &mut dashboard), Err(Error::StaleGeneration));
+    assert_eq!(owner.retired(&receipt), Err(Error::StaleGeneration));
+    drop(receipt);
+    assert_eq!(owner.status().unwrap().generation, changed.generation);
+    assert_eq!(owner.status().unwrap().phase, Phase::Pending);
+    let receipt = owner.establish(changed.generation, &mut dashboard, &mut rig.store, &mut rig.provider)
+        .ok().unwrap();
+    dashboard.cancel().unwrap();
+    drop(receipt);
+    assert_eq!(owner.status().unwrap().phase, Phase::Disconnected);
+}
+
+#[test]
+fn desktop_owner_never_publishes_wrong_peer_or_late_provider_result() {
+    use redmi_wire_core::desktop_agent_dashboard::owner::{Error, Phase, SelectionOwner};
+    struct Replacing<'a> { inner: &'a mut Provider, owner: SelectionOwner }
+    impl AuthenticatedProvider<()> for Replacing<'_> {
+        type Channel = ExactDeadlineChannel<Driver>;
+        fn establish(&mut self, scope: &DeviceScope, generation: u64, handle: (), deadline: u64)
+            -> Result<Authenticated<Self::Channel>, ProviderError>
+        {
+            self.owner.replace_catalog(2, None).unwrap();
+            self.inner.establish(scope, generation, handle, deadline)
+        }
+    }
+    for wrong_peer in [false, true] {
+        let owner = SelectionOwner::default();
+        let mut rig = Rig::new(b"");
+        owner.replace_catalog(1, Some(vec![rig.selected.clone()])).unwrap();
+        let pending = owner.select(1, owner.status().unwrap().generation, 0).unwrap();
+        let mut dashboard = with_exact_clock(&rig.clock).unwrap();
+        if wrong_peer {
+            rig.provider.peer = Some(scope("other.example"));
+            assert!(matches!(owner.establish(pending.generation, &mut dashboard, &mut rig.store, &mut rig.provider),
+                Err(Error::Dashboard(DashboardError::Session(SessionError::WrongPeer)))));
+            assert_eq!(owner.status().unwrap().phase, Phase::Failed);
+        } else {
+            let mut provider = Replacing { inner: &mut rig.provider, owner: owner.clone() };
+            assert_eq!(owner.establish(pending.generation, &mut dashboard, &mut rig.store, &mut provider).err(),
+                Some(Error::StaleGeneration));
+            assert_eq!(owner.status().unwrap().phase, Phase::Disconnected);
+            assert!(!owner.status().unwrap().provider_configured);
+            assert_eq!(rig.trace.dropped.get(), 1);
+        }
+    }
+}
