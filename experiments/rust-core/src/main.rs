@@ -1,5 +1,6 @@
 use redmi_wire_core::adb::Adb;
-use redmi_wire_core::edid;
+use redmi_wire_core::{edid, local_file};
+mod compare_read_cli;
 use std::{env, ffi::OsString, path::PathBuf, process::ExitCode, time::Duration};
 
 fn identify_edid(mut args: impl Iterator<Item = OsString>) -> ExitCode {
@@ -32,7 +33,7 @@ fn identify_edid(mut args: impl Iterator<Item = OsString>) -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    let Some(file) = file.filter(|p| edid::is_explicit_local_path(p)) else {
+    let Some(file) = file.filter(|p| local_file::is_explicit_local_path(p)) else {
         eprintln!("{HELP}");
         return ExitCode::from(2);
     };
@@ -56,7 +57,7 @@ fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), String> {
     let mut executable = PathBuf::from("adb");
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
-            println!("redmi-wire-core ADDRESS[:PORT] [--adb PATH]\nRead-only device diagnostics.\nredmi-wire-core identify-edid --file PATH\nOffline saved EDID classification.");
+            println!("redmi-wire-core ADDRESS[:PORT] [--adb PATH]\nRead-only device diagnostics.\nredmi-wire-core identify-edid --file PATH\nOffline saved EDID classification.\nredmi-wire-core compare-read --report PATH --expected PATH\nOffline saved report comparison.");
             return Ok(());
         } else if arg == "--adb" {
             executable = args.next().ok_or("--adb requires a path")?.into();
@@ -78,6 +79,10 @@ fn main() -> ExitCode {
     if args.peek().is_some_and(|arg| arg == "identify-edid") {
         args.next();
         return identify_edid(args);
+    }
+    if args.peek().is_some_and(|arg| arg == "compare-read") {
+        args.next();
+        return compare_read_cli::run(args);
     }
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
