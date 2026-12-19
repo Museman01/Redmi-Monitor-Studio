@@ -3,9 +3,14 @@ use crate::lab::{Lab, Request, Trigger, MAX_RULE_DOCUMENT_BYTES};
 use serde_json::Value;
 use std::{fs::{self, File}, io::{Read, Write}, path::{Path, PathBuf}, time::{Duration, Instant}};
 
+mod civil_preview;
+use civil_preview::RulePreview;
+
 pub struct LabStore {
     lab: Lab, path: PathBuf, warning: Option<String>,
     host_event: Option<(Trigger, Instant)>,
+    rule_preview: RulePreview,
+    rules_revision: u64,
 }
 const HOST_EVENT_LIFETIME: Duration=Duration::from_secs(45);
 
@@ -38,7 +43,7 @@ impl LabStore {
             Ok(None) => None,
             Err(e) => Some(e),
         };
-        Self { lab, path, warning, host_event: None }
+        Self { lab, path, warning, host_event: None, rule_preview: RulePreview::default(), rules_revision: 0 }
     }
     /// No configuration write and no full snapshot allocation.
     pub fn dispatch_event(&mut self, event: Trigger) -> Result<usize, String> {
@@ -55,9 +60,19 @@ impl LabStore {
         let actions = self.lab.selected_actions(event, target)?;
         Ok(serde_json::json!({"trigger":event,"actions":actions}))
     }
+    /// Desktop-only planning boundary. Never installs a host event, accesses
+    /// a physical device, writes storage, or executes even virtual actions.
+    pub fn preview_civil_rules(&mut self, request: Value) -> Result<Value, String> {
+        self.rule_preview.run(&self.lab, self.rules_revision, request)
+    }
     pub fn execute(&mut self, request: Request) -> Result<Value, String> {
         let changes_rules = matches!(&request, Request::PutRule { .. } | Request::DeleteRule { .. } |
             Request::ImportRules { .. } | Request::Reset {});
+        let next_revision = if changes_rules {
+            Some(self.rules_revision.checked_add(1)
+                .filter(|revision| *revision <= civil_preview::MAX_JSON_INTEGER)
+                .ok_or("Rules revision exhausted")?)
+        } else { None };
         if changes_rules {
             // Stage the change against the same fixed virtual device registry.
             let mut staged = Lab::default();
@@ -68,7 +83,9 @@ impl LabStore {
             self.clear_host_event();
         }
         let mut snapshot = self.lab.execute(request)?;
+        if let Some(revision) = next_revision { self.rules_revision = revision; }
         snapshot["storageWarning"] = serde_json::json!(self.warning);
+        snapshot["rulesRevision"] = serde_json::json!(self.rules_revision);
         Ok(snapshot)
     }
 }
