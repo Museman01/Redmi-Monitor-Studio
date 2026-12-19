@@ -3,6 +3,7 @@
 pub mod control;
 pub mod response;
 pub mod saved_rule_day;
+pub mod schedule_policy;
 pub mod saved_profile_library;
 pub mod saved_profile_plan;
 pub mod session;

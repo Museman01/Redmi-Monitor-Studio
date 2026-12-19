@@ -64,7 +64,7 @@ fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), String> {
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
             println!("redmi-wire-core ADDRESS[:PORT] [--adb PATH]\nRead-only device diagnostics.\nredmi-wire-core identify-edid --file PATH\nOffline saved EDID classification.\nredmi-wire-core compare-read --report PATH --expected PATH\nOffline saved report comparison.\nredmi-wire-core brightness-curve --file PATH --display ID --bucket sdr|hdr ACTION\nOffline brightness curve review or new local copy.\nredmi-wire-core verify-agent-apk --file PATH\nOffline Agent release-pin check.\nredmi-wire-core rule-day --file PATH --day YYYY-MM-DD [--compare PATH | --assume-starting-profile ID]\nOffline saved profile schedule preview.\nredmi-wire-core profile-plan --file PATH --profile ID --source INPUT --signal sdr|hdr\nOffline saved settings explanation.\nredmi-wire-core profiles --file LIB list\nredmi-wire-core profiles --file LIB rule-at HH:MM [--profile PROFILE_ID]\nredmi-wire-core profiles --file LIB export PROFILE_ID NEW_FILE\nOffline settings-only export to a new file.");
-            println!("{}\nOffline portable library backup or read-only archive inspection.", profile_backup_cli::USAGE);
+            println!("{}\nOffline backup, read-only inspection or restore to a new local file.", profile_backup_cli::USAGE);
             return Ok(());
         } else if arg == "--adb" {
             executable = args.next().ok_or("--adb requires a path")?.into();
