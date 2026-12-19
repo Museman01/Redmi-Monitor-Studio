@@ -181,6 +181,36 @@ pub trait KnownDeviceStore {
     ) -> Result<Option<SavedCredential<Self::Handle>>, StoreError>;
 }
 
+/// Backend-only credential admission for a complete owner-provisioned target.
+/// Unlike KnownDeviceStore, implementations cannot be used by an ID-only lookup.
+pub trait ScopedCredentialSource {
+    type Handle;
+
+    fn load_for(
+        &mut self, current: &ProvisionedDevices, requested: &DeviceScope,
+    ) -> Result<Self::Handle, IdentityError>;
+}
+
+/// Compatibility adapter for existing stores that already return saved scope
+/// independently of their ID lookup. It cannot downgrade a scoped-only store.
+pub struct LegacyCredentialSource<S>(pub S);
+
+impl<S: KnownDeviceStore> ScopedCredentialSource for LegacyCredentialSource<S> {
+    type Handle = S::Handle;
+
+    fn load_for(&mut self, current: &ProvisionedDevices, requested: &DeviceScope) -> Result<Self::Handle, IdentityError> {
+        current.lookup(&mut self.0, requested)?.into_handle_for(requested)
+    }
+}
+
+impl<S: KnownDeviceStore> KnownDeviceStore for &mut S {
+    type Handle = S::Handle;
+
+    fn load(&mut self, id: &AgentDeviceId) -> Result<Option<SavedCredential<Self::Handle>>, StoreError> {
+        (**self).load(id)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StoreError {
     Unavailable,

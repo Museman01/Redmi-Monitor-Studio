@@ -2,7 +2,7 @@
 //! Credential Manager backend is separate from legacy stores and peer trust.
 
 use crate::agent_identity::{
-    AgentDeviceId, DeviceScope, Endpoint, IdentityError, ProvisionedDevices, StoreError,
+    AgentDeviceId, DeviceScope, Endpoint, IdentityError, ProvisionedDevices, ScopedCredentialSource, StoreError,
 };
 use std::fmt;
 
@@ -147,6 +147,16 @@ impl<S: NamedGProAgentCredentialSource> WindowsAgentCredentialStore<S> {
             return Err(IdentityError::InvalidRecord);
         }
         Ok(PendingWindowsAgentCredential(record))
+    }
+}
+
+impl<S: NamedGProAgentCredentialSource> ScopedCredentialSource for WindowsAgentCredentialStore<S> {
+    type Handle = S::Handle;
+
+    fn load_for(
+        &mut self, current: &ProvisionedDevices, requested: &DeviceScope,
+    ) -> Result<Self::Handle, IdentityError> {
+        self.lookup(current, requested)?.release(current, requested)
     }
 }
 
