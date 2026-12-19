@@ -197,3 +197,4 @@ pub mod automation_supervisor;
 pub mod agent_provision_lifecycle;
 pub mod offline_overview;
 pub mod agent_read_stream;
+pub mod gaming;
