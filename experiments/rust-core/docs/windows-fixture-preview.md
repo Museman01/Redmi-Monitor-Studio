@@ -31,3 +31,8 @@ The regular `redmi-wire-core` CLI remains the existing entry point. The preview
 has no launch integration. Enabling the feature does not open a window; on
 Windows the operator must explicitly start the preview as its own binary after
 approval for a native preview run.
+
+There is a separate, doubly opt-in [notification icon source
+experiment](windows-fixture-tray.md). The preview documented above still
+registers no icon, even in a tray-capable build, unless launched with the exact
+`--tray` argument.

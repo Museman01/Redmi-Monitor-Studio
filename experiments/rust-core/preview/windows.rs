@@ -8,6 +8,11 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::*,
 };
 
+#[cfg(feature = "windows-fixture-tray")]
+mod tray;
+#[cfg(feature = "windows-fixture-tray")]
+use tray::Tray;
+
 struct Host {
     model: Preview,
     buttons: [HWND; 7],
@@ -28,6 +33,11 @@ fn wide(text: &str) -> Vec<u16> {
 unsafe extern "system" fn window_proc(
     hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM,
 ) -> LRESULT {
+    #[cfg(feature = "windows-fixture-tray")]
+    if message == tray::CALLBACK {
+        unsafe { tray::notify(hwnd, lparam) };
+        return 0;
+    }
     match message {
         WM_COMMAND if (wparam >> 16) & 0xffff == BN_CLICKED as usize && lparam != 0 => {
             let id = wparam as u16;
@@ -50,6 +60,8 @@ unsafe extern "system" fn window_proc(
             }
         }
         WM_DESTROY => {
+            #[cfg(feature = "windows-fixture-tray")]
+            unsafe { tray::remove(hwnd) };
             HOST.with(|slot| *slot.borrow_mut() = None);
             unsafe { PostQuitMessage(0) };
             return 0;
@@ -107,7 +119,7 @@ unsafe fn populate(hwnd: HWND, instance: HINSTANCE) -> io::Result<Host> {
     }
 }
 
-unsafe fn run_window() -> io::Result<()> {
+unsafe fn run_window(_enable_tray: bool) -> io::Result<()> {
     unsafe {
         let instance = GetModuleHandleW(std::ptr::null());
         if instance.is_null() {
@@ -142,6 +154,20 @@ unsafe fn run_window() -> io::Result<()> {
         };
         let first_button = host.buttons[0];
         HOST.with(|slot| *slot.borrow_mut() = Some(host));
+        #[cfg(feature = "windows-fixture-tray")]
+        let _tray = if _enable_tray {
+            match Tray::register(hwnd) {
+                Ok(tray) => Some(tray),
+                Err(error) => {
+                    if IsWindow(hwnd) != 0 {
+                        DestroyWindow(hwnd);
+                    }
+                    return Err(error);
+                }
+            }
+        } else {
+            None
+        };
         ShowWindow(hwnd, SW_SHOWNORMAL);
         SetFocus(first_button);
         let mut msg = MSG::default();
@@ -162,8 +188,8 @@ unsafe fn run_window() -> io::Result<()> {
     }
 }
 
-pub fn run() -> ExitCode {
-    match unsafe { run_window() } {
+pub fn run(_enable_tray: bool) -> ExitCode {
+    match unsafe { run_window(_enable_tray) } {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             unsafe {

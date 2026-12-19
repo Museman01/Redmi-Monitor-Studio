@@ -79,13 +79,7 @@ fn render_current(page: Page, frame: &Current) -> String {
     let values = report.brightness_volume;
     let backlight = || describe(values.backlight, |n| format!("{n}%"));
     let hdr = || describe(report.display_mode.signal_hdr, |value| on_off(value).into());
-    let source = || describe(report.input_source.active, |source| match source {
-        ActiveSource::Desktop => "Desktop",
-        ActiveSource::Input(Source::Dp) => "DisplayPort",
-        ActiveSource::Input(Source::Hdmi1) => "HDMI 1",
-        ActiveSource::Input(Source::Hdmi2) => "HDMI 2",
-        ActiveSource::Input(Source::UsbC) => "USB-C",
-    }.into());
+    let source = || describe(report.input_source.active, |source| source_name(source).into());
     match page {
         Page::Overview => {
             let volume = match (values.volume.value(), values.volume_max.value()) {
@@ -122,6 +116,50 @@ fn render_current(page: Page, frame: &Current) -> String {
         }
         _ => unreachable!("only reading pages use the current fixture"),
     }
+}
+
+fn source_name(source: ActiveSource) -> &'static str {
+    match source {
+        ActiveSource::Desktop => "Desktop",
+        ActiveSource::Input(Source::Dp) => "DisplayPort",
+        ActiveSource::Input(Source::Hdmi1) => "HDMI 1",
+        ActiveSource::Input(Source::Hdmi2) => "HDMI 2",
+        ActiveSource::Input(Source::UsbC) => "USB-C",
+    }
+}
+
+#[cfg(feature = "windows-fixture-tray")]
+impl Preview {
+    // Only the values of the shared tray projection. No OpenTray event (which
+    // may propose refresh work), capability action or copy of device state.
+    pub fn tray_labels(&self) -> Vec<String> {
+        use redmi_wire_core::shell_state::TrayBody;
+        let TrayBody::Connected(quick) = self.shell.tray_view().body else {
+            return vec!["Fixture connection: No current readings".into()];
+        };
+        vec![
+            "Fixture connection: Simulated connected".into(),
+            format!("Backlight: {}", level(quick.backlight.value, "%")),
+            format!("Follow: {}", fact(&quick.follow.value)),
+            format!("Volume: {}", level(quick.volume.value, "%")),
+            format!("Mute: {}", fact(&quick.muted.value)),
+            format!("Input: {}", value(quick.source.value, |source| source_name(source).into())),
+        ]
+    }
+}
+
+#[cfg(feature = "windows-fixture-tray")]
+fn value<T>(fact: Fact<T>, format: impl FnOnce(T) -> String) -> String {
+    match fact {
+        Fact::Known(value) => format(value),
+        Fact::Unknown => "Unknown".into(),
+        Fact::Unavailable => "Unavailable in fixture".into(),
+    }
+}
+
+#[cfg(feature = "windows-fixture-tray")]
+fn level(reading: Fact<u8>, suffix: &str) -> String {
+    value(reading, |n| format!("{n}{suffix}"))
 }
 
 fn picture_mode(state: &State) -> String {
@@ -277,6 +315,35 @@ mod tests {
             assert!(!preview.navigate(FIRST_NAV_ID + offset));
             assert_eq!(preview.view().content, view.content);
         }
+    }
+
+    #[cfg(feature = "windows-fixture-tray")]
+    #[test]
+    fn tray_uses_shared_readbacks_without_refresh_or_navigation() {
+        let mut preview = Preview::new();
+        let original_tray = preview.shell.tray_view();
+        let labels = preview.tray_labels();
+        for label in ["Fixture connection: Simulated connected", "Backlight: 71%", "Volume: 30%", "Input: HDMI 1"] {
+            assert!(labels.iter().any(|row| row == label), "{labels:?}");
+        }
+        assert_eq!(preview.shell.tray_view(), original_tray);
+        assert!(preview.navigate(FIRST_NAV_ID + 2));
+        assert_eq!(preview.tray_labels(), labels);
+        assert_eq!(preview.view().page, Page::Audio);
+        assert_eq!(preview.shell.tray_view(), original_tray);
+    }
+
+    #[cfg(feature = "windows-fixture-tray")]
+    #[test]
+    fn tray_never_borrows_prior_or_hint_values_for_partial_or_disconnected_frames() {
+        let partial = Preview::from_scenario(FixtureScenario::Partial).tray_labels();
+        assert!(partial.iter().any(|row| row == "Volume: Unknown"));
+        assert!(partial.iter().any(|row| row == "Input: Unknown"));
+        assert!(!partial.join(";").contains("42%"));
+        assert_eq!(
+            Preview::from_scenario(FixtureScenario::Disconnected).tray_labels(),
+            ["Fixture connection: No current readings"],
+        );
     }
 
     #[test]
