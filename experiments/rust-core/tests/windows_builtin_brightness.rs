@@ -81,10 +81,16 @@ fn provenance_and_classification_require_both_sides_to_match() {
 #[test]
 fn sample_never_admits_future_or_stale_acquisitions() {
     let t = Instant::now();
-    let (s, c) = row(t + Duration::from_nanos(1));
+    // A one-nanosecond Instant offset can round to zero on Windows.
+    let tick = Duration::from_millis(1);
+    let (s, c) = row(t + tick);
+    assert!(c.started_at > t);
     assert_eq!(admit(Some(s), Evidence::Captured(c), t), Err(NotAdmitted::FutureCapture));
-    assert!(admit(Some(s), Evidence::Captured(c), c.started_at + Duration::from_secs(1)).is_ok());
-    assert_eq!(admit(Some(s), Evidence::Captured(c), c.started_at + Duration::from_secs(1) + Duration::from_nanos(1)), Err(NotAdmitted::StaleCapture));
+    let boundary = c.started_at + Duration::from_secs(1);
+    let stale = boundary + tick;
+    assert!(stale > boundary);
+    assert!(admit(Some(s), Evidence::Captured(c), boundary).is_ok());
+    assert_eq!(admit(Some(s), Evidence::Captured(c), stale), Err(NotAdmitted::StaleCapture));
 }
 
 #[test]
