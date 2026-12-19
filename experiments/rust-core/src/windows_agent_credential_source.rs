@@ -1,10 +1,16 @@
-//! Source-only adapter contract for a future Windows GProCopilot credential
-//! source. It has no native backend and interprets no persisted credential bytes.
+//! Account-local GProCopilot credential source contract. The optional Windows
+//! Credential Manager backend is separate from legacy stores and peer trust.
 
 use crate::agent_identity::{
     AgentDeviceId, DeviceScope, Endpoint, IdentityError, ProvisionedDevices, StoreError,
 };
 use std::fmt;
+
+#[cfg(all(windows, feature = "windows-agent-credential-manager"))]
+pub use credential_manager::{bind_windows_credential_manager, WindowsNamedCredential, WindowsNamedCredentialSource};
+
+#[cfg(any(test, all(windows, feature = "windows-agent-credential-manager")))]
+mod credential_manager;
 
 /// A logical GPro Agent key, not a native target name. A backend must map it to
 /// exactly one documented, app-owned entry for the current user; it cannot
