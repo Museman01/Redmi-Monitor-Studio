@@ -1,5 +1,6 @@
 use redmi_wire_core::adb::Adb;
 use redmi_wire_core::{edid, local_file};
+mod brightness_curve_cli;
 mod compare_read_cli;
 use std::{env, ffi::OsString, path::PathBuf, process::ExitCode, time::Duration};
 
@@ -57,7 +58,7 @@ fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), String> {
     let mut executable = PathBuf::from("adb");
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
-            println!("redmi-wire-core ADDRESS[:PORT] [--adb PATH]\nRead-only device diagnostics.\nredmi-wire-core identify-edid --file PATH\nOffline saved EDID classification.\nredmi-wire-core compare-read --report PATH --expected PATH\nOffline saved report comparison.");
+            println!("redmi-wire-core ADDRESS[:PORT] [--adb PATH]\nRead-only device diagnostics.\nredmi-wire-core identify-edid --file PATH\nOffline saved EDID classification.\nredmi-wire-core compare-read --report PATH --expected PATH\nOffline saved report comparison.\nredmi-wire-core brightness-curve --file PATH --display ID --bucket sdr|hdr show\nOffline brightness curve comparison.");
             return Ok(());
         } else if arg == "--adb" {
             executable = args.next().ok_or("--adb requires a path")?.into();
@@ -83,6 +84,10 @@ fn main() -> ExitCode {
     if args.peek().is_some_and(|arg| arg == "compare-read") {
         args.next();
         return compare_read_cli::run(args);
+    }
+    if args.peek().is_some_and(|arg| arg == "brightness-curve") {
+        args.next();
+        return brightness_curve_cli::run(args);
     }
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,

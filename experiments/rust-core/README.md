@@ -19,6 +19,12 @@ Compare a saved v1 read report with a separate local JSON observation file:
 
 The result reports `pass`, `mismatch`, or `unknown` for selected fields. Exit 0 means the comparison ran, not that all readings matched. It checks the saved schema and never writes the inputs or verifies physical display effects.
 
+View five points on a saved SDR or HDR brightness curve beside the defaults:
+
+    cargo run --manifest-path experiments/rust-core/Cargo.toml -- brightness-curve --file curves.json --display DISPLAY_ID --bucket sdr show
+
+This command reads only the selected local snapshot. The values describe the curve, not measured brightness or live device changes. Local reset and sample-file writing are not part of the Rust CLI yet.
+
 The positional address diagnostics command is read-only. It requires an authorized ADB connection; a custom executable can be selected with --adb. The source backend checks the independently known 2025 Android model before writing. Last-source readback does not establish visual success.
 
 The BLE session requires a fresh connection after ambiguous failures. Actual GATT, MTK helpers, advanced picture controls and 2026 firmware writes still require integration and hardware verification. Python remains the reference; the new ADB integration test runs a compiled simulated ADB executable, not monitor hardware.

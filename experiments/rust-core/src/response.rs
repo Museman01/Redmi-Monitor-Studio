@@ -73,6 +73,10 @@ impl<'de> Visitor<'de> for StrictVisitor {
     }
 }
 
+pub(crate) fn strict_json(line: &[u8]) -> Result<Value, serde_json::Error> {
+    serde_json::from_slice::<Strict>(line).map(|Strict(value)| value)
+}
+
 fn number(obj: &Map<String, Value>, key: &'static str, lo: u8, hi: u8)
     -> Result<Option<u8>, DecodeError> {
     match obj.get(key) {
@@ -85,7 +89,7 @@ fn number(obj: &Map<String, Value>, key: &'static str, lo: u8, hi: u8)
 
 pub fn decode(line: &[u8]) -> Result<Response, DecodeError> {
     if line.len() > MAX_RESPONSE { return Err(DecodeError::TooLong); }
-    let Strict(raw) = serde_json::from_slice::<Strict>(line).map_err(|_| DecodeError::Json)?;
+    let raw = strict_json(line).map_err(|_| DecodeError::Json)?;
     let obj = raw.as_object().ok_or(DecodeError::InvalidField("object"))?;
     let ok = obj.get("ok").and_then(Value::as_bool).ok_or(DecodeError::InvalidField("ok"))?;
     let command = obj.get("cmd").and_then(Value::as_str).and_then(CommandName::parse)
