@@ -43,7 +43,8 @@ impl Session{
 fn connection_epoch()->String{lifecycle::epoch().to_string()}
 
 #[tauri::command]
-async fn diagnose(address: String, retry: Option<bool>, state: tauri::State<'_, Shared>, busy:tauri::State<'_,DeviceBusy>) -> Result<Value, String> {
+async fn diagnose(window: tauri::WebviewWindow, address: String, retry: Option<bool>, state: tauri::State<'_, Shared>, busy:tauri::State<'_,DeviceBusy>) -> Result<Value, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
     let _guard=device_guard(busy.inner())?;
     let shared = Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move || {
@@ -64,7 +65,8 @@ async fn diagnose(address: String, retry: Option<bool>, state: tauri::State<'_, 
 }
 
 #[tauri::command]
-async fn inspect_lan_remote(ip: String, busy: tauri::State<'_, DeviceBusy>) -> Result<Value, String> {
+async fn inspect_lan_remote(window: tauri::WebviewWindow, ip: String, busy: tauri::State<'_, DeviceBusy>) -> Result<Value, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
     let _guard = device_guard(busy.inner())?;
     let epoch = lifecycle::epoch();
     tauri::async_runtime::spawn_blocking(move || {
@@ -75,8 +77,9 @@ async fn inspect_lan_remote(ip: String, busy: tauri::State<'_, DeviceBusy>) -> R
 }
 
 #[tauri::command]
-async fn step_lan_volume(ip: String, name: String, expected: u64, up: bool, confirmed: bool,
+async fn step_lan_volume(window: tauri::WebviewWindow, ip: String, name: String, expected: u64, up: bool, confirmed: bool,
   busy: tauri::State<'_, DeviceBusy>) -> Result<u64, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
     if !confirmed { return Err("请确认目标和音量操作。".into()); }
     let _guard = device_guard(busy.inner())?;
     let epoch = lifecycle::epoch();
@@ -86,8 +89,9 @@ async fn step_lan_volume(ip: String, name: String, expected: u64, up: bool, conf
 }
 
 #[tauri::command]
-async fn target_lan_volume(ip:String,name:String,expected:u64,target:u64,confirmed:bool,
+async fn target_lan_volume(window: tauri::WebviewWindow, ip:String,name:String,expected:u64,target:u64,confirmed:bool,
   busy:tauri::State<'_,DeviceBusy>)->Result<redmi_wire_core::lan_remote::VolumeTarget,String>{
+    if window.label() != "main" { return Err("unavailable".into()); }
     if !confirmed{return Err("请确认目标设备和音量。".into());}
     let _guard=device_guard(busy.inner())?;
     let epoch=lifecycle::epoch();
@@ -97,7 +101,8 @@ async fn target_lan_volume(ip:String,name:String,expected:u64,target:u64,confirm
 }
 
 #[tauri::command]
-async fn discover_adb(busy:tauri::State<'_,DeviceBusy>) -> Result<Value, String> {
+async fn discover_adb(window: tauri::WebviewWindow, busy:tauri::State<'_,DeviceBusy>) -> Result<Value, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
     let _guard=device_guard(busy.inner())?;
     tauri::async_runtime::spawn_blocking(|| {
         let result = redmi_wire_core::adb::discover(std::path::Path::new("adb"), Duration::from_secs(5)).map_err(|e| e.to_string())?;
@@ -105,7 +110,8 @@ async fn discover_adb(busy:tauri::State<'_,DeviceBusy>) -> Result<Value, String>
     }).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
-async fn close_session(session_id: u32, state: tauri::State<'_, Shared>) -> Result<(), String> {
+async fn close_session(window: tauri::WebviewWindow, session_id: u32, state: tauri::State<'_, Shared>) -> Result<(), String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
     let shared=Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move || {
         let mut session=shared.lock().map_err(|_| "Session lock failed")?;
@@ -118,7 +124,8 @@ async fn close_session(session_id: u32, state: tauri::State<'_, Shared>) -> Resu
 }
 
 #[tauri::command]
-async fn authorize_source(session_id:u32,enabled:bool,state:tauri::State<'_,Shared>, busy:tauri::State<'_,DeviceBusy>)->Result<bool,String>{
+async fn authorize_source(window: tauri::WebviewWindow, session_id:u32,enabled:bool,state:tauri::State<'_,Shared>, busy:tauri::State<'_,DeviceBusy>)->Result<bool,String>{
+    if window.label() != "main" { return Err("unavailable".into()); }
     let _guard=device_guard(busy.inner())?;
     let shared=Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move||{
@@ -131,7 +138,8 @@ async fn authorize_source(session_id:u32,enabled:bool,state:tauri::State<'_,Shar
     }).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
-async fn vendor_probe(session_id:u32,state:tauri::State<'_,Shared>, busy:tauri::State<'_,DeviceBusy>)->Result<Value,String>{
+async fn vendor_probe(window: tauri::WebviewWindow, session_id:u32,state:tauri::State<'_,Shared>, busy:tauri::State<'_,DeviceBusy>)->Result<Value,String>{
+    if window.label() != "main" { return Err("unavailable".into()); }
     let _guard=device_guard(busy.inner())?;
     let shared=Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move||{
@@ -146,7 +154,8 @@ async fn vendor_probe(session_id:u32,state:tauri::State<'_,Shared>, busy:tauri::
     }).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
-async fn picture_evidence(session_id:u32,state:tauri::State<'_,Shared>,busy:tauri::State<'_,DeviceBusy>)->Result<Value,String>{
+async fn picture_evidence(window: tauri::WebviewWindow, session_id:u32,state:tauri::State<'_,Shared>,busy:tauri::State<'_,DeviceBusy>)->Result<Value,String>{
+    if window.label() != "main" { return Err("unavailable".into()); }
     let _guard=device_guard(busy.inner())?;
     let shared=Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move||{
@@ -162,7 +171,8 @@ async fn picture_evidence(session_id:u32,state:tauri::State<'_,Shared>,busy:taur
     }).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
-async fn switch_source(session_id: u32, source: u8, state: tauri::State<'_, Shared>, busy:tauri::State<'_,DeviceBusy>) -> Result<u8, String> {
+async fn switch_source(window: tauri::WebviewWindow, session_id: u32, source: u8, state: tauri::State<'_, Shared>, busy:tauri::State<'_,DeviceBusy>) -> Result<u8, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
     let _guard=device_guard(busy.inner())?;
     let shared = Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move || {
@@ -310,12 +320,14 @@ async fn set_foreground_observer(enabled: bool, state: tauri::State<'_, Foregrou
 }
 
 #[tauri::command]
-async fn windows_displays() -> Result<Value, String> {
+async fn windows_displays(window: tauri::WebviewWindow) -> Result<Value, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
     tauri::async_runtime::spawn_blocking(display_query::query).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn change_windows_hdr(id: String, binding: String, expected: bool, enabled: bool) -> Result<(), String> {
+async fn change_windows_hdr(window: tauri::WebviewWindow, id: String, binding: String, expected: bool, enabled: bool) -> Result<(), String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
     tauri::async_runtime::spawn_blocking(move || display_query::change_hdr(&id, &binding, expected, enabled))
         .await.map_err(|e| e.to_string())?
 }
@@ -333,18 +345,21 @@ fn device_guard(busy:&DeviceBusy)->Result<DeviceGuard<'_>,String> {
     Ok(DeviceGuard(&busy.0))
 }
 #[tauri::command]
-async fn scan_ble(busy:tauri::State<'_,DeviceBusy>)->Result<Value,String> {
+async fn scan_ble(window: tauri::WebviewWindow, busy:tauri::State<'_,DeviceBusy>)->Result<Value,String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
     let _guard=device_guard(busy.inner())?;
     ble::scan().await
 }
 #[tauri::command]
-async fn probe_ble(address:String,token:String,busy:tauri::State<'_,DeviceBusy>)->Result<Value,String> {
+async fn probe_ble(window: tauri::WebviewWindow, address:String,token:String,busy:tauri::State<'_,DeviceBusy>)->Result<Value,String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
     let _guard=device_guard(busy.inner())?;
     ble::probe(address,token).await
 }
 
 #[tauri::command]
-async fn apply_ble(address:String,token:String,changes:Vec<redmi_wire_core::gatt::NumericChange>,receipt:String,confirmed:bool,busy:tauri::State<'_,DeviceBusy>)->Result<Value,String>{
+async fn apply_ble(window: tauri::WebviewWindow, address:String,token:String,changes:Vec<redmi_wire_core::gatt::NumericChange>,receipt:String,confirmed:bool,busy:tauri::State<'_,DeviceBusy>)->Result<Value,String>{
+    if window.label() != "main" { return Err("unavailable".into()); }
     if !confirmed{return Err("请确认写入".into())}
     if !redmi_wire_core::gatt::valid_batch(&changes){return Err("参数无效".into())}
     let _guard=device_guard(busy.inner())?;

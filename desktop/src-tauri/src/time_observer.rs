@@ -66,7 +66,9 @@ impl TimeObserver {
         {
             if self.worker.is_none(){
                 // Read baseline before starting; enabling does not dispatch it.
+                let epoch=crate::lifecycle::epoch();
                 let (day,minute,_)=local_clock()?;
+                if !crate::lifecycle::unchanged(epoch){return Err("电源状态已变化，请重新启用监听".into())}
                 let status=Arc::new(Mutex::new(Status{minute:Some(minute),..Status::default()}));
                 let shared=Arc::clone(&status);
                 let (stop,rx)=mpsc::channel::<()>();
@@ -74,10 +76,20 @@ impl TimeObserver {
                     let mut gate=EventGate::default();
                     let _=gate.minute(day,minute);
                     loop{
+                        if !crate::lifecycle::unchanged(epoch){
+                            if let Ok(mut s)=shared.lock(){s.error=Some("电源状态已变化，请重新启用监听".into());}
+                            if let Ok(mut l)=lab.try_lock(){l.clear_host_event();}
+                            break;
+                        }
                         let (day,minute,wait)=match local_clock(){
                             Ok(v)=>v,
                             Err(e)=>{if let Ok(mut s)=shared.lock(){s.error=Some(e);}break;}
                         };
+                        if !crate::lifecycle::unchanged(epoch){
+                            if let Ok(mut s)=shared.lock(){s.error=Some("电源状态已变化，请重新启用监听".into());}
+                            if let Ok(mut l)=lab.try_lock(){l.clear_host_event();}
+                            break;
+                        }
                         // A stop sent while sampling takes precedence.
                         match rx.try_recv(){
                             Ok(())|Err(mpsc::TryRecvError::Disconnected)=>break,
