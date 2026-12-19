@@ -33,13 +33,26 @@ fn local_clock()->Result<(i32,u16,Duration),String>{
     unsafe{GetLocalTime(&mut t);}
     sample(t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond,t.wMilliseconds)
 }
-fn observe(gate:&mut EventGate,lab:&SharedLab,status:&Arc<Mutex<Status>>,day:i32,minute:u16){
+struct ClockGate { minutes: EventGate, epoch: u64 }
+impl ClockGate {
+    fn new(epoch:u64) -> Self { Self { minutes:EventGate::default(), epoch } }
+    fn observe(&mut self, epoch:u64, day:i32, minute:u16) -> Option<Event> {
+        // Consume the first stable sample in the new power generation as a
+        // baseline, while keeping the no-replay floor across clock changes.
+        let baseline = self.epoch != epoch;
+        self.epoch = epoch;
+        let event = self.minutes.minute(day,minute);
+        if baseline { None } else { event }
+    }
+}
+fn observe(gate:&mut ClockGate,lab:&SharedLab,status:&Arc<Mutex<Status>>,epoch:u64,day:i32,minute:u16){
+    if !crate::lifecycle::unchanged(epoch) { return; }
     if let Ok(mut s)=status.lock(){s.minute=Some(minute);}
-    let Some(Event::Minute(value))=gate.minute(day,minute) else{return};
+    let Some(Event::Minute(value))=gate.observe(epoch,day,minute) else{return};
     // Do not wait behind a slow configuration save or queue a late event.
     let result=match lab.try_lock(){
-        Ok(mut lab)=>Some(lab.dispatch_event(Trigger::Minute(value))),
-        Err(_)=>None,
+        Ok(mut lab) if crate::lifecycle::unchanged(epoch) => Some(lab.dispatch_event(Trigger::Minute(value))),
+        _=>None,
     };
     if let Ok(mut s)=status.lock(){
         s.ticks=s.ticks.saturating_add(1);
@@ -66,14 +79,17 @@ impl TimeObserver {
         {
             if self.worker.is_none(){
                 // Read baseline before starting; enabling does not dispatch it.
+                let epoch=crate::lifecycle::epoch();
                 let (day,minute,_)=local_clock()?;
+                if !crate::lifecycle::unchanged(epoch) { return Err("电源状态已变化，请重新启用监听".into()); }
                 let status=Arc::new(Mutex::new(Status{minute:Some(minute),..Status::default()}));
                 let shared=Arc::clone(&status);
                 let (stop,rx)=mpsc::channel::<()>();
                 let thread=thread::Builder::new().name("time-events".into()).spawn(move||{
-                    let mut gate=EventGate::default();
-                    let _=gate.minute(day,minute);
+                    let mut gate=ClockGate::new(epoch);
+                    let _=gate.observe(epoch,day,minute);
                     loop{
+                        let sample_epoch=crate::lifecycle::epoch();
                         let (day,minute,wait)=match local_clock(){
                             Ok(v)=>v,
                             Err(e)=>{if let Ok(mut s)=shared.lock(){s.error=Some(e);}break;}
@@ -83,7 +99,8 @@ impl TimeObserver {
                             Ok(())|Err(mpsc::TryRecvError::Disconnected)=>break,
                             Err(mpsc::TryRecvError::Empty)=>{}
                         }
-                        observe(&mut gate,&lab,&shared,day,minute);
+                        if !crate::lifecycle::unchanged(sample_epoch) { continue; }
+                        observe(&mut gate,&lab,&shared,sample_epoch,day,minute);
                         match rx.recv_timeout(wait){
                             Err(RecvTimeoutError::Timeout)=>{},
                             _=>break,
@@ -124,19 +141,33 @@ mod tests{
         let dir=std::env::temp_dir().join(format!("rms-clock-test-{}",std::process::id()));
         let lab=Arc::new(Mutex::new(LabStore::open(dir.join("rules.json"))));
         let status=Arc::new(Mutex::new(Status::default()));
-        let mut gate=EventGate::default();
-        observe(&mut gate,&lab,&status,1,100);
+        let epoch=crate::lifecycle::epoch();
+        let mut gate=ClockGate::new(epoch);
+        observe(&mut gate,&lab,&status,epoch,1,100);
         assert_eq!(status.lock().unwrap().ticks,0);
-        observe(&mut gate,&lab,&status,1,103);
-        observe(&mut gate,&lab,&status,1,101);
-        observe(&mut gate,&lab,&status,1,103);
+        observe(&mut gate,&lab,&status,epoch,1,103);
+        observe(&mut gate,&lab,&status,epoch,1,101);
+        observe(&mut gate,&lab,&status,epoch,1,103);
         assert_eq!(status.lock().unwrap().ticks,1);
         let locked=lab.lock().unwrap();
-        observe(&mut gate,&lab,&status,1,104);
+        observe(&mut gate,&lab,&status,epoch,1,104);
         drop(locked);
-        observe(&mut gate,&lab,&status,1,104);
+        observe(&mut gate,&lab,&status,epoch,1,104);
         assert_eq!(status.lock().unwrap().ticks,2);
         assert_eq!(status.lock().unwrap().dropped,1);
         assert!(lab.lock().unwrap().execute(Request::Snapshot{}).unwrap()["journal"].as_array().unwrap().is_empty());
     }
+    #[test]
+    fn first_sample_after_power_change_is_not_dispatched() {
+        let mut gate=ClockGate::new(7);
+        assert_eq!(gate.observe(7,1,100),None);
+        assert_eq!(gate.observe(7,1,101),Some(Event::Minute(101)));
+        assert_eq!(gate.observe(8,1,128),None);
+        assert_eq!(gate.observe(8,1,128),None);
+        assert_eq!(gate.observe(8,1,129),Some(Event::Minute(129)));
+        assert_eq!(gate.observe(9,1,120),None);
+        assert_eq!(gate.observe(9,1,129),None);
+        assert_eq!(gate.observe(9,1,130),Some(Event::Minute(130)));
+    }
+
 }
