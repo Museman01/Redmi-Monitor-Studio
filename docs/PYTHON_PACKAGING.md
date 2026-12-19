@@ -336,3 +336,16 @@ asset's exact 65,963-byte size and SHA-256. It only compares bytes; it does not
 parse the APK, verify an Android signing certificate, download or install it,
 run ADB, or connect to the monitor. The tag and version code in the output
 identify the expected release, not metadata parsed from the APK.
+
+Capture and import a **simulated** complete preset to try the saved-profile workflow:
+
+```sh
+gpro-copilot capture-profile-fixture simulated-settings.json --include-backlight
+gpro-copilot profiles --file my-fixture-library.json import demo "Simulated fixture" simulated-settings.json
+```
+
+The capture is produced from a fixed in-memory read fixture and writes only to
+a new path. The resulting JSON contains portable settings, not device metadata
+or proof of a monitor read. `--scenario incomplete` and `source-changed`
+demonstrate failure without publishing a settings file. Keep these settings
+separate from real monitor captures.
