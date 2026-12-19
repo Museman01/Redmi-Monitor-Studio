@@ -1,7 +1,7 @@
 //! Bounded handling of explicitly selected local files.
 use std::{
     ffi::OsStr, fs,
-    io::{self, Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::Path,
 };
 
@@ -16,7 +16,7 @@ pub fn is_explicit_local_path(path: &OsStr) -> bool {
         })
 }
 
-fn bounded_regular(info: &fs::Metadata, min: usize, max: usize) -> bool {
+fn regular(info: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -26,7 +26,11 @@ fn bounded_regular(info: &fs::Metadata, min: usize, max: usize) -> bool {
             return false;
         }
     }
-    info.is_file() && (min as u64..=max as u64).contains(&info.len())
+    info.is_file()
+}
+
+fn bounded_regular(info: &fs::Metadata, min: usize, max: usize) -> bool {
+    regular(info) && (min as u64..=max as u64).contains(&info.len())
 }
 
 fn invalid_file() -> io::Error {
@@ -120,6 +124,64 @@ pub fn read_regular(path: &Path, min: usize, max: usize) -> io::Result<Vec<u8>> 
         }
     }
     Ok(raw)
+}
+
+/// Stream a bounded suffix of an explicitly selected regular file, passing
+/// whether any leading bytes were skipped to the consumer. The consumer must
+/// exhaust the suffix; its result is returned only after file revalidation.
+/// No path guard can determine whether the filesystem is network-mounted.
+pub fn with_regular_tail<T>(
+    path: &Path,
+    max: usize,
+    consume: impl FnOnce(bool, &mut dyn Read) -> io::Result<T>,
+) -> io::Result<T> {
+    if !(1..=2 * 1024 * 1024).contains(&max) || !is_explicit_local_path(path.as_os_str()) {
+        return Err(invalid_file());
+    }
+    let before = fs::symlink_metadata(path)?;
+    if !regular(&before) {
+        return Err(invalid_file());
+    }
+    let mut file = guarded_open(path)?;
+    let opened = file.metadata()?;
+    let size = opened.len();
+    let modified = opened.modified()?;
+    if !regular(&opened) || before.len() != size || before.modified()? != modified {
+        return Err(invalid_file());
+    }
+    #[cfg(unix)]
+    if !same_inode(&before, &opened) {
+        return Err(invalid_file());
+    }
+
+    let skip = size.saturating_sub(max as u64);
+    if skip > 0 {
+        file.seek(SeekFrom::Start(skip))?;
+    }
+    let mut suffix = (&mut file).take(size - skip);
+    let result = consume(skip > 0, &mut suffix)?;
+    if suffix.limit() != 0 {
+        return Err(invalid_file());
+    }
+    let after = file.metadata()?;
+    let latest = fs::symlink_metadata(path)?;
+    if !regular(&latest) || latest.len() != size || latest.modified()? != modified
+        || after.len() != size || after.modified()? != modified
+    {
+        return Err(invalid_file());
+    }
+    #[cfg(unix)]
+    if !same_inode(&opened, &latest) {
+        return Err(invalid_file());
+    }
+    #[cfg(windows)]
+    {
+        let latest_file = guarded_open(path)?;
+        if !regular(&latest_file.metadata()?) || file_identity(&file)? != file_identity(&latest_file)? {
+            return Err(invalid_file());
+        }
+    }
+    Ok(result)
 }
 
 /// Check that the destination is an explicit, unused local file name.
