@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod agent_worker;
 mod foreground;
 mod time_observer;
 mod hdr_observer;
@@ -193,6 +194,18 @@ fn preview_fixture_volume(scenario: String) -> Result<Value, String> {
     fixture_preview::volume(&scenario)
 }
 
+// Deliberately has no application state, provider, device or endpoint argument.
+#[tauri::command]
+fn replay_agent_controls(
+    window: tauri::WebviewWindow,
+    target: redmi_wire_core::desktop_agent_dashboard::control::Control,
+    scenario: redmi_wire_core::desktop_agent_dashboard::control_replay::Scenario,
+) -> Result<redmi_wire_core::desktop_agent_dashboard::control_replay::Report, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
+    redmi_wire_core::desktop_agent_dashboard::control_replay::run(target, scenario)
+        .map_err(|_| "离线演练条件不满足".into())
+}
+
 // This state is distinct from the actual ADB session. No transport is reachable here.
 #[tauri::command]
 async fn offline_lab(request: Value, state: tauri::State<'_, Arc<Mutex<LabStore>>>) -> Result<Value, String> {
@@ -226,15 +239,51 @@ fn agent_selection_status(window: tauri::WebviewWindow, owner: tauri::State<'_, 
 }
 
 #[tauri::command]
-fn select_agent_candidate(window: tauri::WebviewWindow, revision: u64, generation: u64, id: usize, owner: tauri::State<'_, AgentSelectionOwner>) -> Result<AgentSelectionStatus, String> {
+async fn select_agent_candidate(window: tauri::WebviewWindow, revision: u64, generation: u64, id: usize,
+    owner: tauri::State<'_, AgentSelectionOwner>, worker: tauri::State<'_, agent_worker::AgentWorker>,
+) -> Result<AgentSelectionStatus, String> {
     if window.label() != "main" { return Err("unavailable".into()); }
-    owner.select(revision, generation, id).map_err(|error| format!("{error:?}"))
+    let status = owner.select(revision, generation, id).map_err(|error| format!("{error:?}"))?;
+    let owner = owner.inner().clone();
+    let worker = worker.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || worker.retire_if_obsolete(&owner))
+        .await.map_err(|_| "Agent 工作进程不可用")?;
+    Ok(status)
 }
 
 #[tauri::command]
-fn cancel_agent_selection(window: tauri::WebviewWindow, revision: u64, generation: u64, owner: tauri::State<'_, AgentSelectionOwner>) -> Result<AgentSelectionStatus, String> {
+async fn cancel_agent_selection(window: tauri::WebviewWindow, revision: u64, generation: u64,
+    owner: tauri::State<'_, AgentSelectionOwner>, worker: tauri::State<'_, agent_worker::AgentWorker>,
+) -> Result<AgentSelectionStatus, String> {
     if window.label() != "main" { return Err("unavailable".into()); }
-    owner.cancel(revision, generation).map_err(|error| format!("{error:?}"))
+    let status = owner.cancel(revision, generation).map_err(|error| format!("{error:?}"))?;
+    let owner = owner.inner().clone();
+    let worker = worker.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || worker.retire_if_obsolete(&owner))
+        .await.map_err(|_| "Agent 工作进程不可用")?;
+    Ok(status)
+}
+
+#[tauri::command]
+async fn connect_selected_agent(window: tauri::WebviewWindow, revision: u64, generation: u64,
+    owner: tauri::State<'_, AgentSelectionOwner>, worker: tauri::State<'_, agent_worker::AgentWorker>,
+) -> Result<AgentSelectionStatus, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
+    let owner = owner.inner().clone();
+    let worker = worker.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || worker.connect(&owner, revision, generation))
+        .await.map_err(|_| "Agent 工作进程不可用")?
+}
+
+#[tauri::command]
+async fn refresh_agent_dashboard(window: tauri::WebviewWindow, revision: u64, generation: u64,
+    owner: tauri::State<'_, AgentSelectionOwner>, worker: tauri::State<'_, agent_worker::AgentWorker>,
+) -> Result<redmi_wire_core::desktop_agent_dashboard::worker::ReadSnapshot, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
+    let owner = owner.inner().clone();
+    let worker = worker.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || worker.read(&owner, revision, generation))
+        .await.map_err(|_| "Agent 工作进程不可用")?
 }
 
 type ForegroundObserver = Arc<Mutex<Observer>>;
@@ -413,6 +462,7 @@ fn main() {
         .manage(ForegroundObserver::default())
         .manage(ClockObserver::default())
         .manage(AgentSelectionOwner::default())
+        .manage(agent_worker::AgentWorker::default())
         .manage(HdrObserver::default())
         .on_window_event(|window,event|{
             if window.label()=="main" && matches!(event,tauri::WindowEvent::Focused(_)){
@@ -457,7 +507,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, target_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, preview_fixture_session, preview_fixture_brightness, preview_fixture_volume, load_desktop_preferences, save_desktop_preferences, offline_lab, plan_current_rule_event, preview_civil_rule_event, agent_selection_status, select_agent_candidate, cancel_agent_selection, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
+        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, target_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, preview_fixture_session, preview_fixture_brightness, preview_fixture_volume, load_desktop_preferences, save_desktop_preferences, offline_lab, plan_current_rule_event, preview_civil_rule_event, agent_selection_status, select_agent_candidate, cancel_agent_selection, connect_selected_agent, refresh_agent_dashboard, replay_agent_controls, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }

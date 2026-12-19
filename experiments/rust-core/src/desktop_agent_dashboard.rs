@@ -2,13 +2,17 @@
 //! One owner serializes events on the exact deadline clock. No I/O/provider
 //! acquisition, retry loop, Tauri command, or startup wiring lives here.
 
+pub mod control;
+pub mod control_replay;
 pub mod owner;
+pub mod worker;
 use crate::{
     agent_audio::{self, BasicAudio, SoundEffectBody},
     agent_deadline_channel::{ExactDeadlineChannel, ExactDeadlineClock, ExactDeadlineDriver},
     agent_identity::{DeviceScope, IdentityError, KnownDeviceStore, ProvisionedDevices},
     agent_read::ReadError,
-    agent_trusted_session::{AuthenticatedProvider, OrdinaryRead, ReadObservation, SessionBridge, SessionError},
+    agent_trusted_session::{AuthenticatedProvider, OrdinaryRead, ReadObservation, SessionBridge, SessionError, LAST_EXTERNAL_SOURCE_KEY},
+    Source,
     connection_controller::{Authorization, AuthorizationError, Controller, EventError, Observation, Origin, Phase, SessionId},
 };
 
@@ -41,12 +45,28 @@ pub enum Card<T> {
     Malformed,
 }
 
+/// A source is unknown when state does not explicitly distinguish Android
+/// desktop from an external input. A retained setting is never proof on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActiveInput { Desktop, Hdmi1, Hdmi2, Dp, UsbC }
+
+impl From<Source> for ActiveInput {
+    fn from(value: Source) -> Self {
+        match value {
+            Source::Hdmi1 => Self::Hdmi1, Source::Hdmi2 => Self::Hdmi2,
+            Source::Dp => Self::Dp, Source::UsbC => Self::UsbC,
+        }
+    }
+}
+
 /// One atomic batch; no fixture evidence, guessed settings, or old values.
 /// Signal and audio are separately observed, not evidence of a single instant
 /// or of any host display attachment. Only vetted fields enter this projection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashboardRead {
     pub basic: BasicAudio,
+    pub active_input: Option<ActiveInput>,
     pub signal_hdr: Card<bool>,
     pub sound_effect: Card<SoundEffectBody>,
     pub state_observed_ms: u64,
@@ -145,9 +165,17 @@ impl<D: ExactDeadlineDriver, Clock: FnMut() -> u64> DesktopDashboard<D, Clock> {
     /// Explicit grouped refresh: state, optionally negotiated signal and audio.
     /// Mandatory state or terminal channel errors erase the entire batch.
     pub fn refresh(&mut self, session: DashboardSession) -> Result<&DashboardRead, DashboardError> {
+        self.refresh_group(session, false)
+    }
+
+    pub(crate) fn refresh_with_source(&mut self, session: DashboardSession) -> Result<&DashboardRead, DashboardError> {
+        self.refresh_group(session, true)
+    }
+
+    fn refresh_group(&mut self, session: DashboardSession, include_input: bool) -> Result<&DashboardRead, DashboardError> {
         self.check(session)?;
         self.latest = None;
-        match self.read_group(session.generation) {
+        match self.read_group(session.generation, include_input) {
             Ok(read) => {
                 self.check(session)?;
                 self.latest = Some(read);
@@ -167,7 +195,7 @@ impl<D: ExactDeadlineDriver, Clock: FnMut() -> u64> DesktopDashboard<D, Clock> {
         Ok(self.latest.as_ref())
     }
 
-    fn read_group(&mut self, generation: u64) -> Result<DashboardRead, DashboardError> {
+    fn read_group(&mut self, generation: u64, include_input: bool) -> Result<DashboardRead, DashboardError> {
         let state = self.read(generation, OrdinaryRead::State { include_desktop: true })?;
         if !state.supplied_object() { return Err(DashboardError::InvalidState); }
         let basic = agent_audio::parse_basic(state.body().get().as_bytes())
@@ -176,7 +204,27 @@ impl<D: ExactDeadlineDriver, Clock: FnMut() -> u64> DesktopDashboard<D, Clock> {
         let sound_effect = self.optional(generation, OrdinaryRead::SoundEffect, |wire| {
             agent_audio::parse_sound_effect(wire).ok()
         })?;
-        Ok(DashboardRead { basic, signal_hdr, sound_effect, state_observed_ms: state.observed_at_ms() })
+        let active_input = if include_input { self.current_input(generation, &state)? } else { None };
+        Ok(DashboardRead { basic, active_input, signal_hdr, sound_effect, state_observed_ms: state.observed_at_ms() })
+    }
+
+    fn current_input(&mut self, generation: u64, before: &ReadObservation) -> Result<Option<ActiveInput>, DashboardError> {
+        match parse_desktop_active(before) {
+            Some(true) => return Ok(Some(ActiveInput::Desktop)),
+            None => return Ok(None),
+            Some(false) => {}
+        }
+        let Card::Observed(source) = self.optional(generation, OrdinaryRead::LastExternalSource, parse_external_port)? else {
+            return Ok(None);
+        };
+        // A setting alone can be retained from before entering Android desktop.
+        // A second correlated state reply must agree it is still external.
+        let after = self.read(generation, OrdinaryRead::State { include_desktop: true })?;
+        Ok(match parse_desktop_active(&after) {
+            Some(false) => Some(source.into()),
+            Some(true) => Some(ActiveInput::Desktop),
+            None => None,
+        })
     }
 
     fn optional<T>(
@@ -225,6 +273,27 @@ impl<D: ExactDeadlineDriver, Clock: FnMut() -> u64> DesktopDashboard<D, Clock> {
     fn now(&self) -> Result<u64, DashboardError> {
         self.clock.sample().ok_or(DashboardError::Clock)
     }
+}
+
+fn parse_desktop_active(observation: &ReadObservation) -> Option<bool> {
+    if !observation.supplied_object() { return None; }
+    #[derive(serde::Deserialize)]
+    struct State {
+        #[serde(rename = "desktopActive")]
+        desktop: Option<bool>,
+    }
+    serde_json::from_str::<State>(observation.body().get()).ok()?.desktop
+}
+
+fn parse_external_port(wire: &[u8]) -> Option<Source> {
+    let object = serde_json::from_slice::<serde_json::Value>(wire).ok()?;
+    let token = object.get(LAST_EXTERNAL_SOURCE_KEY)?;
+    let port = match token.as_str() {
+        Some("23") => 23, Some("24") => 24, Some("29") => 29, Some("30") => 30,
+        Some(_) => return None,
+        None => u8::try_from(token.as_u64()?).ok()?,
+    };
+    Source::try_from(port).ok()
 }
 
 // Pinned Python Agent v3 video_signal_info: mandatory integer hdrType,

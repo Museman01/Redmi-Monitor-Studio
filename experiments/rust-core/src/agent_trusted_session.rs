@@ -3,7 +3,7 @@
 
 use crate::agent_deadline_channel::ClockDomain;
 use crate::agent_identity::{DeviceScope, IdentityError, KnownDeviceStore, ProvisionedDevices};
-use crate::agent_read::{parse_hello, read_request, Capability, HelloCaps, Read, ReadError};
+use crate::agent_read::{parse_hello, read_request, Capability, HelloCaps, Namespace, Read, ReadError};
 use crate::agent_read_stream::{ReplyFrame, ReplyStream, StreamReadError};
 use serde_json::value::RawValue;
 use std::fmt;
@@ -14,6 +14,8 @@ const OPERATION_MS: u64 = 2_000;
 const MAX_UNMATCHED: usize = 16;
 static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 
+pub(crate) const LAST_EXTERNAL_SOURCE_KEY: &str = "mitv.tvplayer.hdmi.last.source";
+
 /// Deliberately omits arbitrary setting keys, subscriptions, and write verbs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OrdinaryRead {
@@ -21,6 +23,7 @@ pub enum OrdinaryRead {
     State { include_desktop: bool },
     VideoInfo,
     SoundEffect,
+    LastExternalSource,
 }
 
 impl From<OrdinaryRead> for Read<'static> {
@@ -30,6 +33,7 @@ impl From<OrdinaryRead> for Read<'static> {
             OrdinaryRead::State { include_desktop } => Self::State { include_desktop },
             OrdinaryRead::VideoInfo => Self::VideoInfo,
             OrdinaryRead::SoundEffect => Self::SoundEffect,
+            OrdinaryRead::LastExternalSource => Self::Settings { keys: &[LAST_EXTERNAL_SOURCE_KEY], namespace: Namespace::Global },
         }
     }
 }

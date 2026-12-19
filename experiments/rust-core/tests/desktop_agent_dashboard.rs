@@ -477,3 +477,81 @@ fn desktop_owner_never_publishes_wrong_peer_or_late_provider_result() {
         }
     }
 }
+
+#[test]
+fn desktop_worker_connects_then_reads_only_the_current_explicit_selection() {
+    use redmi_wire_core::desktop_agent_dashboard::{
+        owner::{Error, Phase, SelectionOwner},
+        worker::{ReadWorker, Worker},
+    };
+    let rig = Rig::new(br#"{"t":"res","id":1,"ok":true,"b":{"volume":0,"max":60,"muted":false,"backlight":26}}
+{"t":"res","id":2,"ok":true,"b":{"hdrType":0,"isHDR":false}}
+{"t":"res","id":3,"ok":true,"b":{"activeModeId":3,"outputDevice":4,"dapSurround":5,"dapDialogueEnhance":6,"dapBassEnhance":7,"eqLevels":[0,1,-1,2,-2]}}
+"#);
+    let dashboard = with_exact_clock(&rig.clock).unwrap();
+    let mut worker = Worker::new(dashboard, rig.store, rig.provider);
+    let owner = SelectionOwner::default();
+    owner.replace_catalog(1, Some(vec![rig.selected])).unwrap();
+    let picked = owner.select(1, owner.status().unwrap().generation, 0).unwrap();
+    assert!(matches!(worker.read(&owner, 1, picked.generation), Err(Error::NotPending)));
+    assert!(rig.trace.requests.borrow().is_empty());
+
+    let connected = worker.connect(&owner, 1, picked.generation).unwrap();
+    assert_eq!(connected.phase, Phase::ProviderVerified);
+    assert!(rig.trace.requests.borrow().is_empty());
+    let observation = worker.read(&owner, connected.revision, connected.generation).unwrap();
+    assert_eq!((observation.selected_id, observation.generation), (0, connected.generation));
+    assert_eq!((observation.volume, observation.volume_max, observation.muted), (Some(0), Some(60), Some(false)));
+    assert_eq!((observation.backlight, observation.signal_hdr), (Some(26), Some(false)));
+    assert_eq!(rig.trace.requests.borrow().iter().map(|v| v["cmd"].as_str().unwrap()).collect::<Vec<_>>(),
+        vec!["state", "video.info", "soundEffectGet"]);
+
+    owner.cancel(1, connected.generation).unwrap();
+    worker.retire_if_obsolete(&owner);
+    assert_eq!(rig.trace.dropped.get(), 1);
+    assert!(matches!(worker.read(&owner, 1, connected.generation), Err(Error::StaleGeneration)));
+    assert_eq!(rig.trace.requests.borrow().len(), 3);
+}
+
+#[test]
+fn desktop_worker_distinguishes_active_input_from_a_retained_setting() {
+    use redmi_wire_core::desktop_agent_dashboard::{
+        owner::SelectionOwner,
+        worker::{ReadWorker, Worker},
+        ActiveInput,
+    };
+    for (before, setting, after, result, reads) in [
+        (json!({"desktopActive":true}), json!({}), json!({}), Some(ActiveInput::Desktop), 1),
+        (json!({}), json!({}), json!({}), None, 1),
+        (json!({"desktopActive":1}), json!({}), json!({}), None, 1),
+        (json!({"desktopActive":false}), json!({"mitv.tvplayer.hdmi.last.source":"29"}), json!({"desktopActive":false}), Some(ActiveInput::Dp), 3),
+        (json!({"desktopActive":false}), json!({"mitv.tvplayer.hdmi.last.source":24}), json!({"desktopActive":true}), Some(ActiveInput::Desktop), 3),
+        (json!({"desktopActive":false}), json!({"mitv.tvplayer.hdmi.last.source":"30"}), json!({}), None, 3),
+        (json!({"desktopActive":false}), json!({"mitv.tvplayer.hdmi.last.source":"99"}), json!({}), None, 2),
+    ] {
+        let mut lines = String::new();
+        for (idx, body) in [before, setting, after].into_iter().take(reads).enumerate() {
+            lines.push_str(&json!({"t":"res","id":idx + 1,"ok":true,"b":body}).to_string());
+            lines.push('\n');
+        }
+        let mut rig = Rig::new(lines.as_bytes());
+        rig.provider.caps = json!({"videoSignal":false,"soundEffect":false});
+        let dash = with_exact_clock(&rig.clock).unwrap();
+        let owner = SelectionOwner::default();
+        owner.replace_catalog(1, Some(vec![rig.selected])).unwrap();
+        let picked = owner.select(1, owner.status().unwrap().generation, 0).unwrap();
+        let mut worker = Worker::new(dash, rig.store, rig.provider);
+        let connected = worker.connect(&owner, 1, picked.generation).unwrap();
+        let observed = worker.read(&owner, 1, connected.generation).unwrap();
+        assert_eq!(observed.active_input, result);
+        let sent = rig.trace.requests.borrow();
+        assert_eq!(sent.len(), reads);
+        assert_eq!(sent[0], json!({"t":"req","id":1,"cmd":"state","p":{"desktop":true}}));
+        if reads > 1 {
+            assert_eq!(sent[1], json!({"t":"req","id":2,"cmd":"setting.getBatch","p":{"keys":["mitv.tvplayer.hdmi.last.source"],"ns":"global"}}));
+        }
+        if reads > 2 {
+            assert_eq!(sent[2], json!({"t":"req","id":3,"cmd":"state","p":{"desktop":true}}));
+        }
+    }
+}

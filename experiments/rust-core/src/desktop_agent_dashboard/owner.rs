@@ -220,9 +220,21 @@ impl SelectionOwner {
     pub fn refresh<D: ExactDeadlineDriver, C: FnMut() -> u64>(
         &self, receipt: &VerifiedGeneration, dashboard: &mut DesktopDashboard<D, C>,
     ) -> Result<DashboardRead, Error> {
+        self.refresh_group(receipt, dashboard, false)
+    }
+
+    pub(crate) fn refresh_with_source<D: ExactDeadlineDriver, C: FnMut() -> u64>(
+        &self, receipt: &VerifiedGeneration, dashboard: &mut DesktopDashboard<D, C>,
+    ) -> Result<DashboardRead, Error> {
+        self.refresh_group(receipt, dashboard, true)
+    }
+
+    fn refresh_group<D: ExactDeadlineDriver, C: FnMut() -> u64>(
+        &self, receipt: &VerifiedGeneration, dashboard: &mut DesktopDashboard<D, C>, include_input: bool,
+    ) -> Result<DashboardRead, Error> {
         if !Arc::ptr_eq(&self.0, &receipt.owner) { return Err(Error::StaleGeneration); }
         let session = receipt.session()?;
-        let observation = dashboard.refresh(session).cloned();
+        let observation = if include_input { dashboard.refresh_with_source(session) } else { dashboard.refresh(session) }.cloned();
         if !self.is_current(receipt) {
             let _ = dashboard.cancel();
             return Err(Error::StaleGeneration);
