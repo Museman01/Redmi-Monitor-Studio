@@ -36,6 +36,14 @@ Check the size and digest of an already saved Agent APK:
 
 This uses the embedded v2.0 release pin. It does not download or install anything, and a match is not Android signature verification.
 
+Preview a nominal 1,440-minute rule day from an explicitly selected saved profile library:
+
+    cargo run --manifest-path experiments/rust-core/Cargo.toml -- rule-day --file profiles.json --day 2024-02-29
+    cargo run --manifest-path experiments/rust-core/Cargo.toml -- rule-day --file profiles.json --day 2024-02-29 --compare proposed.json
+    cargo run --manifest-path experiments/rust-core/Cargo.toml -- rule-day --file profiles.json --day 2024-02-29 --assume-starting-profile PROFILE_ID
+
+The last two options are mutually exclusive. Compare reports only changes to the winning rule and target IDs; transition preview starts at midnight without a session and assumes every simulated action succeeds. The date must be canonical Gregorian `YYYY-MM-DD` (unlike Python, no compact or ISO week date). There is no clock, timezone, DST, scheduler, monitor connection, or file write. The command validates the saved library, including persistence fields, but does not use saved active state, baseline or session to seed the preview or offer round-trip persistence. Explicit regular inputs are limited to 1 MiB each and reports to 256 KiB. Invalid input produces no report and errors do not expose selected paths, IDs or file contents. Choose files from a known local directory; the path check cannot identify network mounts. Rust additionally rejects invalid Unicode/lone surrogates and deeply nested extension JSON beyond its parser limit.
+
 The positional address diagnostics command is read-only. It requires an authorized ADB connection; a custom executable can be selected with --adb. The source backend checks the independently known 2025 Android model before writing. Last-source readback does not establish visual success.
 
 The BLE session requires a fresh connection after ambiguous failures. Actual GATT, MTK helpers, advanced picture controls and 2026 firmware writes still require integration and hardware verification. Python remains the reference; the new ADB integration test runs a compiled simulated ADB executable, not monitor hardware.
