@@ -52,7 +52,7 @@ Microsoft documents the CCD [monitor interface path][name], an exact-path
 node. They do not establish a documented raw binary EDID device-property
 contract for that exact device node. The separately documented
 [WMI raw EDID methods][wmi-edid] take a WMI monitor instance, and the examined
-contracts do not specify an exact CCD-interface-to-WMI-instance mapping. No
+contracts do not specify an exact CCD-interface-to-WMI-instance mapping. No raw EDID
 native reader was added; do not guess a WMI instance name, registry value, or
 native numeric encoding. The locked windows-sys 0.61.2 bindings supply the
 SetupAPI signatures, not a provenance contract for the EDID bytes.
@@ -72,3 +72,27 @@ The existing native inventory, CLI and preview do not call this module.
 [open-interface]: https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupdiopendeviceinterfacew
 [details]: https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupdigetdeviceinterfacedetailw
 [wmi-edid]: https://learn.microsoft.com/en-us/windows/win32/wmicoreprov/wmimonitordescriptormethods
+
+## Exact interface enabled state (Windows source only)
+
+`selected::read_selected_enabled` adds one documented, read-only property
+query: [CM_Get_Device_Interface_PropertyW][cm-interface-property] retrieves
+[DEVPKEY_DeviceInterface_Enabled][interface-enabled] for the exact caller-
+selected CCD interface spelling. It uses one byte, checks the exact Boolean
+type/size/value, and makes no fallback lookup, registry access, enumeration,
+or retry. Errors and missing, ambiguous, forced, stale or changed selections
+do not produce evidence. A trusted caller provides a complete CCD capture
+before the operation and a fresh complete capture callback afterward. The
+owner must already have authorized the selected interface and recheck the
+current generation before consuming the result. The evidence exposes whether
+the interface was enabled, not its path or authorizing identity; comparison
+against a current selection checks its exact key and path.
+
+An enabled PnP interface is **not** a monitor identity, connection guarantee,
+EDID mapping, HDR/DDC capability, or authorization to perform any writes.
+This does not change the existing raw-EDID limitation. Nothing calls the
+native query by default. Validation uses injected in-memory selections,
+captures and property results plus a Windows compiler check only.
+
+[cm-interface-property]: https://learn.microsoft.com/en-us/windows/win32/api/cfgmgr32/nf-cfgmgr32-cm_get_device_interface_propertyw
+[interface-enabled]: https://learn.microsoft.com/en-us/windows-hardware/drivers/install/devpkey-deviceinterface-enabled

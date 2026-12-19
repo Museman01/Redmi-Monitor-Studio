@@ -27,7 +27,7 @@ windows-builtin-brightness-wmi = ["windows-sys/Win32_System_Com", "windows-sys/W
 windows-agent-credential-source = []
 offline-agent-replay = []
 fixture-command-roundtrip = []
-windows-display-inventory = ["windows-sys/Win32_Devices_Display", "windows-sys/Win32_Graphics_Gdi"]
+windows-display-inventory = ["windows-sys/Win32_Devices_Display", "windows-sys/Win32_Graphics_Gdi", "windows-sys/Win32_Devices_DeviceAndDriverInstallation", "windows-sys/Win32_Devices_Properties"]
 windows-fixture-tray = ["windows-fixture-preview", "windows-sys/Win32_UI_Shell"]
 windows-fixture-preview = [
     "windows-sys/Win32_Graphics_Gdi",
