@@ -1,4 +1,4 @@
-:root { font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif; font-size: 14px; font-synthesis: none; }
+:root { font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif; font-size: 14px; font-synthesis: none; text-rendering: optimizeLegibility; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 * { box-sizing: border-box; }
 body { margin: 0; }
 button, input, select { font: inherit; }
@@ -55,7 +55,7 @@ p { line-height: 1.65; }
 .control-row > span svg { color: var(--muted); }
 .control-row input[type=range] { width: min(42%, 240px); min-width: 72px; }
 input[type=range], input[type=checkbox] { accent-color: var(--accent); cursor: pointer; }
-output { width: 40px; text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
+output { min-width: 44px; padding: 2px 7px; border-radius: 999px; background: var(--hover); text-align: center; font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 600; contain: layout style; }
 .control-row .toggle { width: 19px; height: 19px; }
 button, select, input:not([type=range]):not([type=checkbox]) { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 8px 12px; }
 button:hover:not(:disabled), select:hover { background: var(--hover); }
@@ -96,3 +96,16 @@ footer span { margin: 0 6px; }
 
 input[type=file]{max-width:100%;min-width:0}
 @media(max-width:480px){.lab-panel .panel-heading>button{max-width:100%}.toolbar-right{max-width:100%;flex-wrap:wrap}.panel .connect{min-width:0}.panel .connect>*{min-width:0;max-width:100%}}
+
+/* Scoped containment, refined scrollbars, active icon accent and high-contrast fallback. */
+.panel, .control-row { contain: layout style; }
+nav button.active svg { color: var(--accent); }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--line); border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); background-clip: content-box; }
+@media (forced-colors: active) {
+  .rail, .panel, .tiles button, .toolbar-right, button, select, input, .toggle { border: 1px solid CanvasText; box-shadow: none; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+  nav button.active::before { background: Highlight; }
+}

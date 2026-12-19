@@ -1,5 +1,4 @@
 <script lang="ts">
-  import AgentConnection from "./AgentConnection.svelte"
   import { offlinePreview, native, diagnose, sourceName, initial, previewInputs, displayName, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession, authorizeSource, vendorProbe, syncWindowMemory, connectionEpoch, pictureEvidence } from './device'
   import { applyControl, canControlSource } from './control'
   import type { LiveConnection, Input, Discovery, VendorProbe, PictureEvidence, CacheValue } from './device'
@@ -261,14 +260,14 @@
 {/snippet}
 
 {#snippet monitor()}
-  <svg class="monitor-art" viewBox="0 0 260 160" aria-hidden="true">
+  <svg class="monitor-art" viewBox="0 0 260 160" aria-hidden="true" style="--screen-level: {(0.52 + device.brightness * 0.0048).toFixed(3)}" data-hdr={device.hdr ? 'on' : 'off'}>
     <defs>
       <linearGradient id="wallpaper" x1="0" y1="0" x2="1" y2="1">
         <stop stop-color="#15243f"/><stop offset=".55" stop-color="#2e527c"/><stop offset="1" stop-color="#9bbdca"/>
       </linearGradient>
     </defs>
-    <rect x="10" y="8" width="240" height="136" rx="5" fill="#222832"/>
-    <rect x="14" y="12" width="232" height="127" rx="2" fill="url(#wallpaper)"/>
+    <rect class="monitor-bezel" x="10" y="8" width="240" height="136" rx="5" fill="#222832"/>
+    <rect class="monitor-screen" x="14" y="12" width="232" height="127" rx="2" fill="url(#wallpaper)"/>
     <path d="M14 114 Q88 24 149 76 T246 36 L246 139 H14Z" fill="#a8cbd4" opacity=".28"/>
     <path d="M14 136 Q99 67 159 102 T246 75 V139 H14Z" fill="#c9e2df" opacity=".25"/>
     <path d="M130 144v9 M105 156h50" stroke="#59616c" stroke-width="5" stroke-linecap="round"/>
@@ -342,7 +341,10 @@
             <label for="address">显示器 IP 地址</label>
             <div class="connect-row"><input id="address" placeholder="192.168.2.100:5555" bind:value={address} oninput={invalidate} disabled={busy}/><button class="primary" type="submit" disabled={!native || busy || !address.trim()}>{busy ? '正在连接…' : connection?'重新连接':'连接'}</button></div>
           </form>
-          <AgentConnection supported={native}/>
+          {#await import('./AgentConnection.svelte')}
+          {:then module}
+            <module.default supported={native}/>
+          {/await}
           <details class="extra"><summary>连接选项</summary><label class="mode-switch"><input type="checkbox" class="toggle" bind:checked={retryConnection} disabled={busy||!native}/> 连接失败时重试</label></details>
           {#if connection}<button style="margin-top:12px" disabled={busy} onclick={disconnectDevice}>断开连接</button>{/if}
           {#if !native}<p class="hint">连接设备需要桌面程序。</p>{/if}
