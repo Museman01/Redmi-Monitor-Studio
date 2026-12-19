@@ -9,7 +9,7 @@ pub mod worker;
 use crate::{
     agent_audio::{self, BasicAudio, SoundEffectBody},
     agent_deadline_channel::{ExactDeadlineChannel, ExactDeadlineClock, ExactDeadlineDriver},
-    agent_identity::{DeviceScope, IdentityError, KnownDeviceStore, ProvisionedDevices},
+    agent_identity::{DeviceScope, IdentityError, KnownDeviceStore, LegacyCredentialSource, ProvisionedDevices, ScopedCredentialSource},
     agent_read::ReadError,
     agent_trusted_session::{AuthenticatedProvider, OrdinaryRead, ReadObservation, SessionBridge, SessionError, LAST_EXTERNAL_SOURCE_KEY},
     Source,
@@ -130,6 +130,14 @@ impl<D: ExactDeadlineDriver, Clock: FnMut() -> u64> DesktopDashboard<D, Clock> {
     where S: KnownDeviceStore,
           P: AuthenticatedProvider<S::Handle, Channel = ExactDeadlineChannel<D>>,
     {
+        self.connect_scoped(choice, origin, &mut LegacyCredentialSource(store), provider)
+    }
+
+    pub(crate) fn connect_scoped<S, P>(
+        &mut self, choice: DeviceScope, origin: Origin, store: &mut S, provider: Option<&mut P>,
+    ) -> Result<DashboardSession, DashboardError>
+    where S: ScopedCredentialSource, P: AuthenticatedProvider<S::Handle, Channel = ExactDeadlineChannel<D>>,
+    {
         self.cancel()?;
         let now = self.now()?;
         let attempt = self.controller.select(choice, origin, now)
@@ -143,7 +151,7 @@ impl<D: ExactDeadlineDriver, Clock: FnMut() -> u64> DesktopDashboard<D, Clock> {
     fn establish_attempt<S, P>(
         &mut self, attempt: crate::connection_controller::Attempt, store: &mut S, provider: Option<&mut P>,
     ) -> Result<DashboardSession, DashboardError>
-    where S: KnownDeviceStore,
+    where S: ScopedCredentialSource,
           P: AuthenticatedProvider<S::Handle, Channel = ExactDeadlineChannel<D>>,
     {
         let provider = provider.ok_or(DashboardError::NoProvider)?;
@@ -151,7 +159,7 @@ impl<D: ExactDeadlineDriver, Clock: FnMut() -> u64> DesktopDashboard<D, Clock> {
         let generation = self.generation.checked_add(1).ok_or(DashboardError::Exhausted)?;
         self.bridge.select(generation, Some(attempt.scope.clone())).map_err(DashboardError::Session)?;
         self.generation = generation;
-        self.bridge.establish(generation, allowed, store, provider).map_err(DashboardError::Session)?;
+        self.bridge.establish_scoped(generation, allowed, store, provider).map_err(DashboardError::Session)?;
         let now = self.now()?;
         self.controller.complete(attempt.id, Observation::Ready(attempt.scope), now)
             .map_err(DashboardError::Selection)?;

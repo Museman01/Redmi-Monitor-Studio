@@ -2,7 +2,7 @@
 //! This module neither implements authentication nor opens a connection.
 
 use crate::agent_deadline_channel::ClockDomain;
-use crate::agent_identity::{DeviceScope, IdentityError, KnownDeviceStore, ProvisionedDevices};
+use crate::agent_identity::{DeviceScope, IdentityError, KnownDeviceStore, LegacyCredentialSource, ProvisionedDevices, ScopedCredentialSource};
 use crate::agent_read::{parse_hello, read_request, Capability, HelloCaps, Namespace, Read, ReadError};
 use crate::agent_read_stream::{ReplyFrame, ReplyStream, StreamReadError};
 use serde_json::value::RawValue;
@@ -249,6 +249,14 @@ impl<C: AuthenticatedChannel, Clock: FnMut() -> u64> SessionBridge<C, Clock> {
         S: KnownDeviceStore,
         P: AuthenticatedProvider<S::Handle, Channel = C>,
     {
+        self.establish_scoped(generation, allowed, &mut LegacyCredentialSource(store), provider)
+    }
+
+    pub fn establish_scoped<S, P>(
+        &mut self, generation: u64, allowed: &ProvisionedDevices, store: &mut S, provider: &mut P,
+    ) -> Result<(), SessionError>
+    where S: ScopedCredentialSource, P: AuthenticatedProvider<S::Handle, Channel = C>,
+    {
         if generation != self.generation {
             return Err(SessionError::StaleSelection);
         }
@@ -258,9 +266,8 @@ impl<C: AuthenticatedChannel, Clock: FnMut() -> u64> SessionBridge<C, Clock> {
         let scope = selected.scope.clone();
         let started = self.now()?;
         let deadline = started.checked_add(OPERATION_MS).ok_or(SessionError::Clock)?;
-        let handle = allowed.lookup(store, &scope)
-            .and_then(|credential| credential.into_handle_for(&scope))
-            .map_err(SessionError::Identity)?;
+        allowed.require_scope(&scope).map_err(SessionError::Identity)?;
+        let handle = store.load_for(allowed, &scope).map_err(SessionError::Identity)?;
         if self.now()? >= deadline { return Err(SessionError::Deadline); }
         let proof = provider.establish(&scope, generation, handle, deadline)
             .map_err(SessionError::Provider)?;

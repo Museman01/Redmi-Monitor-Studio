@@ -36,6 +36,13 @@ pub struct ExactDeadlineClock {
 }
 
 impl ExactDeadlineClock {
+    /// Start a process-local clock for the Agent worker. Create it inside
+    /// that worker and share this same instance with its trusted provider.
+    pub fn monotonic() -> Self {
+        let origin = std::time::Instant::now();
+        Self::new(move || u64::try_from(origin.elapsed().as_millis()).ok())
+    }
+
     pub fn new(sample: impl FnMut() -> Option<u64> + 'static) -> Self {
         Self {
             state: Rc::new(RefCell::new(ClockState {

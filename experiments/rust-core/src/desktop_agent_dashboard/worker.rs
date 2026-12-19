@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     agent_deadline_channel::{ExactDeadlineChannel, ExactDeadlineDriver},
-    agent_identity::KnownDeviceStore,
+    agent_identity::{KnownDeviceStore, LegacyCredentialSource, ScopedCredentialSource},
     agent_trusted_session::AuthenticatedProvider,
 };
 use serde::Serialize;
@@ -38,8 +38,14 @@ pub struct Worker<D, C, S, P> {
     active: Option<VerifiedGeneration>,
 }
 
-impl<D, C, S, P> Worker<D, C, S, P> {
+impl<D, C, S: KnownDeviceStore, P> Worker<D, C, LegacyCredentialSource<S>, P> {
     pub fn new(dashboard: DesktopDashboard<D, C>, store: S, provider: P) -> Self {
+        Self::with_scoped_source(dashboard, LegacyCredentialSource(store), provider)
+    }
+}
+
+impl<D, C, S: ScopedCredentialSource, P> Worker<D, C, S, P> {
+    pub fn with_scoped_source(dashboard: DesktopDashboard<D, C>, store: S, provider: P) -> Self {
         Self { dashboard, store, provider, active: None }
     }
 }
@@ -52,13 +58,13 @@ fn exact(status: &Status, revision: u64, generation: u64, phase: Phase) -> Resul
 }
 
 impl<D, C, S, P> ReadWorker for Worker<D, C, S, P>
-where D: ExactDeadlineDriver, C: FnMut() -> u64, S: KnownDeviceStore,
+where D: ExactDeadlineDriver, C: FnMut() -> u64, S: ScopedCredentialSource,
     P: AuthenticatedProvider<S::Handle, Channel = ExactDeadlineChannel<D>>,
 {
     fn connect(&mut self, owner: &SelectionOwner, revision: u64, generation: u64) -> Result<Status, Error> {
         let selected = exact(&owner.status()?, revision, generation, Phase::Pending)?;
         self.retire_if_obsolete(owner);
-        let active = owner.establish(generation, &mut self.dashboard, &mut self.store, &mut self.provider)?;
+        let active = owner.establish_scoped(generation, &mut self.dashboard, &mut self.store, &mut self.provider)?;
         let current = owner.status()?;
         if exact(&current, revision, generation, Phase::ProviderVerified) != Ok(selected)
             || !owner.is_current(&active) {
@@ -89,6 +95,81 @@ where D: ExactDeadlineDriver, C: FnMut() -> u64, S: KnownDeviceStore,
         if self.active.as_ref().is_some_and(|active| !owner.is_current(active)) {
             let _ = self.dashboard.cancel();
             self.active = None;
+        }
+    }
+}
+
+/// Backend-only mailbox. Provider, exact clock and account-local credential
+/// objects are created and dropped on the worker, not moved across threads.
+/// Dropping the last mailbox stops the worker after any admitted operation.
+pub mod thread {
+    use super::{Error, ReadSnapshot, ReadWorker, SelectionOwner, Status};
+    use std::{io, sync::mpsc, thread};
+
+    type Response<T> = mpsc::SyncSender<Result<T, Error>>;
+    enum Request {
+        Connect { revision: u64, generation: u64, reply: Response<Status> },
+        Read { revision: u64, generation: u64, reply: Response<ReadSnapshot> },
+        Retire,
+    }
+
+    #[derive(Clone)]
+    pub struct Mailbox(mpsc::SyncSender<Request>);
+
+    impl Mailbox {
+        /// The factory may construct a non-Send backend, but must not connect
+        /// or load credentials. User selection and connection are explicit calls.
+        pub fn spawn<F, W>(owner: SelectionOwner, factory: F) -> io::Result<Self>
+        where F: FnOnce() -> io::Result<W> + Send + 'static, W: ReadWorker + 'static,
+        {
+            let (requests, receiver) = mpsc::sync_channel(4);
+            let (ready, started) = mpsc::sync_channel(0);
+            thread::Builder::new().name("redmi-agent-worker".into()).spawn(move || {
+                let mut worker = match factory() {
+                    Ok(worker) => worker,
+                    Err(_) => { let _ = ready.send(false); return; }
+                };
+                if ready.send(true).is_err() { return; }
+                while let Ok(request) = receiver.recv() {
+                    worker.retire_if_obsolete(&owner);
+                    match request {
+                        Request::Connect { revision, generation, reply } => {
+                            let _ = reply.send(worker.connect(&owner, revision, generation));
+                        }
+                        Request::Read { revision, generation, reply } => {
+                            let _ = reply.send(worker.read(&owner, revision, generation));
+                        }
+                        Request::Retire => {}
+                    }
+                    // Selection/revocation updates the owner before the
+                    // notification can be queued. Cover races during an I/O.
+                    worker.retire_if_obsolete(&owner);
+                }
+            })?;
+            if started.recv().ok() != Some(true) {
+                return Err(io::Error::other("Agent worker unavailable"));
+            }
+            Ok(Self(requests))
+        }
+
+        pub fn connect(&self, revision: u64, generation: u64) -> Result<Status, Error> {
+            self.call(|reply| Request::Connect { revision, generation, reply })
+        }
+
+        pub fn read(&self, revision: u64, generation: u64) -> Result<ReadSnapshot, Error> {
+            self.call(|reply| Request::Read { revision, generation, reply })
+        }
+
+        pub fn notify_retire(&self) {
+            // If full, at least one admitted command will check revocation
+            // itself before and after touching the backend.
+            let _ = self.0.try_send(Request::Retire);
+        }
+
+        fn call<T>(&self, request: impl FnOnce(Response<T>) -> Request) -> Result<T, Error> {
+            let (reply, read) = mpsc::sync_channel(1);
+            self.0.try_send(request(reply)).map_err(|_| Error::ProviderUnavailable)?;
+            read.recv().map_err(|_| Error::ProviderUnavailable)?
         }
     }
 }

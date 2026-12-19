@@ -20,10 +20,11 @@ enforce the supplied absolute deadline across send and read; the bridge checks
 one injected monotonic clock throughout but cannot interrupt a blocking
 provider.
 
-Only ordinary ping, state, video information and sound effects reads are
-available. There are no writes, arbitrary keys or subscriptions. Advanced
-reads require explicit advertised capability; the absence of a legacy caps
-object grants only ping/state. A supplied non-object caps value is rejected.
+Ordinary ping, state, video information and sound effects plus the one fixed
+global last-input key are available. There are no writes, arbitrary keys or
+subscriptions. Advanced video and audio reads require explicit advertised
+capability. The desktop distinguishes a saved input hint from active input
+by checking desktop status before and after the setting lookup. A supplied non-object caps value is rejected.
 The bounded inbound decoder handles LF/CRLF and propagates matched payloads
 without changing their number spellings. At most 16 unmatched frames may be
 passed before the matching response; terminal errors retire the channel.
@@ -48,6 +49,13 @@ health, hardware effects, or ordering relative to newer captures.
   synchronous and single-flight, not the asynchronous Swift/Python client.
   No event delivery, discovery, provisioning, pairing, fallback or platform
   integration is ported by this module.
+
+The Windows desktop mailbox constructs the clock, selected-scope credential
+source, and adapter on one worker thread. This allows the Windows Credential
+Manager handle to stay on its owning thread and preserves the full endpoint
+plus device ID for each lookup, without translating it to an ID-only lookup.
+The default app still starts with no external provider and an empty catalog.
+An installed client key is not peer verification or write authorization.
 
 Only fictional, in-memory Rust fixtures exercise the provider boundary; they
 do not establish interoperability with a physical device or verify any

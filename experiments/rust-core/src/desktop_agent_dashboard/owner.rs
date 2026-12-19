@@ -4,7 +4,7 @@
 use super::{DashboardError, DashboardRead, DashboardSession, DesktopDashboard};
 use crate::{
     agent_deadline_channel::{ExactDeadlineChannel, ExactDeadlineDriver},
-    agent_identity::{DeviceScope, KnownDeviceStore, ProvisionedDevices},
+    agent_identity::{DeviceScope, KnownDeviceStore, LegacyCredentialSource, ProvisionedDevices, ScopedCredentialSource},
     agent_trusted_session::AuthenticatedProvider,
     connection_controller::{Authorization, Origin},
 };
@@ -174,6 +174,15 @@ impl SelectionOwner {
     where D: ExactDeadlineDriver, C: FnMut() -> u64, S: KnownDeviceStore,
           P: AuthenticatedProvider<S::Handle, Channel = ExactDeadlineChannel<D>>,
     {
+        self.establish_scoped(generation, dashboard, &mut LegacyCredentialSource(store), provider)
+    }
+
+    pub(crate) fn establish_scoped<D, C, S, P>(
+        &self, generation: u64, dashboard: &mut DesktopDashboard<D, C>, store: &mut S, provider: &mut P,
+    ) -> Result<VerifiedGeneration, Error>
+    where D: ExactDeadlineDriver, C: FnMut() -> u64, S: ScopedCredentialSource,
+          P: AuthenticatedProvider<S::Handle, Channel = ExactDeadlineChannel<D>>,
+    {
         let (catalog, scope) = {
             let mut state = self.0.lock().map_err(|_| Error::Lock)?;
             if generation != state.generation { return Err(Error::StaleGeneration); }
@@ -186,7 +195,7 @@ impl SelectionOwner {
             (catalog, scope)
         };
         let outcome = dashboard.replace_provisioning(generation, Authorization::Provisioned(catalog))
-            .and_then(|_| dashboard.connect(scope, Origin::Manual, store, Some(provider)));
+            .and_then(|_| dashboard.connect_scoped(scope, Origin::Manual, store, Some(provider)));
         let mut state = match self.0.lock() {
             Ok(state) => state,
             Err(_) => { let _ = dashboard.cancel(); return Err(Error::Lock); }

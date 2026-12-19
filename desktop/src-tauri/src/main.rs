@@ -244,10 +244,7 @@ async fn select_agent_candidate(window: tauri::WebviewWindow, revision: u64, gen
 ) -> Result<AgentSelectionStatus, String> {
     if window.label() != "main" { return Err("unavailable".into()); }
     let status = owner.select(revision, generation, id).map_err(|error| format!("{error:?}"))?;
-    let owner = owner.inner().clone();
-    let worker = worker.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || worker.retire_if_obsolete(&owner))
-        .await.map_err(|_| "Agent 工作进程不可用")?;
+    worker.notify_retire();
     Ok(status)
 }
 
@@ -257,32 +254,27 @@ async fn cancel_agent_selection(window: tauri::WebviewWindow, revision: u64, gen
 ) -> Result<AgentSelectionStatus, String> {
     if window.label() != "main" { return Err("unavailable".into()); }
     let status = owner.cancel(revision, generation).map_err(|error| format!("{error:?}"))?;
-    let owner = owner.inner().clone();
-    let worker = worker.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || worker.retire_if_obsolete(&owner))
-        .await.map_err(|_| "Agent 工作进程不可用")?;
+    worker.notify_retire();
     Ok(status)
 }
 
 #[tauri::command]
 async fn connect_selected_agent(window: tauri::WebviewWindow, revision: u64, generation: u64,
-    owner: tauri::State<'_, AgentSelectionOwner>, worker: tauri::State<'_, agent_worker::AgentWorker>,
+    worker: tauri::State<'_, agent_worker::AgentWorker>,
 ) -> Result<AgentSelectionStatus, String> {
     if window.label() != "main" { return Err("unavailable".into()); }
-    let owner = owner.inner().clone();
     let worker = worker.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || worker.connect(&owner, revision, generation))
+    tauri::async_runtime::spawn_blocking(move || worker.connect(revision, generation))
         .await.map_err(|_| "Agent 工作进程不可用")?
 }
 
 #[tauri::command]
 async fn refresh_agent_dashboard(window: tauri::WebviewWindow, revision: u64, generation: u64,
-    owner: tauri::State<'_, AgentSelectionOwner>, worker: tauri::State<'_, agent_worker::AgentWorker>,
+    worker: tauri::State<'_, agent_worker::AgentWorker>,
 ) -> Result<redmi_wire_core::desktop_agent_dashboard::worker::ReadSnapshot, String> {
     if window.label() != "main" { return Err("unavailable".into()); }
-    let owner = owner.inner().clone();
     let worker = worker.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || worker.read(&owner, revision, generation))
+    tauri::async_runtime::spawn_blocking(move || worker.read(revision, generation))
         .await.map_err(|_| "Agent 工作进程不可用")?
 }
 

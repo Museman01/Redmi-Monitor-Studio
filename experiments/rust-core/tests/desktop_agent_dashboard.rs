@@ -555,3 +555,58 @@ fn desktop_worker_distinguishes_active_input_from_a_retained_setting() {
         }
     }
 }
+
+#[test]
+fn mailbox_uses_thread_local_provider_and_full_scope_credential_without_background_io() {
+    use redmi_wire_core::{
+        desktop_agent_dashboard::{owner::{Phase, SelectionOwner}, worker::{thread::Mailbox, Worker}},
+        windows_agent_credential_source::{
+            GProAgentCredentialKey, GProAgentCredentialRecord, NamedGProAgentCredentialSource, WindowsAgentCredentialStore,
+        },
+    };
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    struct Named(Arc<AtomicUsize>);
+    impl NamedGProAgentCredentialSource for Named {
+        type Handle = ();
+        fn read_gpro_agent_entry(
+            &mut self, key: &GProAgentCredentialKey,
+        ) -> Result<Option<GProAgentCredentialRecord<()>>, StoreError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(key.scope(), &scope("monitor.example"));
+            let saved = GProAgentCredentialRecord::from_verified_entry("monitor.example", 9911, ID, ())?;
+            Ok(Some(saved))
+        }
+    }
+
+    let owner = SelectionOwner::default();
+    let count = Arc::new(AtomicUsize::new(0));
+    let for_thread = Arc::clone(&count);
+    let started_on = std::thread::current().id();
+    let mailbox = Mailbox::spawn(owner.clone(), move || {
+        assert_ne!(started_on, std::thread::current().id());
+        let mut rig = Rig::new(br#"{"t":"res","id":1,"ok":true,"b":{"backlight":26,"desktopActive":true}}
+"#);
+        rig.provider.caps = json!({"videoSignal":false,"soundEffect":false});
+        let store = WindowsAgentCredentialStore::new(rig.selected, Named(for_thread));
+        Ok(Worker::with_scoped_source(with_exact_clock(&rig.clock).unwrap(), store, rig.provider))
+    }).unwrap();
+
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+    assert!(mailbox.connect(0, 0).is_err());
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+    owner.replace_catalog(1, Some(vec![scope("monitor.example")])).unwrap();
+    let picked = owner.select(1, owner.status().unwrap().generation, 0).unwrap();
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+    let connected = mailbox.connect(1, picked.generation).unwrap();
+    assert_eq!(connected.phase, Phase::ProviderVerified);
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    let reading = mailbox.read(1, picked.generation).unwrap();
+    assert_eq!(reading.backlight, Some(26));
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+
+    owner.cancel(1, picked.generation).unwrap();
+    mailbox.notify_retire();
+    assert!(mailbox.read(1, picked.generation).is_err());
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+}
