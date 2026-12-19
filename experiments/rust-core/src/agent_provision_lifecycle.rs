@@ -229,6 +229,7 @@ struct Active {
     flow: Flow,
     phase: Phase,
     primary_failure: Option<Failure>,
+    install_claimed: bool,
 }
 
 /// Owns synthetic replay state only. Dropping the reducer loses all state;
@@ -318,12 +319,30 @@ impl FixtureLifecycle {
 
     fn begin(&mut self, owner: FixtureOwner, flow: Flow, phase: Phase) -> Attempt {
         let ticket = Attempt(Arc::new(()));
-        self.active = Some(Active { ticket: ticket.clone(), owner, flow, phase, primary_failure: None });
+        self.active = Some(Active { ticket: ticket.clone(), owner, flow, phase, primary_failure: None, install_claimed: false });
         ticket
     }
 
     pub fn phase(&self) -> Option<Phase> {
         self.active.as_ref().map(|active| active.phase)
+    }
+
+    pub(crate) fn claim_install_slot(&mut self, ticket: &Attempt, owner: FixtureOwner) -> bool {
+        let Some(active) = self.active.as_mut() else { return false };
+        if &active.ticket != ticket || active.owner != owner || active.phase != Phase::Install
+            || active.install_claimed
+        {
+            return false;
+        }
+        active.install_claimed = true;
+        true
+    }
+
+    pub(crate) fn matches_claimed_install(&self, ticket: &Attempt, owner: FixtureOwner) -> bool {
+        self.active.as_ref().is_some_and(|active| {
+            &active.ticket == ticket && active.owner == owner && active.phase == Phase::Install
+                && active.install_claimed
+        })
     }
 
     /// Consume one ordered fixture observation. Unexpected phase/ticket inputs
@@ -334,6 +353,28 @@ impl FixtureLifecycle {
         ticket: &Attempt,
         owner: Option<FixtureOwner>,
         observation: Observation,
+    ) -> Result<Progress, ReplayError> {
+        if matches!(observation, Observation::Install(_))
+            && self.active.as_ref().is_some_and(|active| {
+                &active.ticket == ticket && active.install_claimed
+            })
+        {
+            return Err(ReplayError::StaleAttempt);
+        }
+        self.observe_inner(ticket, owner, observation)
+    }
+
+    pub(crate) fn observe_claimed_install(
+        &mut self, ticket: &Attempt, owner: FixtureOwner, result: StepResult,
+    ) -> Result<Progress, ReplayError> {
+        if !self.matches_claimed_install(ticket, owner) {
+            return Err(ReplayError::StaleAttempt);
+        }
+        self.observe_inner(ticket, Some(owner), Observation::Install(result))
+    }
+
+    fn observe_inner(
+        &mut self, ticket: &Attempt, owner: Option<FixtureOwner>, observation: Observation,
     ) -> Result<Progress, ReplayError> {
         let Some(active) = self.active.as_ref().filter(|a| &a.ticket == ticket).cloned() else {
             return Err(ReplayError::StaleAttempt);

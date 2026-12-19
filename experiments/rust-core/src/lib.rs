@@ -10,6 +10,7 @@ pub mod saved_profile_plan;
 pub mod session;
 pub mod adb;
 pub mod agent_apk;
+pub mod agent_install_plan;
 pub mod brightness_curve;
 pub mod brightness_sync;
 pub mod compare_read;
