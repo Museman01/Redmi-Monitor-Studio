@@ -210,3 +210,5 @@ pub mod agent_trusted_session;
 pub mod windows_display_inventory;
 pub mod fixture_session;
 pub mod agent_control_request;
+#[cfg(feature = "offline-agent-replay")]
+pub mod offline_agent_replay;

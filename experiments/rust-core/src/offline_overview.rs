@@ -200,7 +200,7 @@ fn bounded(value: Option<u8>, min: u8, max: u8) -> Option<u8> {
     value.filter(|n| (min..=max).contains(n))
 }
 
-fn project(batch: OverviewFixture) -> OverviewReport {
+pub(crate) fn project(batch: OverviewFixture) -> OverviewReport {
     use Evidence::*;
     // Compare active sources, not the external settings mirror while on Desktop.
     let pair = match (batch.before, batch.after) {
