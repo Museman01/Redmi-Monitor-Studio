@@ -21,7 +21,7 @@ from .gpro_dashboard import page_scope, project_page
 from .gpro_read_evidence import Scope, capture
 from .gpro_refresh import MonitorRefresher, RefreshScope
 from .gpro_view_state import Page, ViewInputs
-from .gprocopilot import AgentError, Credentials
+from .gprocopilot import AgentAuthenticationError, AgentError, AgentProtocolError, Credentials
 
 _LOCAL_V4 = tuple(ipaddress.ip_network(net) for net in
                   ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"))
@@ -102,12 +102,29 @@ def main(argv: list[str] | None = None, *,
         if not isinstance(device_id, str) or re.fullmatch(r"[0-9a-f]{32}", device_id) is None:
             raise ValueError("invalid pairing ID format")
         credentials = Credentials(device_id, prompt_token("Paired Agent token: "))
+    except (ValueError, OSError, EOFError, getpass.GetPassWarning):
+        print("Read-only inspection could not read valid pairing inputs locally.", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+    try:
         result=asyncio.run(inspect_once(args.host,args.port,credentials,scope,
                                        make_refresher=make_refresher,page=args.page,
                                        evidence=Scope(args.evidence) if args.evidence else None))
-    except (ValueError, AgentError, OSError, asyncio.TimeoutError, EOFError, getpass.GetPassWarning,
-            argparse.ArgumentTypeError):
-        print("Read-only inspection failed. Check the pairing, input and connection.",file=sys.stderr)
+    except asyncio.TimeoutError:
+        print("Read-only inspection timed out waiting for the selected Agent.", file=sys.stderr)
+        return 2
+    except AgentAuthenticationError:
+        print("Read-only inspection could not verify the selected Agent or pairing.", file=sys.stderr)
+        return 2
+    except AgentProtocolError:
+        print("Read-only inspection received an invalid or unsupported Agent reply.", file=sys.stderr)
+        return 2
+    except OSError:
+        print("Read-only inspection could not use the selected connection.", file=sys.stderr)
+        return 2
+    except (ValueError, AgentError, EOFError, argparse.ArgumentTypeError):
+        print("Read-only inspection did not complete for the selected scope.", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 130

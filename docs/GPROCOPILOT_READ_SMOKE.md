@@ -70,3 +70,7 @@ Audio distinguishes an Agent that did not advertise sound-effect reads from
 an advertised sound-effect read that failed or was incomplete. Basic volume
 and mute can still be shown. No sound-effect command is sent without the
 capability, and the distinction does not change v1 evidence fields.
+
+The installed inspector distinguishes a timeout, unverifiable Agent identity
+or pairing, invalid or unsupported replies, and connection failure. It does
+not expose raw peer errors or claim which specific pairing field was wrong.
