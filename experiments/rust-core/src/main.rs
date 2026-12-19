@@ -3,6 +3,7 @@ use redmi_wire_core::{edid, local_file};
 mod agent_apk_cli;
 mod brightness_curve_cli;
 mod compare_read_cli;
+mod fixture_session_cli;
 mod log_summary_cli;
 mod preferences_cli;
 mod profile_backup_cli;
@@ -69,6 +70,7 @@ fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), String> {
             println!("{}\nOffline portable library backup, inspection, restore, or merge.", profile_backup_cli::USAGE);
             println!("{}\nOffline read-only preference display.", preferences_cli::USAGE);
             println!("{}\nOffline runtime log counts only.", log_summary_cli::USAGE);
+            println!("{}", fixture_session_cli::USAGE);
             return Ok(());
         } else if arg == "--adb" {
             executable = args.next().ok_or("--adb requires a path")?.into();
@@ -126,6 +128,10 @@ fn main() -> ExitCode {
     if args.peek().is_some_and(|arg| arg == "log-summary") {
         args.next();
         return log_summary_cli::run(args);
+    }
+    if args.peek().is_some_and(|arg| arg == "fixture-session") {
+        args.next();
+        return fixture_session_cli::run(args);
     }
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
