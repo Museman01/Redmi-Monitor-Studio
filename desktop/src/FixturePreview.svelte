@@ -1,5 +1,6 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core'
+  import VolumeFixture from './VolumeFixture.svelte'
   import { brightnessScenarios, formatReading, formatSwitchReading, replayFixture, scenarios, simulateBrightness } from './fixturePreview'
   import type { BrightnessReport, BrightnessScenario, FixtureReport, Scenario } from './fixturePreview'
 
@@ -118,3 +119,5 @@
     {/if}
   </section>
 {/if}
+
+{#if native}<VolumeFixture />{/if}

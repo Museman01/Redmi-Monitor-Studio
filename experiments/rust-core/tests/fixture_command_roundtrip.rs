@@ -79,3 +79,38 @@ fn wrong_scope_and_unknown_capability_stop_before_ack() {
         assert_eq!(report.final_observed, None);
     }
 }
+
+#[test]
+fn volume_ack_echo_does_not_confirm_and_independent_state_drives_outcomes() {
+    use redmi_wire_core::fixture_command_roundtrip::volume;
+    for (scenario, outcome, final_value) in [
+        (Scenario::AckOnly, Outcome::Ack(Progress::AwaitingObservation), Some(26)),
+        (Scenario::Confirmed, Outcome::Readback(Progress::Confirmed(Intent::Volume(48))), Some(48)),
+        (Scenario::MismatchedValue, Outcome::Readback(Progress::Mismatch(Intent::Volume(39))), Some(39)),
+        (Scenario::UnchangedReadback, Outcome::Readback(Progress::Unverified), None),
+        (Scenario::ForeignReadback, Outcome::Readback(Progress::Unverified), None),
+    ] {
+        let report = volume::run(scenario).unwrap();
+        assert_eq!(report.baseline, 26);
+        assert_eq!(report.requested, 48);
+        assert_eq!(report.observed_after_ack, Some(26));
+        assert_eq!(report.final_observed, final_value);
+        assert_eq!(report.outcome, outcome);
+        assert_eq!(report.prepared.as_deref().unwrap(),
+            b"{\"t\":\"req\",\"id\":7,\"cmd\":\"volume.set\",\"p\":{\"value\":48,\"unmute\":true}}\n");
+    }
+}
+
+#[test]
+fn volume_wrong_or_rejected_ack_never_enters_readback() {
+    use redmi_wire_core::fixture_command_roundtrip::volume;
+    for (scenario, outcome) in [
+        (Scenario::WrongAckId, Outcome::WrongAckId),
+        (Scenario::RejectedAck, Outcome::Ack(Progress::Rejected)),
+    ] {
+        let report = volume::run(scenario).unwrap();
+        assert_eq!(report.observed_after_ack, None);
+        assert_eq!(report.final_observed, Some(26));
+        assert_eq!(report.outcome, outcome);
+    }
+}
