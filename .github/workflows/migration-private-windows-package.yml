@@ -71,9 +71,20 @@ jobs:
             'Private unsigned migration preview.'
             "Source commit: $env:GITHUB_SHA"
             'Windows x64 application, NSIS installer.'
-            'Compiled and packaged only; installer and application not executed.'
+            'Installer not executed; isolated native renderer smoke required before upload.'
             'No real monitor access or control; not a functional parity release.'
           ) | Set-Content 'private-windows-preview/BUILD.txt' -Encoding utf8
+      - name: Start only the isolated offline renderer
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'src-tauri/target/x86_64-pc-windows-msvc/release/redmi-monitor-studio.exe').Path
+          $process = Start-Process -FilePath $exe -ArgumentList '--offline-ui-smoke' -PassThru
+          try {
+            if (-not $process.WaitForExit(60000)) { throw 'Isolated renderer did not report readiness' }
+            if ($process.ExitCode -ne 65) { throw "Isolated renderer did not confirm readiness (exit $($process.ExitCode))" }
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: redmi-monitor-studio-private-x64-${{ github.sha }}

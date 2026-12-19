@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod agent_worker;
+mod offline_startup;
 mod foreground;
 mod time_observer;
 mod hdr_observer;
@@ -458,6 +459,10 @@ async fn save_desktop_preferences(
 }
 
 fn main() {
+    if let Some(mode) = offline_startup::command_line() {
+        offline_startup::run(mode);
+        return;
+    }
     tauri::Builder::default()
         .manage(Shared::default())
         .manage(desktop_preferences::Managed::default())

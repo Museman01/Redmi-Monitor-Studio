@@ -9,7 +9,11 @@ export const sourceIds = { 'DP': 29, 'HDMI 1': 23, 'HDMI 2': 24, 'USB-C': 30 } a
 export function sourceName(id: string | number | undefined): string {
   return Object.entries(sourceIds).find(([, value]) => String(value) === String(id))?.[0] ?? '未知'
 }
-export const native = isTauri()
+export const offlinePreview = (globalThis as { __RMS_OFFLINE_PREVIEW__?: unknown }).__RMS_OFFLINE_PREVIEW__ === true
+export const native = isTauri() && !offlinePreview
+export async function signalOfflinePreviewReady(): Promise<void> {
+  if (offlinePreview && isTauri()) await invoke('offline_preview_ready')
+}
 export function displayName(model: string | null | undefined): string {
   const name = model?.trim()
   return name?.toLowerCase() === 'mitv-mffu1' ? 'REDMI G Pro 27U' : name || '显示器'

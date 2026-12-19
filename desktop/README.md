@@ -85,3 +85,17 @@ Optional automation, Windows display and BLE views are imported on demand. Confi
 Native runtime measurements: see [performance notes](../docs/PERFORMANCE.md) for the Windows process-tree sampler and metric definitions. Hidden documents disable transient visual effects and restore them on visibility change. Windows ADB uses process-handle waits instead of fixed 10 ms polling, retaining bounded output checks and timeout cleanup.
 
 BLE backlight and volume sliders stage values locally and apply changes in one bounded authenticated transaction. Both parameters are preflighted and read back; partial failure stops the batch and requires a new state read. No slider-driven radio traffic or persistent connection.
+
+### Offline native preview on Windows
+
+Start the Windows application executable with `--offline-ui-preview` to
+preview the layout using fictional data. This opens a separate native window,
+uses session-only preferences, and does not initialize the normal device
+backend, OS display/settings integrations, transport discovery, or global
+shortcuts. The connection toggle is unavailable in this mode. Closing the
+window ends the preview.
+
+The private migration packaging workflow uses `--offline-ui-smoke` on its
+hosted Windows runner. The isolated process returns exit code 65 only once its
+bundled renderer mounts and acknowledges readiness. This is an executable
+startup check, not installation, a hardware test, or a functional-parity claim.
