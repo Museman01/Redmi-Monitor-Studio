@@ -206,6 +206,7 @@ pub mod media_key_policy;
 pub mod connection_controller;
 pub mod desktop_agent_dashboard;
 pub mod preferences_policy;
+pub mod preferences_store;
 pub mod offline_control;
 pub mod audio_workflow;
 pub mod agent_trusted_session;
