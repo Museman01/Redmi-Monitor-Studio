@@ -142,16 +142,95 @@ pub struct Settings {
 /// Decode selected bytes. A missing document must be handled by the caller;
 /// empty bytes (and JSON null) are not a valid empty library.
 pub fn decode(data: &[u8]) -> Result<SavedProfileLibrary, DecodeError> {
+    let text = bounded_text(data)?;
+    config(&parse_document(&text)?)
+}
+
+fn bounded_text(data: &[u8]) -> Result<Cow<'_, str>, DecodeError> {
     if data.len() > MAX_BYTES {
         return Err(DecodeError::TooLarge);
     }
-    let text = decode_text(data)?;
-    let mut parser = Parser(&text);
+    decode_text(data)
+}
+
+fn parse_document(text: &str) -> Result<Json<'_>, DecodeError> {
+    let mut parser = Parser(text);
     let value = parser.value(0)?;
     if parser.peek().is_some() {
         return Err(DecodeError::InvalidJson);
     }
-    config(&value)
+    Ok(value)
+}
+
+/// Export a settings-only JSON document for exactly one selected profile.
+/// The full library is validated before selection. As in Python, extensions
+/// are excluded, but explicit nulls and exact integer values are preserved.
+pub fn export_settings(data: &[u8], id: &str) -> Result<Vec<u8>, DecodeError> {
+    // Sorted allowlist from pinned redmi_monitor/gpro_profile_backup.py.
+    const PORTABLE: &[&str] = &[
+        "backlight", "blackStretch", "brightness", "colorSpace", "colorTemp",
+        "contrast", "dynamicDefinition", "freesync", "gamma", "gammaOffset",
+        "hdmiRgbRange", "hdrToneMapping", "hue", "lightSensor", "localDimming",
+        "lowBlueLight", "pictureMode", "responseTime", "rgbGains", "saturation",
+        "sharpness",
+    ];
+
+    let text = bounded_text(data)?;
+    let document = parse_document(&text)?;
+    let validated = config(&document)?;
+    let mut selected = validated.profiles.iter().enumerate().filter(|(_, p)| p.id == id);
+    let (index, _) = selected.next().ok_or(DecodeError::InvalidField("profile ID"))?;
+    if selected.next().is_some() {
+        return Err(DecodeError::InvalidField("profile ID"));
+    }
+    let rows = required(document.object("profile config")?, "profiles")?.array("profiles")?;
+    let settings = required(rows[index].object("profile")?, "settings")?.object("settings")?;
+
+    // The approved values are all scalars except RGB gains. Serialize from
+    // the validated JSON tokens to retain presence and avoid a lossy f64 or
+    // i64 conversion for Python's arbitrary precision integer settings.
+    let mut out = String::from("{");
+    for &key in PORTABLE {
+        let Some(value) = settings.get(key) else { continue };
+        push_key(&mut out, key);
+        match value {
+            Json::Object(rgb) if key == "rgbGains" => {
+                out.push('{');
+                for channel in ["blue", "green", "red"] {
+                    push_key(&mut out, channel);
+                    push_scalar(&mut out, required(rgb, channel)?)?;
+                }
+                out.push('}');
+            }
+            value => push_scalar(&mut out, value)?,
+        }
+    }
+    out.push_str("}\n");
+    if out.len() > MAX_BYTES {
+        return Err(DecodeError::TooLarge);
+    }
+    Ok(out.into_bytes())
+}
+
+// The keys are code-owned ASCII literals, never raw input.
+fn push_key(out: &mut String, key: &str) {
+    if !out.ends_with('{') {
+        out.push_str(", ");
+    }
+    out.push('"');
+    out.push_str(key);
+    out.push_str("\": ");
+}
+
+fn push_scalar(out: &mut String, value: &Json<'_>) -> Result<(), DecodeError> {
+    out.push_str(match value {
+        Json::Integer(raw) => raw,
+        Json::Bool(true) => "true",
+        Json::Bool(false) => "false",
+        Json::Null => "null",
+        _ => return Err(DecodeError::InvalidField("exported setting")),
+    });
+    Ok(())
 }
 
 // Python's json.loads(bytes) accepts UTF-8, UTF-16, and UTF-32. Invalid

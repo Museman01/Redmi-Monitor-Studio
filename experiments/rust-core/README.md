@@ -55,3 +55,20 @@ The positional address diagnostics command is read-only. It requires an authoriz
 The BLE session requires a fresh connection after ambiguous failures. Actual GATT, MTK helpers, advanced picture controls and 2026 firmware writes still require integration and hardware verification. Python remains the reference; the new ADB integration test runs a compiled simulated ADB executable, not monitor hardware.
 
 Protocol reference: MonitorSwitch (MIT), see third_party/monitorswitch/LICENSE.
+
+### Export one saved profile (offline)
+
+    cargo run --manifest-path experiments/rust-core/Cargo.toml -- profiles --file profiles.json export PROFILE_ID new-settings.json
+
+Use an existing explicit local profile library, an exact ID matching one profile,
+and a new destination in an existing directory. Like Python's `profiles export`,
+the output contains only approved picture settings (only red/green/blue within
+RGB gains). Unknown fields, profile metadata, rules, and device/session data are
+intentionally excluded; the original library is never edited. Explicit nulls
+and approved integer values are preserved. The destination filesystem must
+support hard links; existing files and symlinks are never replaced.
+
+Uses the Rust saved-profile decoder's 1 MiB input limit and 128-level nesting
+limit; malformed Unicode (including lone JSON surrogates) is rejected, even in
+excluded fields. Output is UTF-8 JSON, at most 1 MiB. This is not backup, import,
+apply, or monitor access.

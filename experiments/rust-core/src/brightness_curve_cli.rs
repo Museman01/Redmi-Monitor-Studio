@@ -9,9 +9,7 @@ use redmi_wire_core::{
 use serde_json::{json, Value};
 use std::{
     ffi::OsString,
-    fs, io,
-    io::Write,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::ExitCode,
 };
 
@@ -200,36 +198,8 @@ fn process(selection: Selection, action: Action) -> Option<Value> {
         serde_json::to_value(updated).ok()?;
     let mut data = serde_json::to_vec(&snapshot).ok()?;
     data.push(b'\n');
-    write_new(&destination, &data).ok()?;
+    local_file::write_new(&destination, &data, MAX_BYTES, ".gpro-curve-").ok()?;
     Some(result)
-}
-
-fn write_new(destination: &Path, data: &[u8]) -> io::Result<()> {
-    if !local_file::is_explicit_local_path(destination.as_os_str())
-        || destination.file_name().is_none()
-        || data.len() > MAX_BYTES
-    {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    #[cfg(windows)]
-    if destination.file_name().is_some_and(|name| name.as_encoded_bytes().contains(&b':')) {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    match fs::symlink_metadata(destination) {
-        Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        Err(_) => (),
-    }
-    let parent = destination
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut draft = tempfile::Builder::new().prefix(".gpro-curve-").tempfile_in(parent)?;
-    draft.write_all(data)?;
-    draft.as_file().sync_all()?;
-    // Link the complete sibling without replacing an existing name even when
-    // another process creates it after the check above. Drop removes the draft.
-    fs::hard_link(draft.path(), destination)
 }
 
 fn bad_usage() -> ExitCode {

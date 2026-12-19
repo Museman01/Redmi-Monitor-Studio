@@ -1,7 +1,7 @@
-//! Bounded, read-only handling of explicitly selected files.
+//! Bounded handling of explicitly selected local files.
 use std::{
     ffi::OsStr, fs,
-    io::{self, Read},
+    io::{self, Read, Write},
     path::Path,
 };
 
@@ -120,4 +120,33 @@ pub fn read_regular(path: &Path, min: usize, max: usize) -> io::Result<Vec<u8>> 
         }
     }
     Ok(raw)
+}
+
+/// Publish complete bytes at a new local path, never replacing an existing name.
+pub fn write_new(destination: &Path, data: &[u8], max_bytes: usize, draft_prefix: &str) -> io::Result<()> {
+    if !is_explicit_local_path(destination.as_os_str())
+        || destination.file_name().is_none()
+        || data.len() > max_bytes
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    #[cfg(windows)]
+    if destination.file_name().is_some_and(|name| name.as_encoded_bytes().contains(&b':')) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    match fs::symlink_metadata(destination) {
+        Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        Err(_) => (),
+    }
+    let parent = destination
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut draft = tempfile::Builder::new().prefix(draft_prefix).tempfile_in(parent)?;
+    draft.write_all(data)?;
+    draft.as_file().sync_all()?;
+    // Link the complete sibling without replacing an existing name even when
+    // another process creates it after the check above. Drop removes the draft.
+    fs::hard_link(draft.path(), destination)
 }
