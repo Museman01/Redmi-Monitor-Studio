@@ -118,9 +118,12 @@ test('glass budget, lite mode and persisted preference', async ({page}) => {
   await page.getByRole('button',{name:'设置',exact:true}).click()
   await page.getByLabel('视觉效果').selectOption('lite')
   await expect(page.locator('.shell')).toHaveAttribute('data-effects','lite')
-  expect(await countBlur()).toBe(0)
+  // The data attribute changes independently of the browser's rendered CSS.
+  // Keep the zero-blur requirement, but allow the style to settle.
+  await expect.poll(countBlur, { timeout: 1000 }).toBe(0)
   await page.reload()
   await expect(page.locator('.shell')).toHaveAttribute('data-effects','lite')
+  await expect.poll(countBlur, { timeout: 1000 }).toBe(0)
   await page.getByRole('button',{name:'显示',exact:true}).click()
   await page.getByRole('checkbox',{name:'HDR',exact:true}).check()
   await expect(page.getByRole('checkbox',{name:'HDR',exact:true})).toBeChecked()
