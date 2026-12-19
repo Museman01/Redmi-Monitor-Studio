@@ -47,3 +47,47 @@ class PreviewTests(TestCase):
         result = json.loads(destination.getvalue())
         self.assertEqual(result["page"], "light")
         self.assertEqual(result["values"]["light_mode"], 2)
+
+    def test_shell_fixture_launcher_gates_actual_desktop_projection_by_lifecycle(self):
+        import subprocess
+        import sys
+
+        command = [sys.executable, "-m", "redmi_monitor.gpro_start", "demo",
+                   "--shell-preview", "--scenario", "paired", "--page", "light"]
+        cases = (
+            ("manual", "hide", "manual", [True, True, False, True],
+             ["show_window", "defer_to_os", "hideWindow", "show_window"]),
+            ("login", "quit", "loginItem", [False, True, False, False],
+             ["start_hidden", "show_window", "quitApp", "process_exited"]),
+        )
+        for launch, close, mode, expected_visible, decisions in cases:
+            with self.subTest(launch=launch, close=close):
+                out = subprocess.run([*command, "--shell-launch", launch, "--shell-close", close],
+                                     capture_output=True, check=True)
+                result = json.loads(out.stdout)
+                self.assertTrue(result["simulation_only"])
+                self.assertEqual(result["launch_mode"], mode)
+                self.assertTrue(result["status_menu_planned"])
+                events = result["events"]
+                self.assertEqual([e["event"] for e in events], ["launch", "reopen", "close", "reopen"])
+                self.assertEqual([e["window_visible"] for e in events], expected_visible)
+                self.assertEqual([e["dock_visible_in_model"] for e in events], expected_visible)
+                self.assertEqual([e["decision"] for e in events], decisions)
+                for event in events:
+                    if event["window_visible"]:
+                        self.assertEqual(event["desktop_preview"]["page"], "light")
+                        self.assertEqual(event["desktop_preview"]["values"]["light_mode"], 2)
+                        self.assertTrue(all(not enabled for _, enabled in event["desktop_preview"]["controls"]))
+                    else:
+                        self.assertIsNone(event["desktop_preview"])
+                self.assertIs(events[-1]["running_in_model"], close == "hide")
+
+    def test_shell_fixture_uses_normal_disconnected_navigation(self):
+        from redmi_monitor.gpro_start import main as launcher
+
+        with redirect_stdout(StringIO()) as destination:
+            self.assertEqual(launcher(["demo", "--shell-preview", "--page", "audio"]), 0)
+        events = json.loads(destination.getvalue())["events"]
+        self.assertEqual(events[0]["desktop_preview"]["requested_page"], "audio")
+        self.assertEqual(events[0]["desktop_preview"]["page"], "overview")
+        self.assertEqual(events[-1]["desktop_preview"]["values"], {})

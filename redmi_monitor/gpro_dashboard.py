@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Mapping
 
+from .gpro_lighting_plan import COLOR_LABELS, TEMPERATURE_K
 from .gpro_refresh import RefreshResult, RefreshScope
 from .gpro_view_state import Page, PageView, ViewInputs, resolve_selection, view_for
 
@@ -85,12 +86,12 @@ def project_page(
         # AmbientLightView uses mode-specific controls. Global settings mirror
         # inactive options too, so they do not describe the current output.
         mode = result.snapshot.light_mode
-        if mode == 0:
-            fields = ("light_mode", "light_illumination", "light_color_temp")
-        elif mode == 2:
-            fields = ("light_mode", "light_illumination", "light_color_value")
-        else:
-            fields = ("light_mode",)
+        fields = ("light_mode",)
+        if mode in (0, 2):
+            preferred_color, max_color = (("light_color_temp", len(TEMPERATURE_K) - 1) if mode == 0
+                                          else ("light_color_value", len(COLOR_LABELS) - 1))
+            fields += tuple(field for field, upper in (("light_illumination", 14), (preferred_color, max_color))
+                            if type(observed := getattr(result.snapshot, field)) is int and 0 <= observed <= upper)
     values = {field: value for field in fields
               if (value := getattr(result.snapshot, field)) is not None}
     if source_scope and desktop is True:

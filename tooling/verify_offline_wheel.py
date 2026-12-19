@@ -75,6 +75,16 @@ def local_command(args):
 preview = local_command(["demo", "--headless", "--scenario", "paired", "--page", "game"])
 if preview.get("simulation_only") is not True or preview.get("page") != "game":
     raise SystemExit("installed headless preview was not explicitly labeled")
+shell_result = local_command(["demo", "--shell-preview", "--shell-launch", "login",
+                              "--shell-close", "hide", "--scenario", "paired", "--page", "light"])
+shell_events = shell_result["events"]
+if (shell_result.get("simulation_only") is not True or shell_result.get("launch_mode") != "loginItem"
+        or [event["window_visible"] for event in shell_events] != [False, True, False, True]
+        or [event["decision"] for event in shell_events] != ["start_hidden", "show_window", "hideWindow", "show_window"]
+        or any(event["desktop_preview"] is not None for event in shell_events if not event["window_visible"])
+        or any(event["desktop_preview"]["values"].get("light_mode") != 2
+               for event in shell_events if event["window_visible"])):
+    raise SystemExit("installed shell preview failed to gate desktop views by modeled lifecycle")
 exercise = local_command(["exercise", "all"])
 if (exercise.get("simulation_only") is not True or len(exercise["cases"]) != 7
         or not all(case.get("simulation_only") is True and case.get("rows") for case in exercise["cases"])):
@@ -393,7 +403,7 @@ print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": 
                   "installed_local_preferences": True, "installed_profile_backup_restore": True,
                   "installed_whole_day_preview": True, "installed_rule_day_comparison": True,
         "installed_schedule_transition_preview": True, "installed_profile_clone": True,
-                  "installed_headless_demo": True, "installed_profile_compare": True,
+                  "installed_headless_demo": True, "installed_shell_lifecycle_preview": True, "installed_profile_compare": True,
                   "installed_fixture_exercises": True, "installed_profile_export_import": True,
                   "installed_local_view": True, "installed_rule_priority": True,
                   "installed_profile_setting_edit": True,

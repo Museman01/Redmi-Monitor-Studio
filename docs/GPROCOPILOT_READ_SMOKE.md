@@ -54,3 +54,8 @@ on a local drive. No connection, discovery, or write is made to a monitor.
 The Display page shows hue, sharpness, dynamic definition and the configured
 gray-to-gray response-time mode when the Agent returns values in the original
 option ranges. A response-time mode is not a measured response latency.
+
+The Ambient Light page shows the monitor's operator brightness levels 1–15.
+V1 comparison files still use the original Agent value 0–14; subtract one
+from a separately observed level if recording it as an expected value.
+Unavailable or out-of-range dependent values are not shown or inferred.

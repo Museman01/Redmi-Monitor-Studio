@@ -500,3 +500,39 @@ class LiveReadStackTests(unittest.TestCase):
             self.assertFalse(set(details).intersection(reply_view(self.reply(bridge))[2]))
         self.assertEqual([cmd for kind, cmd, _ in peers[0].frames if kind == "req"],
                          ["setting.getBatch", "jni.batchGet", "setting.getBatch"] * 2)
+
+    def test_ambient_light_operator_levels_preserve_raw_evidence_and_hide_invalid_fields(self):
+        from datetime import datetime, timezone
+        from redmi_monitor.gpro_demo import _SETTINGS
+        from redmi_monitor.gpro_live_read import display_observation, reply_view
+        from redmi_monitor.gpro_read_evidence import Scope, from_reply
+
+        peers = []
+        bridge = self.bridge(**{A: self.peer_factory(peers)})
+        bridge.connect(A, 39876, PAIR)
+        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
+        for mode, brightness, temp, color, expected_fields, expected_labels, expected_raw in (
+            (0, 0, 2, 3, {"light_mode", "light_illumination", "light_color_temp"},
+             ["照明", "1/15", "6500 K"], 0),
+            (2, 14, 0, 3, {"light_mode", "light_illumination", "light_color_value"},
+             ["纯色", "15/15", "草地"], 14),
+            (0, 15, -1, 3, {"light_mode"}, ["照明"], None),
+            (2, -1, 2, 5, {"light_mode"}, ["纯色"], None),
+            (4, 7, 2, 3, {"light_mode"}, ["关闭"], None),
+            (7, 7, 2, 3, {"light_mode"}, ["未知模式（7）"], None),
+        ):
+            with self.subTest(mode=mode, brightness=brightness), patch("redmi_monitor.gpro_demo._SETTINGS", {
+                **_SETTINGS, "atmosphere_light_switcher_pm2": mode,
+                "atmosphere_light_illumination": brightness, "atmosphere_light_color_temp": temp,
+                "atmosphere_light_color_value": color,
+            }):
+                stamp = bridge.request("light")
+                reply = self.reply(bridge)
+                values = reply_view(reply)[2]
+                self.assertEqual(set(values), expected_fields)
+                self.assertEqual([display_observation(k, v)[1] for k, v in values.items()], expected_labels)
+                evidence = from_reply(reply, Scope.LIGHT, current_revision=stamp,
+                                      observed_at=datetime(2001, 1, 1, tzinfo=timezone.utc)).to_dict()
+                self.assertEqual(evidence["fields"][0]["observed"], expected_raw)
+        self.assertEqual([cmd for kind, cmd, _ in peers[0].frames if kind == "req"],
+                         ["setting.getBatch"] * 6)
