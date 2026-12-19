@@ -161,6 +161,7 @@ pub struct ReadObservation {
     request_id: i64,
     observed_at_ms: u64,
     body: Box<RawValue>,
+    supplied_object: bool,
 }
 
 impl ReadObservation {
@@ -169,6 +170,9 @@ impl ReadObservation {
     pub fn request_id(&self) -> i64 { self.request_id }
     pub fn observed_at_ms(&self) -> u64 { self.observed_at_ms }
     pub fn body(&self) -> &RawValue { &self.body }
+
+    /// Opt in to strict grouped reads while preserving the legacy body API.
+    pub(crate) fn supplied_object(&self) -> bool { self.supplied_object }
 }
 
 impl fmt::Debug for ReadObservation {
@@ -273,6 +277,23 @@ impl<C: AuthenticatedChannel, Clock: FnMut() -> u64> SessionBridge<C, Clock> {
         Ok(())
     }
 
+    pub(crate) fn retire(&mut self) {
+        self.ready = None;
+        self.selected = None;
+    }
+
+    /// Check ownership and remaining attestation lifetime without transport I/O.
+    /// This does not attest to present connection health.
+    pub(crate) fn check_current(&mut self, generation: u64) -> Result<(), SessionError> {
+        if generation != self.generation { return Err(SessionError::StaleSelection); }
+        let expires_at = self.ready.as_ref().ok_or(SessionError::NotReady)?.expires_at;
+        let result = self.now().and_then(|now| {
+            if now < expires_at { Ok(()) } else { Err(SessionError::Expired) }
+        });
+        if result.is_err() { self.ready = None; }
+        result
+    }
+
     /// Return the raw ordinary business object only for the current ready
     /// session. Terminal failures drop the transport; no automatic retry.
     /// Exactly matching negative replies are frame-local, not attestations.
@@ -313,26 +334,26 @@ impl<C: AuthenticatedChannel, Clock: FnMut() -> u64> SessionBridge<C, Clock> {
             ready.channel.prepare_ordinary_read(before_read, deadline).map_err(SessionError::Provider)?;
             // Only unmatched frames reach the next iteration. The channel
             // owns the buffer, so prefetch survives each decoder borrow.
-            let observed = ReplyStream::new(ready.channel.input()).next_reply(id);
+            let observed = ReplyStream::new(ready.channel.input()).next_reply_with_shape(id);
             let observed_at_ms = self.now()?;
             Self::check_time(observed_at_ms, ready.expires_at, deadline)?;
             if matches!(
                 &observed,
-                Ok(ReplyFrame::Matched(_) | ReplyFrame::Unmatched)
+                Ok((ReplyFrame::Matched(_) | ReplyFrame::Unmatched, _))
                     | Err(StreamReadError::Envelope(ReadError::Rejected | ReadError::NotExecuted))
             ) {
                 ready.channel.check_ordinary_observation(observed_at_ms).map_err(SessionError::Provider)?;
             }
             match observed {
-                Ok(ReplyFrame::Matched(body)) => {
+                Ok((ReplyFrame::Matched(body), supplied_object)) => {
                     self.ready = Some(ready);
                     return Ok(ReadObservation {
                         instance: self.instance, generation, scope,
-                        request_id: id, observed_at_ms, body,
+                        request_id: id, observed_at_ms, body, supplied_object,
                     });
                 }
-                Ok(ReplyFrame::Unmatched) => {}
-                Ok(ReplyFrame::End) => return Err(SessionError::NoMatchingReply),
+                Ok((ReplyFrame::Unmatched, _)) => {}
+                Ok((ReplyFrame::End, _)) => return Err(SessionError::NoMatchingReply),
                 Err(StreamReadError::Envelope(error @ (ReadError::Rejected | ReadError::NotExecuted))) => {
                     self.ready = Some(ready);
                     return Err(SessionError::Read(error));

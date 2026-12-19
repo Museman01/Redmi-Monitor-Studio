@@ -47,7 +47,7 @@ impl ExactDeadlineClock {
         }
     }
 
-    fn sample(&self) -> Option<u64> {
+    pub(crate) fn sample(&self) -> Option<u64> {
         let mut state = self.state.try_borrow_mut().ok()?;
         if state.poisoned {
             return None;

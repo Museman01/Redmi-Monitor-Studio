@@ -204,6 +204,7 @@ pub mod shortcuts;
 pub mod offline_update_policy;
 pub mod media_key_policy;
 pub mod connection_controller;
+pub mod desktop_agent_dashboard;
 pub mod preferences_policy;
 pub mod offline_control;
 pub mod audio_workflow;

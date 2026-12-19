@@ -1,0 +1,403 @@
+use redmi_wire_core::{
+    agent_deadline_channel::{ExactDeadlineChannel, ExactDeadlineClock, ExactDeadlineDriver, OperationBudget},
+    agent_identity::{AgentDeviceId, DeviceScope, Endpoint, KnownDeviceStore, SavedCredential, StoreError},
+    agent_trusted_session::{Authenticated, AuthenticatedProvider, ProviderError, SessionError},
+    connection_controller::{Authorization, AuthorizationError, Blocked, Origin, Phase},
+    desktop_agent_dashboard::{with_exact_clock, Card, DashboardError},
+};
+use serde_json::{json, Value};
+use std::{cell::{Cell, RefCell}, io::{self, Cursor, Read}, rc::Rc};
+
+const ID: &str = "0123456789abcdef0123456789abcdef";
+
+fn scope(host: &str) -> DeviceScope {
+    DeviceScope { endpoint: Endpoint::new(host, 9911).unwrap(), device_id: AgentDeviceId::new(ID).unwrap() }
+}
+
+#[derive(Default)]
+struct Trace {
+    ms: Cell<u64>,
+    requests: RefCell<Vec<Value>>,
+    dropped: Cell<usize>,
+    advance_at_request: Cell<Option<(usize, u64)>>,
+}
+struct Driver {
+    trace: Rc<Trace>,
+    bytes: Cursor<Vec<u8>>,
+    pending: Vec<u8>,
+}
+
+impl Drop for Driver {
+    fn drop(&mut self) { self.trace.dropped.set(self.trace.dropped.get() + 1); }
+}
+
+impl ExactDeadlineDriver for Driver {
+    fn read_before(&mut self, buf: &mut [u8], budget: &OperationBudget<'_>) -> io::Result<usize> {
+        assert_eq!(budget.remaining()?.as_millis(), 2_000);
+        self.bytes.read(buf)
+    }
+    fn write_before(&mut self, buf: &[u8], budget: &OperationBudget<'_>) -> io::Result<usize> {
+        assert_eq!(budget.remaining()?.as_millis(), 2_000);
+        self.pending.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush_before(&mut self, _: &OperationBudget<'_>) -> io::Result<()> {
+        let mut requests = self.trace.requests.borrow_mut();
+        requests.push(serde_json::from_slice(&self.pending).unwrap());
+        if let Some((request, time)) = self.trace.advance_at_request.get() {
+            if requests.len() == request { self.trace.ms.set(time); }
+        }
+        self.pending.clear();
+        Ok(())
+    }
+}
+
+struct Store {
+    saved: Option<DeviceScope>,
+    loads: usize,
+}
+
+impl KnownDeviceStore for Store {
+    type Handle = ();
+    fn load(&mut self, id: &AgentDeviceId) -> Result<Option<SavedCredential<()>>, StoreError> {
+        self.loads += 1;
+        assert_eq!(id.as_str(), ID);
+        Ok(self.saved.clone().map(|scope| SavedCredential::from_store(scope, ())))
+    }
+}
+
+struct Provider {
+    clock: ExactDeadlineClock,
+    trace: Rc<Trace>,
+    selected: DeviceScope,
+    peer: Option<DeviceScope>,
+    retired_generation: bool,
+    caps: Value,
+    lines: Vec<u8>,
+    attempts: usize,
+}
+
+impl AuthenticatedProvider<()> for Provider {
+    type Channel = ExactDeadlineChannel<Driver>;
+
+    fn establish(&mut self, selected: &DeviceScope, generation: u64, _: (), deadline: u64)
+        -> Result<Authenticated<Self::Channel>, ProviderError>
+    {
+        assert_eq!(&self.selected, selected);
+        assert_eq!(deadline, self.trace.ms.get() + 2_000);
+        self.attempts += 1;
+        let peer = self.peer.clone().ok_or(ProviderError::AuthenticationFailed)?;
+        let hello = json!({"v":3,"deviceId":peer.device_id.as_str(),"nonce":"00".repeat(32),"caps":self.caps});
+        let verified_hello = format!("{hello}\n").into_bytes();
+        Ok(self.clock.wrap(Authenticated {
+            verified_scope: peer,
+            verified_generation: if self.retired_generation { generation - 1 } else { generation },
+            expires_at_ms: self.trace.ms.get() + 10_000,
+            verified_hello,
+            channel: Driver { trace: self.trace.clone(), bytes: Cursor::new(self.lines.clone()), pending: Vec::new() },
+        }))
+    }
+}
+
+struct Rig {
+    clock: ExactDeadlineClock,
+    trace: Rc<Trace>,
+    store: Store,
+    provider: Provider,
+    selected: DeviceScope,
+}
+
+impl Rig {
+    fn new(lines: &[u8]) -> Self {
+        let trace = Rc::new(Trace::default());
+        let source = trace.clone();
+        let clock = ExactDeadlineClock::new(move || Some(source.ms.get()));
+        let selected = scope("monitor.example");
+        Self {
+            clock: clock.clone(),
+            trace: trace.clone(),
+            store: Store { saved: Some(selected.clone()), loads: 0 },
+            provider: Provider {
+                clock, trace, selected: selected.clone(), peer: Some(selected.clone()),
+                retired_generation: false, caps: json!({"videoSignal":true,"soundEffect":true}),
+                lines: lines.to_vec(), attempts: 0,
+            },
+            selected,
+        }
+    }
+    fn provision(&self) -> Authorization { Authorization::Provisioned(vec![self.selected.clone()]) }
+}
+
+#[test]
+fn explicit_authenticated_group_publishes_fresh_typed_cards_only() {
+    let mut f = Rig::new(br#"{"t":"res","id":1,"ok":true,"b":{"volume":0,"max":60,"muted":false,"backlight":26}}
+{"t":"res","id":2,"ok":true,"b":{"hdrType":0,"isHDR":false}}
+{"t":"res","id":3,"ok":true,"b":{"activeModeId":3,"outputDevice":4,"dapSurround":5,"dapDialogueEnhance":6,"dapBassEnhance":7,"eqLevels":[0,1,-1,2,-2]}}
+"#);
+    let mut dash = with_exact_clock(&f.clock).unwrap();
+    dash.replace_provisioning(1, f.provision()).unwrap();
+    assert_eq!(f.store.loads, 0);
+    assert_eq!(f.provider.attempts, 0);
+    assert!(f.trace.requests.borrow().is_empty());
+    let receipt = dash.connect(f.selected.clone(), Origin::Saved, &mut f.store, Some(&mut f.provider)).unwrap();
+    assert_eq!(dash.latest(receipt), Ok(None));
+    assert!(f.trace.requests.borrow().is_empty());
+    let report = dash.refresh(receipt).unwrap();
+    assert_eq!(report.basic.volume, Some(0));
+    assert_eq!(report.basic.muted, Some(false));
+    assert_eq!(report.basic.backlight, Some(26));
+    assert_eq!(report.signal_hdr, Card::Observed(false));
+    assert!(matches!(report.sound_effect, Card::Observed(_)));
+    assert_eq!(*f.trace.requests.borrow(), vec![
+        json!({"t":"req","id":1,"cmd":"state","p":{"desktop":true}}),
+        json!({"t":"req","id":2,"cmd":"video.info","p":{}}),
+        json!({"t":"req","id":3,"cmd":"soundEffectGet","p":{}}),
+    ]);
+    assert!(dash.latest(receipt).unwrap().is_some());
+}
+
+#[test]
+fn no_provider_invalid_scope_and_no_auth_never_fall_back() {
+    let mut f = Rig::new(b"");
+    let mut dash = with_exact_clock::<Driver>(&f.clock).unwrap();
+    let no_auth = dash.connect(f.selected.clone(), Origin::Saved, &mut f.store, Some(&mut f.provider));
+    assert_eq!(no_auth, Err(DashboardError::Blocked(Phase::Blocked(Blocked::MissingAuthorization))));
+    dash.replace_provisioning(1, f.provision()).unwrap();
+    assert_eq!(
+        dash.connect::<_, Provider>(f.selected.clone(), Origin::Saved, &mut f.store, None),
+        Err(DashboardError::NoProvider)
+    );
+    assert_eq!(
+        dash.connect(scope("other.example"), Origin::Manual, &mut f.store, Some(&mut f.provider)),
+        Err(DashboardError::Blocked(Phase::Blocked(Blocked::OutsideProvisionedScope)))
+    );
+    assert_eq!(f.store.loads, 0);
+    assert_eq!(f.provider.attempts, 0);
+    f.provider.peer = None;
+    assert_eq!(
+        dash.connect(f.selected.clone(), Origin::Manual, &mut f.store, Some(&mut f.provider)),
+        Err(DashboardError::Session(SessionError::Provider(ProviderError::AuthenticationFailed)))
+    );
+    assert_eq!(f.provider.attempts, 1);
+    assert!(f.trace.requests.borrow().is_empty());
+}
+
+#[test]
+fn wrong_peer_stale_attestation_and_foreign_clock_fail_closed() {
+    let mut f = Rig::new(b"");
+    let mut dash = with_exact_clock(&f.clock).unwrap();
+    dash.replace_provisioning(1, f.provision()).unwrap();
+    f.provider.peer = Some(scope("foreign.example"));
+    assert_eq!(dash.connect(f.selected.clone(), Origin::Manual, &mut f.store, Some(&mut f.provider)),
+        Err(DashboardError::Session(SessionError::WrongPeer)));
+    f.provider.peer = Some(f.selected.clone());
+    f.provider.retired_generation = true;
+    assert_eq!(dash.connect(f.selected.clone(), Origin::Manual, &mut f.store, Some(&mut f.provider)),
+        Err(DashboardError::Session(SessionError::WrongPeer)));
+    f.provider.retired_generation = false;
+    f.provider.clock = ExactDeadlineClock::new(|| Some(0));
+    assert_eq!(dash.connect(f.selected.clone(), Origin::Manual, &mut f.store, Some(&mut f.provider)),
+        Err(DashboardError::Session(SessionError::Provider(ProviderError::Unavailable))));
+    assert!(f.trace.requests.borrow().is_empty());
+    assert_eq!(f.trace.dropped.get(), 3);
+}
+
+#[test]
+fn obsolete_authorization_cannot_clear_a_current_session_but_new_snapshot_retires_it() {
+    let mut f = Rig::new(b"");
+    let mut dash = with_exact_clock(&f.clock).unwrap();
+    dash.replace_provisioning(2, f.provision()).unwrap();
+    let first = dash.connect(f.selected.clone(), Origin::Manual, &mut f.store, Some(&mut f.provider)).unwrap();
+    assert_eq!(dash.replace_provisioning(1, Authorization::Missing),
+        Err(DashboardError::Authorization(AuthorizationError::NonIncreasingRevision)));
+    assert_eq!(dash.latest(first), Ok(None));
+    dash.replace_provisioning(3, f.provision()).unwrap();
+    assert_eq!(dash.refresh(first), Err(DashboardError::Retired));
+    let second = dash.connect(f.selected.clone(), Origin::Manual, &mut f.store, Some(&mut f.provider)).unwrap();
+    assert_ne!(first, second);
+    assert_eq!(dash.latest(first), Err(DashboardError::Retired));
+    assert_eq!(dash.latest(second), Ok(None));
+    let mut foreign = with_exact_clock::<Driver>(&f.clock).unwrap();
+    assert_eq!(foreign.latest(second), Err(DashboardError::Retired));
+    dash.cancel().unwrap();
+    assert_eq!(dash.refresh(second), Err(DashboardError::Retired));
+    assert_eq!(f.trace.dropped.get(), 2);
+    assert!(f.trace.requests.borrow().is_empty());
+}
+
+#[test]
+fn unsupported_cards_do_not_send_and_terminal_failure_erases_old_report() {
+    let mut f = Rig::new(br#"{"t":"res","id":1,"ok":true,"b":{"backlight":49}}
+"#);
+    f.provider.caps = json!({});
+    let mut dash = with_exact_clock(&f.clock).unwrap();
+    dash.replace_provisioning(1, f.provision()).unwrap();
+    let receipt = dash.connect(f.selected.clone(), Origin::Manual, &mut f.store, Some(&mut f.provider)).unwrap();
+    let report = dash.refresh(receipt).unwrap();
+    assert_eq!(report.signal_hdr, Card::Unsupported);
+    assert_eq!(report.sound_effect, Card::Unsupported);
+    assert_eq!(f.trace.requests.borrow().len(), 1);
+    assert_eq!(dash.refresh(receipt), Err(DashboardError::Session(SessionError::NoMatchingReply)));
+    assert_eq!(dash.latest(receipt), Err(DashboardError::Retired));
+    assert_eq!(f.trace.requests.borrow().len(), 2);
+    assert_eq!(f.provider.attempts, 1);
+}
+
+#[test]
+fn expiration_without_io_retires_selection_and_cache() {
+    let mut f = Rig::new(b"{\"t\":\"res\",\"id\":1,\"ok\":true,\"b\":{\"volume\":0}}\n");
+    f.provider.caps = json!({});
+    let mut dash = with_exact_clock(&f.clock).unwrap();
+    dash.replace_provisioning(1, f.provision()).unwrap();
+    let receipt = dash.connect(f.selected.clone(), Origin::Manual, &mut f.store, Some(&mut f.provider)).unwrap();
+    assert!(dash.refresh(receipt).is_ok());
+    assert!(dash.latest(receipt).unwrap().is_some());
+    f.trace.ms.set(10_000);
+    assert_eq!(dash.latest(receipt), Err(DashboardError::Session(SessionError::Expired)));
+    assert_eq!(dash.refresh(receipt), Err(DashboardError::Retired));
+    assert_eq!(f.trace.requests.borrow().len(), 1);
+    assert_eq!(f.trace.dropped.get(), 1);
+}
+
+#[test]
+fn terminal_optional_read_does_not_publish_a_partial_group() {
+    let mut f = Rig::new(br#"{"t":"res","id":1,"ok":true,"b":{"backlight":37}}
+{"t":"res","id":2,"ok":true,"b":{"hdrType":3,"isHDR":true}}
+"#);
+    let mut dash = with_exact_clock(&f.clock).unwrap();
+    dash.replace_provisioning(1, f.provision()).unwrap();
+    let receipt = dash.connect(f.selected.clone(), Origin::Manual, &mut f.store, Some(&mut f.provider)).unwrap();
+    assert_eq!(dash.refresh(receipt), Err(DashboardError::Session(SessionError::NoMatchingReply)));
+    assert_eq!(dash.latest(receipt), Err(DashboardError::Retired));
+    assert_eq!(f.trace.requests.borrow().len(), 3);
+    assert_eq!(f.trace.dropped.get(), 1);
+}
+
+#[test]
+fn malformed_and_matching_negative_optional_responses_do_not_leak_old_values() {
+    let mut f = Rig::new(br#"{"t":"res","id":1,"ok":true,"b":{"backlight":49}}
+{"t":"res","id":2,"ok":true,"b":{"hdrType":3,"isHDR":true}}
+{"t":"res","id":3,"ok":false}
+{"t":"res","id":4,"ok":true,"b":{"volume":5}}
+{"t":"res","id":5,"ok":true,"b":{"hdrType":"0"}}
+{"t":"res","id":6,"ok":false}
+"#);
+    let mut dash = with_exact_clock(&f.clock).unwrap();
+    dash.replace_provisioning(1, f.provision()).unwrap();
+    let receipt = dash.connect(f.selected.clone(), Origin::Manual, &mut f.store, Some(&mut f.provider)).unwrap();
+    let first = dash.refresh(receipt).unwrap();
+    assert_eq!(first.basic.backlight, Some(49));
+    assert_eq!(first.signal_hdr, Card::Observed(true));
+    assert_eq!(first.sound_effect, Card::Rejected);
+    let second = dash.refresh(receipt).unwrap();
+    assert_eq!(second.basic.backlight, None);
+    assert_eq!(second.basic.volume, Some(5));
+    assert_eq!(second.signal_hdr, Card::Malformed);
+    assert_eq!(second.sound_effect, Card::Rejected);
+}
+
+#[test]
+fn malformed_newer_authorization_revokes_the_previous_binding() {
+    let mut f = Rig::new(b"");
+    let mut dash = with_exact_clock(&f.clock).unwrap();
+    dash.replace_provisioning(1, f.provision()).unwrap();
+    let receipt = dash.connect(f.selected.clone(), Origin::Manual, &mut f.store, Some(&mut f.provider)).unwrap();
+    let duplicate = Authorization::Provisioned(vec![f.selected.clone(), scope("another.example")]);
+    assert!(matches!(dash.replace_provisioning(2, duplicate), Err(DashboardError::InvalidProvisioning(_))));
+    assert_eq!(dash.latest(receipt), Err(DashboardError::Retired));
+    assert_eq!(dash.connect(f.selected.clone(), Origin::Manual, &mut f.store, Some(&mut f.provider)),
+        Err(DashboardError::Blocked(Phase::Blocked(Blocked::InvalidAuthorization))));
+    assert_eq!(f.trace.dropped.get(), 1);
+    assert_eq!(f.provider.attempts, 1);
+    assert!(f.trace.requests.borrow().is_empty());
+}
+
+#[test]
+fn mandatory_state_requires_an_explicit_object_and_drops_an_existing_snapshot() {
+    for response in [
+        json!({"t":"res","id":2,"ok":true}),
+        json!({"t":"res","id":2,"ok":true,"b":null}),
+        json!({"t":"res","id":2,"ok":true,"b":[]}),
+        json!({"t":"res","id":2,"ok":true,"b":37}),
+    ] {
+        let lines = format!("{}\n{response}\n", json!({"t":"res","id":1,"ok":true,"b":{}}));
+        let mut f = Rig::new(lines.as_bytes());
+        f.provider.caps = json!({});
+        let mut dash = with_exact_clock(&f.clock).unwrap();
+        dash.replace_provisioning(1, f.provision()).unwrap();
+        let receipt = dash.connect(f.selected.clone(), Origin::Manual, &mut f.store, Some(&mut f.provider)).unwrap();
+        assert_eq!(dash.refresh(receipt).unwrap().basic.backlight, None);
+        assert_eq!(dash.refresh(receipt), Err(DashboardError::InvalidState));
+        assert_eq!(dash.latest(receipt), Err(DashboardError::Retired));
+        assert_eq!(f.trace.requests.borrow().len(), 2);
+        assert_eq!(f.trace.dropped.get(), 1);
+    }
+}
+
+#[test]
+fn optional_shape_and_pinned_video_contract_do_not_abort_other_cards() {
+    for (body, expected) in [
+        (None, Card::Malformed),
+        (Some(json!(null)), Card::Malformed),
+        (Some(json!([])), Card::Malformed),
+        (Some(json!({"hdrType":0,"isHDR":false})), Card::Observed(false)),
+        (Some(json!({"hdrType":3,"isHDR":true})), Card::Observed(true)),
+        (Some(json!({"hdrType":0,"isHDR":1})), Card::Observed(true)),
+        (Some(json!({"hdrType":3,"isHDR":2})), Card::Observed(false)),
+        (Some(json!({"hdrType":3,"isHDR":"unknown"})), Card::Observed(true)),
+        (Some(json!({"hdrType":-2})), Card::Observed(true)),
+        (Some(json!({"hdrType":0})), Card::Observed(false)),
+        (Some(json!({"hdrType":false,"isHDR":true})), Card::Malformed),
+        (Some(json!({"hdrType":1.0})), Card::Malformed),
+        (Some(json!({"hdr":true})), Card::Malformed),
+    ] {
+        let mut video = json!({"t":"res","id":2,"ok":true});
+        if let Some(body) = body { video["b"] = body; }
+        let lines = format!(
+            "{}\n{video}\n{}\n",
+            json!({"t":"res","id":1,"ok":true,"b":{"volume":0}}),
+            json!({"t":"res","id":3,"ok":true,"b":{"activeModeId":3,"outputDevice":4,
+                "dapSurround":5,"dapDialogueEnhance":6,"dapBassEnhance":7,"eqLevels":[0,1,-1,2,-2]}})
+        );
+        let mut f = Rig::new(lines.as_bytes());
+        let mut dash = with_exact_clock(&f.clock).unwrap();
+        dash.replace_provisioning(1, f.provision()).unwrap();
+        let receipt = dash.connect(f.selected.clone(), Origin::Manual, &mut f.store, Some(&mut f.provider)).unwrap();
+        let report = dash.refresh(receipt).unwrap();
+        assert_eq!(report.basic.volume, Some(0));
+        assert_eq!(report.signal_hdr, expected, "{video}");
+        assert!(matches!(report.sound_effect, Card::Observed(_)));
+        assert_eq!(f.trace.requests.borrow().len(), 3);
+    }
+}
+
+#[test]
+fn two_ready_same_generation_owners_do_not_accept_each_others_receipts() {
+    let mut f = Rig::new(b"");
+    let mut first = with_exact_clock(&f.clock).unwrap();
+    let mut second = with_exact_clock(&f.clock).unwrap();
+    first.replace_provisioning(1, f.provision()).unwrap();
+    second.replace_provisioning(1, f.provision()).unwrap();
+    let first_receipt = first.connect(f.selected.clone(), Origin::Manual, &mut f.store, Some(&mut f.provider)).unwrap();
+    let second_receipt = second.connect(f.selected.clone(), Origin::Manual, &mut f.store, Some(&mut f.provider)).unwrap();
+    assert_eq!(first.refresh(second_receipt), Err(DashboardError::Retired));
+    assert_eq!(second.refresh(first_receipt), Err(DashboardError::Retired));
+    assert_eq!(first.latest(first_receipt), Ok(None));
+    assert_eq!(second.latest(second_receipt), Ok(None));
+    assert!(f.trace.requests.borrow().is_empty());
+}
+
+#[test]
+fn deadline_crossing_during_an_optional_read_discards_the_entire_group() {
+    let mut f = Rig::new(br#"{"t":"res","id":1,"ok":true,"b":{"backlight":37}}
+{"t":"res","id":2,"ok":true,"b":{"hdrType":0}}
+"#);
+    f.trace.advance_at_request.set(Some((2, 10_000)));
+    let mut dash = with_exact_clock(&f.clock).unwrap();
+    dash.replace_provisioning(1, f.provision()).unwrap();
+    let receipt = dash.connect(f.selected.clone(), Origin::Manual, &mut f.store, Some(&mut f.provider)).unwrap();
+    assert!(matches!(dash.refresh(receipt), Err(DashboardError::Session(_))));
+    assert_eq!(dash.latest(receipt), Err(DashboardError::Retired));
+    assert_eq!(f.trace.requests.borrow().len(), 2);
+    assert_eq!(f.trace.dropped.get(), 1);
+}
