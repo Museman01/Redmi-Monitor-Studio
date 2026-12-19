@@ -104,3 +104,31 @@ read-only winner, not execution, gate authority, or a pending preset.
 
 Fixtures supply all dates/offsets/events in memory; no actual clock, native
 notification, device access or settings change is required.
+
+### Explicit Desktop minute-rule preview command
+
+The Tauri command `preview_civil_rule_event` reads the current in-memory
+Desktop automation rules from `LabStore`. It returns matching rule IDs and
+`executed: false`; it does not run the time observer, dispatch a virtual
+event, create a physical/host-action receipt, or expose action payloads.
+The caller supplies facts for this preview; this command is not an OS clock
+source and cannot establish a trusted physical trigger.
+
+Use `status` for the current process-local rule revision, generation and
+sequence; `rebaseline` with that revision and a strictly newer generation
+when authoritatively changing zone/observer or correcting a backward UTC
+clock; `observe` supplies an ordered civil event after that baseline;
+`inspect` selects a configured virtual target for the last admitted preview.
+An explicit `refresh` after a committed rule edit reruns only the winner
+selection for the same admitted current minute, without reprocessing a
+trigger. An exact same-occurrence duplicate can keep that minute; a
+different offset in a repeated fold cannot reuse it. A backwards UTC
+sample invalidates the prior preview, latches `requiresRebaseline` in
+`status` and rejects later ticks and resumes from the same generation.
+The new generation always establishes a baseline rather than replaying.
+
+Requests with stale revision, generation or delivery sequence fail before
+presentation. Presentation responses echo those counters and the exact virtual target; the frontend must compare the
+echo with its latest request and configuration state before presenting an
+asynchronously received response. This patch registers the explicit command
+but does not add a UI consumer, platform capture or subscriptions.

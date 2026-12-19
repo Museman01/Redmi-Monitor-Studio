@@ -205,6 +205,12 @@ fn plan_current_rule_event(target: String, lab: tauri::State<'_, Arc<Mutex<LabSt
     lab.try_lock().map_err(|_| "规则数据正在更新，请重试。")?.host_actions(&target)
 }
 
+// Explicit rule preview from supplied civil-time facts; never a host event.
+#[tauri::command]
+fn preview_civil_rule_event(request: Value, lab: tauri::State<'_, Arc<Mutex<LabStore>>>) -> Result<Value, String> {
+    lab.try_lock().map_err(|_| "规则数据正在更新，请重试。")?.preview_civil_rules(request)
+}
+
 type ForegroundObserver = Arc<Mutex<Observer>>;
 
 #[tauri::command]
@@ -424,7 +430,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, target_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, preview_fixture_session, preview_fixture_brightness, load_desktop_preferences, save_desktop_preferences, offline_lab, plan_current_rule_event, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
+        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, target_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, preview_fixture_session, preview_fixture_brightness, load_desktop_preferences, save_desktop_preferences, offline_lab, plan_current_rule_event, preview_civil_rule_event, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }
