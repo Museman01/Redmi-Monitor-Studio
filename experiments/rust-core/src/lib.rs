@@ -209,3 +209,4 @@ pub mod agent_trusted_session;
 #[cfg(feature = "windows-display-inventory")]
 pub mod windows_display_inventory;
 pub mod fixture_session;
+pub mod agent_control_request;
