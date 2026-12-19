@@ -96,7 +96,41 @@ pub trait AuthenticatedChannel {
     type Input: BufRead;
 
     fn send_line(&mut self, request: &[u8], deadline_ms: u64) -> Result<(), ProviderError>;
+
+    /// The bridge uses this typed entry point. Older adapters may keep their
+    /// existing implementation; restricted adapters can refuse raw sends.
+    fn send_ordinary(&mut self, request: OrdinaryRequest<'_>, deadline_ms: u64) -> Result<(), ProviderError> {
+        self.send_line(request.bytes(), deadline_ms)
+    }
+
+    /// Supplies a freshly observed bridge time before handing either buffered
+    /// or new transport bytes to the ordinary reply decoder.
+    fn prepare_ordinary_read(&mut self, _not_before_ms: u64, _deadline_ms: u64) -> Result<(), ProviderError> {
+        Ok(())
+    }
+
+    /// Reject a bridge observation older than the transport's own sample.
+    /// Legacy adapters retain their injected trusted-clock/deadline contract.
+    /// This check must not perform transport I/O.
+    fn check_ordinary_observation(&mut self, _observed_at_ms: u64) -> Result<(), ProviderError> {
+        Ok(())
+    }
+
     fn input(&mut self) -> &mut Self::Input;
+}
+
+/// A bounded ordinary read line prepared by this bridge, not a trust proof.
+/// Only the bridge can construct it; adapters may borrow its canonical bytes.
+pub struct OrdinaryRequest<'a> {
+    bytes: &'a [u8],
+    not_before_ms: u64,
+}
+
+impl OrdinaryRequest<'_> {
+    pub fn bytes(&self) -> &[u8] { self.bytes }
+
+    /// Bridge-observed lower bound in the shared deadline clock domain.
+    pub fn not_before_ms(&self) -> u64 { self.not_before_ms }
 }
 
 struct Selected {
@@ -251,14 +285,26 @@ impl<C: AuthenticatedChannel, Clock: FnMut() -> u64> SessionBridge<C, Clock> {
             .map_err(SessionError::Read)?;
         let mut request = serde_json::to_vec(&envelope).map_err(|_| SessionError::Frame)?;
         request.push(b'\n');
-        ready.channel.send_line(&request, deadline).map_err(SessionError::Provider)?;
+        ready.channel.send_ordinary(
+            OrdinaryRequest { bytes: &request, not_before_ms: now }, deadline,
+        ).map_err(SessionError::Provider)?;
         ready.next_id += 1;
-        let mut input = ReplyStream::new(ready.channel.input());
         for _ in 0..=MAX_UNMATCHED {
-            Self::check_time(self.now()?, ready.expires_at, deadline)?;
-            let observed = input.next_reply(id);
+            let before_read = self.now()?;
+            Self::check_time(before_read, ready.expires_at, deadline)?;
+            ready.channel.prepare_ordinary_read(before_read, deadline).map_err(SessionError::Provider)?;
+            // Only unmatched frames reach the next iteration. The channel
+            // owns the buffer, so prefetch survives each decoder borrow.
+            let observed = ReplyStream::new(ready.channel.input()).next_reply(id);
             let observed_at_ms = self.now()?;
             Self::check_time(observed_at_ms, ready.expires_at, deadline)?;
+            if matches!(
+                &observed,
+                Ok(ReplyFrame::Matched(_) | ReplyFrame::Unmatched)
+                    | Err(StreamReadError::Envelope(ReadError::Rejected | ReadError::NotExecuted))
+            ) {
+                ready.channel.check_ordinary_observation(observed_at_ms).map_err(SessionError::Provider)?;
+            }
             match observed {
                 Ok(ReplyFrame::Matched(body)) => {
                     self.ready = Some(ready);
