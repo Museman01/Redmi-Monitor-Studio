@@ -4,6 +4,7 @@
 
 use std::cmp::Ordering;
 use std::sync::Arc;
+pub mod package;
 
 pub const AUTO_CHECK_INTERVAL_SECONDS: i64 = 86_400;
 const MAX_VERSION_BYTES: usize = 128;

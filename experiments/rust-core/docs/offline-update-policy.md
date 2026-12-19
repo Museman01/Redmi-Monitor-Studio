@@ -86,3 +86,41 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Windows package staging (no install)
+
+The independent `offline_update_policy::package` boundary covers only
+explicit selection, staging and verified byte handoff. A desktop host must
+supply exact release/asset IDs, tag/version, target architecture, digest and
+size obtained independently from an owner-approved Windows metadata channel.
+The package source only gets the exact selected identity; its returned bytes
+are not trusted. Fixture selections, the upstream macOS release URL, and a
+digest supplied by the package source cannot act as approvals. The pinned
+Python manifest policy and GProCopilot v1.0.6
+`Infrastructure/Update/AppUpdateInstaller.swift` (blob `b28bb04b`)
+motivate digest checking; Windows channel selection and bounded staging are new
+platform policy, not a port of the macOS install mechanism.
+
+The stager takes one explicit selection token, rejects a different channel,
+architecture or an older/equal/prerelease version, caps the staged size at
+256 MiB, and rejects truncated, excess, or digest-mismatched data. The
+same file handle is rewound and handed off once through a Rust read-only
+view (the OS handle itself is not read-only). There is no path or native handle
+exposure. Linux uses an unnamed or unlinked temp file; the pinned tempfile
+Windows backend uses a named file with DELETE_ON_CLOSE and share_mode(0).
+The owner supplies an appropriate private staging directory.
+
+A stager has one file slot: it is occupied before storage or fetch, held for
+the entire staging operation, and retained inside the staged or handed-off
+handle until that file closes. Concurrent or reentrant staging cannot fetch
+another copy. Errors release the slot; reselecting or revoking invalidates the
+grant but does not free the slot until the existing staged artifact drops.
+Revocation cannot claw back already handed-off bytes or release their slot.
+The quota is per stager; the owner must reuse one stager for its update flow. Hash verification is integrity against
+the supplied approval, not publisher authentication or package inspection.
+It does not bound an uncooperative source's call latency.
+
+No metadata provider, HTTP source, default/UI wiring, cancellation service,
+installer, package inspection, publisher verification, relaunch, or rollback
+is included. Tests use only an in-memory source and a temporary fixture
+directory; Windows is checked at compile time only.
