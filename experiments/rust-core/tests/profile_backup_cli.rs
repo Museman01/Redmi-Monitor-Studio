@@ -563,3 +563,276 @@ fn simultaneous_merges_only_publish_one_complete_library_and_keep_inputs() {
     assert_eq!(fs::read(archive_path).unwrap(), archive_raw);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
 }
+
+fn merge_rule(base: &Path, archive: &Path, id: &str, dest: &Path, target: &str, priority: &str) -> Output {
+    cli().arg("merge-rule").arg(base).arg(archive).arg(id).arg(dest)
+        .arg(format!("--target-profile={target}")).args(["--priority", priority])
+        .output().unwrap()
+}
+
+#[test]
+fn merge_rule_remaps_only_one_rule_and_keeps_base_profiles_exactly() {
+    let dir = tempfile::tempdir().unwrap();
+    let base_path = dir.path().join("base.json");
+    let archive_path = dir.path().join("archive.json");
+    let (mut base, mut archive) = merge_fixture();
+    // Archived identities/settings must not enter the output even if the
+    // archived source profile shares a case-folded name with a base profile.
+    base["profiles"][0]["id"] = json!("-b");
+    base["rules"][0]["profileID"] = json!("-b");
+    base["rules"][1]["profileID"] = json!("-b");
+    archive["library"]["profiles"][1]["name"] = json!("STRASSE");
+    archive["library"]["profiles"][1]["settings"]["brightness"] = json!(66);
+    let base_raw = serde_json::to_vec_pretty(&base).unwrap();
+    let archive_raw = serde_json::to_vec(&archive).unwrap();
+    fs::write(&base_path, &base_raw).unwrap();
+    fs::write(&archive_path, &archive_raw).unwrap();
+    for (id, priority, index, insert_at) in [("n1", "higher", 2, 2), ("n2", "lower", 0, 0)] {
+        let dest = dir.path().join(format!("{id}-{priority}.json"));
+        let result = merge_rule(&base_path, &archive_path, id, &dest, "-b", priority);
+        assert!(result.status.success(), "{:?}", result);
+        assert!(result.stderr.is_empty());
+        let stdout = format!(
+            "{{\"action\": \"merge-rule\", \"added_profiles\": 0, \"added_rules\": 1, \"device_state_transferred\": false, \"imported_rule_priority\": \"{priority}\", \"profiles\": 1, \"rules\": 3}}\n"
+        );
+        assert_eq!(result.stdout, stdout.as_bytes());
+        let raw = fs::read(&dest).unwrap();
+        assert_eq!(raw.last(), Some(&b'\n'));
+        let mut added = archive["library"]["rules"][index].clone();
+        added["profileID"] = json!("-b");
+        let mut expected_rules = base["rules"].as_array().unwrap().clone();
+        expected_rules.insert(insert_at, added);
+        assert_eq!(serde_json::from_slice::<Value>(&raw).unwrap(),
+            json!({"applicationIncomplete":false,"profiles":base["profiles"],"rules":expected_rules}));
+        // Test uniqueness through an explicit second merge into the produced
+        // library; the copied rule's ID may not be reused or renamed.
+        let second = dir.path().join("not-created.json");
+        assert_eq!(merge_rule(&dest, &archive_path, id, &second, "-b", priority).stderr, MERGE_FAILURE);
+        assert!(!second.exists());
+        let retry = merge_rule(&base_path, &archive_path, id, &dest, "-b", priority);
+        assert_eq!(retry.status.code(), Some(2));
+        assert_eq!(retry.stderr, MERGE_FAILURE);
+        assert_eq!(fs::read(dest).unwrap(), raw);
+        assert_eq!(fs::read(&base_path).unwrap(), base_raw);
+        assert_eq!(fs::read(&archive_path).unwrap(), archive_raw);
+    }
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 4);
+}
+
+#[test]
+fn merge_rule_requires_exact_target_and_rejects_collision_and_lossy_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let base_path = dir.path().join("base.json");
+    let archive_path = dir.path().join("archive.json");
+    let dest = dir.path().join("dest.json");
+    let (base, archive) = merge_fixture();
+    let reject = |base: &Value, archive: &Value, id, target, stderr| {
+        let base_raw = serde_json::to_vec(base).unwrap();
+        let archive_raw = serde_json::to_vec(archive).unwrap();
+        fs::write(&base_path, &base_raw).unwrap();
+        fs::write(&archive_path, &archive_raw).unwrap();
+        let result = merge_rule(&base_path, &archive_path, id, &dest, target, "higher");
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty());
+        assert_eq!(result.stderr, stderr);
+        assert_eq!(fs::read(&base_path).unwrap(), base_raw);
+        assert_eq!(fs::read(&archive_path).unwrap(), archive_raw);
+        assert!(!dest.exists());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    };
+    for (id, target) in [("N1", "b"), ("n1 ", "b"), ("n1", "n"), ("n1", "B"),
+                         ("n1", "Straße"), ("n1", " b"), ("n1", "")] {
+        reject(&base, &archive, id, target, MERGE_FAILURE);
+    }
+    let mut bad = archive.clone();
+    bad["library"]["rules"][0]["id"] = json!("b1");
+    reject(&base, &bad, "b1", "b", MERGE_FAILURE);
+    let mut bad = archive.clone();
+    bad["library"]["rules"][1]["profileID"] = json!("missing");
+    reject(&base, &bad, "n1", "b", MERGE_FAILURE);
+    let mut bad = archive.clone();
+    bad["library"]["profiles"][0]["settings"]["unexpected"] = json!(null);
+    reject(&base, &bad, "n1", "b", MERGE_FAILURE);
+    let mut nonportable = base.clone();
+    nonportable["rules"][0]["window"]["extension"] = json!(true);
+    reject(&nonportable, &archive, "n1", "b", MERGE_NONPORTABLE);
+
+    for args in [vec!["--priority", "higher"], vec!["--target-profile", "b"],
+                 vec!["--target-profile", "b", "--priority", "middle"]] {
+        let result = cli().arg("merge-rule").arg(&base_path).arg(&archive_path).arg("n1")
+            .arg(&dest).args(args).output().unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty());
+        assert!(!dest.exists());
+    }
+}
+
+#[test]
+fn simultaneous_rule_merges_publish_once_without_touching_either_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let (base, mut archive) = merge_fixture();
+    archive["library"]["rules"][0]["id"] = json!("-rule");
+    let base_raw = serde_json::to_vec(&base).unwrap();
+    let archive_raw = serde_json::to_vec(&archive).unwrap();
+    let base_path = dir.path().join("-base.json");
+    let archive_path = dir.path().join("-archive.json");
+    fs::write(&base_path, &base_raw).unwrap();
+    fs::write(&archive_path, &archive_raw).unwrap();
+    let mut cmd = cli();
+    cmd.current_dir(dir.path())
+        .args(["merge-rule", "--priority=lower", "--target-profile", "b", "--",
+               "-base.json", "-archive.json", "-rule", "-out.json"])
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    let mut a = cmd.spawn().unwrap();
+    let mut b = cmd.spawn().unwrap();
+    let mut codes = [a.wait().unwrap().code(), b.wait().unwrap().code()];
+    codes.sort_unstable();
+    assert_eq!(codes, [Some(0), Some(2)]);
+    let dest = dir.path().join("-out.json");
+    let raw = fs::read(&dest).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&raw).unwrap()["rules"][0]["profileID"], "b");
+    for existing in [&base_path, &archive_path] {
+        assert_eq!(merge_rule(&base_path, &archive_path, "n1", existing, "b", "higher").stderr, MERGE_FAILURE);
+    }
+    assert_eq!(fs::read(base_path).unwrap(), base_raw);
+    assert_eq!(fs::read(archive_path).unwrap(), archive_raw);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+}
+
+#[test]
+fn merge_rule_accepts_argparse_negative_decimal_ids_without_option_escaping() {
+    let dir = tempfile::tempdir().unwrap();
+    for (case, (rule_id, target_id)) in [
+        ("-3", "-2"), ("-.3", "-2.5"), ("-٣.𝟜", "-.٢"),
+        ("-\u{11f53}", "-\u{1e4f4}"),
+    ].into_iter().enumerate() {
+        let (mut base, mut archive) = merge_fixture();
+        base["profiles"][0]["id"] = json!(target_id);
+        for rule in base["rules"].as_array_mut().unwrap() {
+            rule["profileID"] = json!(target_id);
+        }
+        archive["library"]["rules"][0]["id"] = json!(rule_id);
+        let base_raw = serde_json::to_vec(&base).unwrap();
+        let archive_raw = serde_json::to_vec(&archive).unwrap();
+        fs::write(dir.path().join("-12"), &base_raw).unwrap();
+        fs::write(dir.path().join("archive"), &archive_raw).unwrap();
+        let dest = format!("-{case}.5");
+        let result = cli().current_dir(dir.path()).args([
+            "merge-rule", "-12", "archive", rule_id, &dest,
+            "--target-profile", target_id, "--priority", "lower",
+        ]).output().unwrap();
+        assert!(result.status.success(), "{rule_id:?}/{target_id:?}: {result:?}");
+        let merged = serde_json::from_slice::<Value>(&fs::read(dir.path().join(&dest)).unwrap()).unwrap();
+        assert_eq!(merged["rules"][0]["id"], rule_id);
+        assert_eq!(merged["rules"][0]["profileID"], target_id);
+        assert_eq!(fs::read(dir.path().join("-12")).unwrap(), base_raw);
+        assert_eq!(fs::read(dir.path().join("archive")).unwrap(), archive_raw);
+    }
+}
+
+#[test]
+fn merge_rule_options_still_require_escaping_non_decimal_dash_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let (base, archive) = merge_fixture();
+    for (case, (rule_id, target_id)) in [
+        ("-3.", "-2."), ("-3e2", "-2e2"), ("-Ⅲ", "-Ⅳ"), ("-³", "-²"),
+        ("--x", "--y"), ("-.", "-.x"), ("-3.2.1", "-2.1.0")
+    ].into_iter().enumerate() {
+        let mut base = base.clone();
+        let mut archive = archive.clone();
+        base["profiles"][0]["id"] = json!(target_id);
+        for rule in base["rules"].as_array_mut().unwrap() {
+            rule["profileID"] = json!(target_id);
+        }
+        archive["library"]["rules"][0]["id"] = json!(rule_id);
+        fs::write(dir.path().join("base"), serde_json::to_vec(&base).unwrap()).unwrap();
+        fs::write(dir.path().join("archive"), serde_json::to_vec(&archive).unwrap()).unwrap();
+        let target_equals = format!("--target-profile={target_id}");
+        let dest = format!("output-{case}");
+        for args in [
+            vec!["merge-rule", "base", "archive", rule_id, &dest, &target_equals, "--priority", "higher"],
+            vec!["merge-rule", "--target-profile", target_id, "--priority", "higher", "--", "base", "archive", rule_id, &dest],
+        ] {
+            let result = cli().current_dir(dir.path()).args(args).output().unwrap();
+            assert_eq!(result.status.code(), Some(2), "{rule_id:?}/{target_id:?}: {result:?}");
+            assert!(result.stderr.starts_with(b"redmi-wire-core profile-backup merge-rule"));
+            assert!(!dir.path().join(&dest).exists());
+        }
+        let result = cli().current_dir(dir.path()).args([
+            "merge-rule", &target_equals, "--priority=higher", "--", "base", "archive", rule_id, &dest,
+        ]).output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let merged = serde_json::from_slice::<Value>(&fs::read(dir.path().join(dest)).unwrap()).unwrap();
+        assert_eq!(merged["rules"][2]["profileID"], target_id);
+    }
+}
+
+#[test]
+fn merge_rule_argparse_treats_dash_ids_with_ascii_spaces_as_values() {
+    let dir = tempfile::tempdir().unwrap();
+    for (case, id) in ["-night rule", "--not an option", "--priority x",
+                       "--other=珊瑚 夜间", "-珊瑚 夜间"].into_iter().enumerate() {
+        let (mut base, mut archive) = merge_fixture();
+        base["profiles"][0]["id"] = json!(id);
+        for rule in base["rules"].as_array_mut().unwrap() {
+            rule["profileID"] = json!(id);
+        }
+        archive["library"]["rules"][0]["id"] = json!(id);
+        let base_raw = serde_json::to_vec(&base).unwrap();
+        let archive_raw = serde_json::to_vec(&archive).unwrap();
+        fs::write(dir.path().join("base"), &base_raw).unwrap();
+        fs::write(dir.path().join("archive"), &archive_raw).unwrap();
+        let dest = format!("output-{case}");
+        let result = cli().current_dir(dir.path()).args([
+            "merge-rule", "base", "archive", id, &dest, "--target-profile", id, "--priority=higher",
+        ]).output().unwrap();
+        assert!(result.status.success(), "{id:?}: {result:?}");
+        let merged = serde_json::from_slice::<Value>(&fs::read(dir.path().join(dest)).unwrap()).unwrap();
+        assert_eq!(merged["rules"][2]["id"], id);
+        assert_eq!(merged["rules"][2]["profileID"], id);
+        assert_eq!(fs::read(dir.path().join("base")).unwrap(), base_raw);
+        assert_eq!(fs::read(dir.path().join("archive")).unwrap(), archive_raw);
+    }
+}
+
+#[test]
+fn merge_rule_recognized_options_precede_the_ascii_space_exception() {
+    let dir = tempfile::tempdir().unwrap();
+    for (case, (id, positional_help)) in [
+        ("-h starts", true), ("-hh starts", true), ("-h=starts here", false),
+        ("--help=starts here", false), ("--priority=night mode", false),
+        ("--prio=night mode", false), ("--target-profile=night mode", false),
+        ("-not\u{a0}space", false), ("-not\tspace", false),
+    ].into_iter().enumerate() {
+        let (mut base, mut archive) = merge_fixture();
+        base["profiles"][0]["id"] = json!(id);
+        for rule in base["rules"].as_array_mut().unwrap() {
+            rule["profileID"] = json!(id);
+        }
+        archive["library"]["rules"][0]["id"] = json!(id);
+        fs::write(dir.path().join("base"), serde_json::to_vec(&base).unwrap()).unwrap();
+        fs::write(dir.path().join("archive"), serde_json::to_vec(&archive).unwrap()).unwrap();
+        let dest = format!("output-{case}");
+        let target_equals = format!("--target-profile={id}");
+        let positional = cli().current_dir(dir.path()).args([
+            "merge-rule", &target_equals, "--priority=higher", "base", "archive", id, &dest,
+        ]).output().unwrap();
+        assert_eq!(positional.status.code(), Some(if positional_help { 0 } else { 2 }), "{id:?}: {positional:?}");
+        if positional_help {
+            assert!(positional.stdout.starts_with(b"redmi-wire-core profile-backup merge-rule"));
+        }
+        assert!(!dir.path().join(&dest).exists());
+        let separate = cli().current_dir(dir.path()).args([
+            "merge-rule", "--target-profile", id, "--priority=higher", "--", "base", "archive", id, &dest,
+        ]).output().unwrap();
+        assert_eq!(separate.status.code(), Some(2), "{id:?}: {separate:?}");
+        assert!(!dir.path().join(&dest).exists());
+        let escaped = cli().current_dir(dir.path()).args([
+            "merge-rule", &target_equals, "--priority=higher", "--", "base", "archive", id, &dest,
+        ]).output().unwrap();
+        assert!(escaped.status.success(), "{id:?}: {escaped:?}");
+        let merged = serde_json::from_slice::<Value>(&fs::read(dir.path().join(dest)).unwrap()).unwrap();
+        assert_eq!(merged["rules"][2]["id"], id);
+        assert_eq!(merged["rules"][2]["profileID"], id);
+    }
+}
