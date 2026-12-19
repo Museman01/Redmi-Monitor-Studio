@@ -438,6 +438,19 @@ if (picture_mismatch.get("simulation_only") is not True
         or picture_mismatch.get("observed_fixture_setting") != 32
         or [row["cmd"] for row in picture_mismatch["fixture_requests"]] != ["setting.set", "setting.get"]):
     raise SystemExit("installed picture fixture treated the acknowledgement as readback")
+ambiguous = Path.cwd() / "ambiguous-profile-library.json"
+stable_library = profile_file.read_bytes().rstrip()
+if not stable_library.endswith(b"}"):
+    raise SystemExit("installed profile fixture did not contain an object")
+for ambiguous_payload in (b'{"rules":[],' + stable_library[1:], stable_library[:-1] + b',"extra":1e9999}'):
+    ambiguous.write_bytes(ambiguous_payload)
+    for args in (["rule-day", "--file", str(ambiguous), "--day", "2026-12-19"],
+                 ["profiles", "--file", str(ambiguous), "edit-rule", "r1", "--start", "12:00"]):
+        bad_stdout, bad_stderr = StringIO(), StringIO()
+        with redirect_stdout(bad_stdout), redirect_stderr(bad_stderr):
+            bad_code = launcher(args)
+        if bad_code != 2 or bad_stdout.getvalue() or ambiguous.read_bytes() != ambiguous_payload:
+            raise SystemExit("installed profile commands failed to preserve a rejected ambiguous library")
 print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": True,
                   "installed_offline_check": evidence, "installed_local_profiles": True,
                   "installed_local_preferences": True, "installed_profile_backup_restore": True,
@@ -453,7 +466,7 @@ print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": 
                   "installed_rule_explanation": True, "installed_local_update_check": True,
                   "installed_local_curve_reset": True, "installed_local_curve_sample": True,
                   "installed_local_profile_merge": True, "installed_local_rule_merge": True, "installed_evidence_comparison": True,
-                  "installed_log_summary": True, "installed_edit_rule": True,
+                  "installed_log_summary": True, "installed_edit_rule": True, "installed_ambiguous_profile_rejection": True,
                   "installed_saved_edid": True, "installed_inspector_fixture_report": True}))
 """
 

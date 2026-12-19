@@ -109,10 +109,27 @@ def _read_existing(path: Path) -> bytes:
     return data
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ProfileStoreError("duplicate saved profile JSON key")
+        obj[key] = value
+    return obj
+
+
+def _finite_float(raw: str) -> float:
+    value = float(raw)
+    if not math.isfinite(value):
+        raise ProfileStoreError("nonfinite saved profile JSON number")
+    return value
+
+
 def _decode(data: bytes | None) -> dict[str, Any]:
     if data is None:
         return {"profiles":[],"rules":[],"applicationIncomplete":False}
-    return validate_config(json.loads(data))
+    return validate_config(json.loads(data, object_pairs_hook=_unique_object,
+                                      parse_constant=_finite_float, parse_float=_finite_float))
 
 class ProfileStore:
     """Keep corrupt bytes intact and reject external changes since load."""

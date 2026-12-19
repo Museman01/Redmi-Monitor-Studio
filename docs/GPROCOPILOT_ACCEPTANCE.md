@@ -24,3 +24,18 @@ No scans or writes occur in background runs. Arrange an explicit test with a com
 4. Mark the case `passed` only when all required observations match. Use `not run` for an unavailable fixture, `inconclusive` for an unobservable effect or recovery, and `failed` for an observed mismatch. An inconclusive recovery stops subsequent cases; it is not a cue to retry the command.
 
 Do not mark Python parity complete or start Rust/native Windows until all required behavior and physical checks pass.
+
+### What stock Agent v2.0 can verify
+
+The stock Agent accepts unconditional setters and provides a separate settings
+or state read. Its state reply has no mutation revision, and subscription
+sequence numbers order notices rather than all changes. A serial socket does
+not prevent local controls or another session from changing the monitor.
+See pinned [Agent commands and replies](https://github.com/silence1422/GProCopilotAgent/blob/7177a2bcb0e1b6159463481e6f56c95d3f2b3deb/src/com/silencelee/agent/AgentService.java#L456-L530)
+and the [state payload](https://github.com/silence1422/GProCopilotAgent/blob/7177a2bcb0e1b6159463481e6f56c95d3f2b3deb/src/com/silencelee/agent/AgentService.java#L835-L846).
+
+The host can correlate a separately requested read with its own currently
+selected connection. That can establish the value the Agent reported at that
+read, not atomic compare-and-set, which actor caused the value, or an observable
+display effect. Keep the stronger atomic fixture contract separate from the
+stock transport; a read immediately before a write does not make it atomic.
