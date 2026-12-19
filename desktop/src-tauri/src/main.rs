@@ -6,6 +6,7 @@ mod display_query;
 mod ble;
 mod webview_memory;
 mod lifecycle;
+mod fixture_preview;
 use foreground::Observer;
 use redmi_wire_core::{live::LiveDevice, lab::Request, lab_store::LabStore};
 use serde_json::{json, Value};
@@ -170,6 +171,12 @@ async fn switch_source(session_id: u32, source: u8, state: tauri::State<'_, Shar
         if result.is_ok() { session.device = Some(device); } else {session.authorized=false;}
         result
     }).await.map_err(|e| e.to_string())?
+}
+
+// Closed, built-in fixture replay; no managed state or native observer is passed in.
+#[tauri::command]
+fn preview_fixture_session(scenario: String) -> Result<Value, String> {
+    fixture_preview::replay(&scenario)
 }
 
 // This state is distinct from the actual ADB session. No transport is reachable here.
@@ -378,7 +385,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, target_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, plan_current_rule_event, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
+        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, target_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, preview_fixture_session, offline_lab, plan_current_rule_event, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }
