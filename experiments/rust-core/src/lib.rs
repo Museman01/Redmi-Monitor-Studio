@@ -216,3 +216,4 @@ pub mod agent_control_request;
 pub mod offline_agent_replay;
 #[cfg(feature = "fixture-command-roundtrip")]
 pub mod fixture_command_roundtrip;
+pub mod agent_deadline_channel;
