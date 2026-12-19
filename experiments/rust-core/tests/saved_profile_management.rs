@@ -282,3 +282,221 @@ fn active_and_session_settings_edits_are_blocked_even_without_incomplete_flag() 
     }
     assert_eq!(editor.bytes(), input.as_bytes());
 }
+
+fn export_tempdir() -> tempfile::TempDir {
+    // macOS can put the system temp directory under the /var symlink.
+    #[cfg(unix)]
+    return tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    #[cfg(not(unix))]
+    return tempfile::tempdir().unwrap();
+}
+
+#[test]
+fn export_reopens_exact_committed_bytes_without_touching_input() {
+    use redmi_wire_core::local_file::read_regular;
+    use std::fs;
+
+    let root = export_tempdir();
+    let input_path = root.path().join("input.json");
+    let output_path = root.path().join("edited.json");
+    let settings = SETTINGS.replacen('{', &format!(r#"{{"ext":{EXTENSION},"#), 1);
+    let rule = enabled_rule("rule", "p", false);
+    let original = document(&profile("p", "Original", &settings), &rule, "", false);
+    fs::write(&input_path, &original).unwrap();
+
+    let input = read_regular(&input_path, 1, MAX_BYTES).unwrap();
+    let mut editor = Editor::admit(&input).unwrap();
+    let revision = editor.revision();
+    let draft = editor.prepare(&revision, Edit::Rename {
+        id: "p", name: "Edited", updated_at: 3.0,
+    }).unwrap();
+    assert!(editor.commit(draft).unwrap());
+
+    use redmi_wire_core::saved_profile_library::management::ExportError;
+    let current = editor.revision();
+    let foreign = Editor::admit(editor.bytes()).unwrap().revision();
+    for invalid in [&revision, &foreign] {
+        assert!(matches!(editor.export_new(invalid, root.path(), &output_path),
+            Err(ExportError::Snapshot(Error::StaleOrForeignRevision))));
+        assert!(!output_path.exists());
+    }
+    let prior = Editor::admit(&input).unwrap();
+    editor.export_new(&current, root.path(), &output_path).unwrap();
+    let saved = read_regular(&output_path, 1, MAX_BYTES).unwrap();
+    assert_eq!(saved, editor.bytes());
+    let reopened = Editor::admit(&saved).unwrap();
+    assert_eq!(reopened.selected("p").unwrap().name, "Edited");
+    assert_eq!(reopened.current().rules, prior.current().rules);
+    let json = std::str::from_utf8(&saved).unwrap();
+    assert!(json.contains(&rule));
+    assert_eq!(json.matches(EXTENSION).count(), 4);
+    assert_eq!(fs::read(&input_path).unwrap(), input);
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+    assert!(editor.prepare(&current, Edit::Rename {
+        id: "p", name: "Unchanged editor revision", updated_at: 3.0,
+    }).is_ok());
+}
+
+#[test]
+fn export_never_clobbers_or_accepts_implicit_or_foreign_names() {
+    use redmi_wire_core::saved_profile_library::management::ExportError;
+    use std::{fs, io::ErrorKind, path::Path};
+
+    let root = export_tempdir();
+    let scope = root.path().join("scope");
+    fs::create_dir(&scope).unwrap();
+    let foreign_scope = root.path().join("scope-other");
+    fs::create_dir(&foreign_scope).unwrap();
+    let nested = scope.join("nested");
+    fs::create_dir(&nested).unwrap();
+    let existing = scope.join("existing.json");
+    fs::write(&existing, EMPTY).unwrap();
+
+    let editor = Editor::admit(EMPTY).unwrap();
+    let revision = editor.revision();
+    for destination in [&existing, &nested] {
+        assert!(matches!(editor.export_new(&revision, &scope, destination),
+            Err(ExportError::Io(error)) if error.kind() == ErrorKind::AlreadyExists));
+    }
+
+    for destination in [
+        scope.clone(),
+        nested.join("new.json"),
+        foreign_scope.join("new.json"),
+        scope.join("../scope-other/new.json"),
+        scope.join("new.json/."),
+        scope.join("NUL.json"),
+        scope.join("new.json "),
+        scope.join("new.json:stream"),
+    ] {
+        assert!(matches!(editor.export_new(&revision, &scope, &destination),
+            Err(ExportError::InvalidDestination)));
+    }
+    assert!(matches!(editor.export_new(&revision, Path::new("."), Path::new("new.json")),
+        Err(ExportError::InvalidDestination)));
+    assert_eq!(fs::read(existing).unwrap(), EMPTY);
+    assert_eq!(fs::read_dir(&scope).unwrap().count(), 2);
+    assert_eq!(fs::read_dir(nested).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(foreign_scope).unwrap().count(), 0);
+}
+
+#[test]
+fn export_rejects_lexical_aliases_and_reserves_private_staging_names() {
+    use redmi_wire_core::saved_profile_library::management::ExportError;
+    use std::{fs, path::{PathBuf, MAIN_SEPARATOR as SEP}};
+
+    let root = export_tempdir();
+    let scope = root.path().join("scope");
+    let nested = scope.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    let editor = Editor::admit(EMPTY).unwrap();
+    let revision = editor.revision();
+    let raw_append = |suffix: &str| {
+        let mut spelling = scope.as_os_str().to_owned();
+        spelling.push(suffix);
+        PathBuf::from(spelling)
+    };
+
+    for alias in [
+        raw_append(&format!("{SEP}")),
+        raw_append(&format!("{SEP}.")),
+        raw_append(&format!("{SEP}.{SEP}nested")),
+        raw_append(&format!("{SEP}{SEP}nested")),
+        raw_append(&format!("{SEP}nested{SEP}..")),
+    ] {
+        assert!(matches!(editor.export_new(&revision, &alias, &alias.join("new.json")),
+            Err(ExportError::InvalidDestination)));
+    }
+
+    let valid = nested.join("new.json");
+    for alias in [
+        raw_append(&format!("{SEP}.{SEP}nested{SEP}new.json")),
+        raw_append(&format!("{SEP}{SEP}nested{SEP}new.json")),
+        raw_append(&format!("{SEP}nested{SEP}new.json{SEP}")),
+        raw_append(&format!("{SEP}nested{SEP}new.json{SEP}.")),
+    ] {
+        assert!(matches!(editor.export_new(&revision, &nested, &alias),
+            Err(ExportError::InvalidDestination)));
+    }
+    for name in [".gpro-library-example.json", ".GPRO-LiBrArY-example.json"] {
+        assert!(matches!(editor.export_new(&revision, &nested, &nested.join(name)),
+            Err(ExportError::InvalidDestination)));
+    }
+
+    #[cfg(windows)]
+    {
+        let scope_alias = raw_append("/nested");
+        assert!(matches!(editor.export_new(&revision, &scope_alias, &scope_alias.join("new.json")),
+            Err(ExportError::InvalidDestination)));
+        let dest_alias = raw_append("/nested/new.json");
+        assert!(matches!(editor.export_new(&revision, &nested, &dest_alias),
+            Err(ExportError::InvalidDestination)));
+    }
+
+    assert_eq!(fs::read_dir(&nested).unwrap().count(), 0);
+    editor.export_new(&revision, &nested, &valid).unwrap();
+    assert_eq!(fs::read(valid).unwrap(), EMPTY);
+}
+
+#[cfg(unix)]
+#[test]
+fn export_refuses_symlink_leaves_and_ancestors() {
+    use redmi_wire_core::saved_profile_library::management::ExportError;
+    use std::{fs, io::ErrorKind, os::unix::fs::symlink};
+
+    let root = export_tempdir();
+    let scope = root.path().join("scope");
+    fs::create_dir(&scope).unwrap();
+    let sub = scope.join("sub");
+    fs::create_dir(&sub).unwrap();
+    let input = scope.join("input.json");
+    fs::write(&input, EMPTY).unwrap();
+    let missing = scope.join("missing.json");
+    let editor = Editor::admit(EMPTY).unwrap();
+    let revision = editor.revision();
+    for (name, target) in [("linked.json", &input), ("dangling.json", &missing)] {
+        let leaf = scope.join(name);
+        symlink(target, &leaf).unwrap();
+        assert!(matches!(editor.export_new(&revision, &scope, &leaf),
+            Err(ExportError::Io(error)) if error.kind() == ErrorKind::AlreadyExists));
+        assert_eq!(fs::read_link(&leaf).unwrap(), *target);
+    }
+    let alias = root.path().join("alias");
+    symlink(&scope, &alias).unwrap();
+    for directory in [alias.clone(), alias.join("sub")] {
+        assert!(matches!(editor.export_new(&revision, &directory, &directory.join("out.json")),
+            Err(ExportError::InvalidDestination)));
+    }
+    assert!(!scope.join("out.json").exists());
+    assert!(!sub.join("out.json").exists());
+    assert!(!missing.exists());
+    assert_eq!(fs::read(input).unwrap(), EMPTY);
+}
+
+#[test]
+fn export_concurrent_writers_publish_one_complete_snapshot() {
+    use redmi_wire_core::saved_profile_library::management::ExportError;
+    use std::{fs, io::ErrorKind, sync::Barrier, thread};
+
+    let root = export_tempdir();
+    let destination = root.path().join("snapshot.json");
+    let a = Editor::admit(EMPTY).unwrap();
+    let b = Editor::admit(br#"{"profiles":[],"rules":[],"applicationIncomplete":false,"ext":"other"}"#).unwrap();
+    let barrier = Barrier::new(2);
+    let (left, right) = thread::scope(|threads| {
+        let left = threads.spawn(|| {
+            barrier.wait();
+            a.export_new(&a.revision(), root.path(), &destination)
+        });
+        barrier.wait();
+        let right = b.export_new(&b.revision(), root.path(), &destination);
+        (left.join().unwrap(), right)
+    });
+    let winner = match (left, right) {
+        (Ok(()), Err(ExportError::Io(error))) if error.kind() == ErrorKind::AlreadyExists => a,
+        (Err(ExportError::Io(error)), Ok(())) if error.kind() == ErrorKind::AlreadyExists => b,
+        results => panic!("unexpected export results: {results:?}"),
+    };
+    assert_eq!(fs::read(destination).unwrap(), winner.bytes());
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+}
