@@ -1,21 +1,24 @@
 # Native Windows fixture preview
 
 This is a separate, opt-in Win32 preview binary, not a new default application.
-It displays a built-in fictional scene through the existing shell and overview
-models. The seven page buttons only change the local view. Overview, Picture,
-Audio, and Game show sample values; Light, Automation, and Settings explicitly
-state what is not supplied. Tab moves between buttons; Space activates a focused
-button. Closing the window ends the preview process.
+It displays the final frame of the same built-in `normal` scenario used by
+`redmi-wire-core fixture-session normal`. The sidebar uses the shared shell
+projection; Overview, Picture, Audio, and Game show the accepted fictional
+overview, picture mode, audio observations, and gaming readback. Light,
+Automation, and Settings state what is not supplied. The CLI and model tests
+also cover partial data and disconnect; the window has no scenario selector.
+The seven page buttons only change the local view. Tab moves between buttons;
+Space activates a focused button. Closing the window ends the preview process.
 
-No device, external inputs, live readings, network, tray, startup registration,
-system settings, or persistent preferences are used. The simulated connection is
+No device, external inputs, live readings, network, Windows tray, startup
+registration, system settings, or persistent preferences are used. The simulated connection is
 not evidence of a real device. Shell intents are never dispatched.
 
 From `experiments/rust-core`, to test the synthetic model without opening a
-window:
+window (including the fixture CLI contract):
 
 ```text
-cargo test --locked --features windows-fixture-preview --bin gpro-windows-fixture-preview
+cargo test --locked --features windows-fixture-preview --bin gpro-windows-fixture-preview --test fixture_session_cli
 ```
 
 To type-check the Windows source without opening a window (target already installed):
@@ -26,4 +29,5 @@ cargo check --locked --target x86_64-pc-windows-gnu --features windows-fixture-p
 
 The regular `redmi-wire-core` CLI remains the existing entry point. The preview
 has no launch integration. Enabling the feature does not open a window; on
-Windows the preview must be explicitly started as its own binary.
+Windows the operator must explicitly start the preview as its own binary after
+approval for a native preview run.
