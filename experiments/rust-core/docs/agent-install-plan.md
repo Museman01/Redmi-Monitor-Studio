@@ -43,3 +43,26 @@ completion never retries automatically. No default Desktop connection,
 process runner, or physical-device action is added. Tests use synthetic
 bytes and injected tool reports; the real Android tool and package were
 not executed.
+
+## ADB subprocess adapter
+
+`agent_install_plan::adb_process` implements `InstallDriver` with a
+fixed argument vector:
+`-H 127.0.0.1 -P <isolated-port> -t <transport-id> install --streaming [-r] agent-v2.apk`.
+Replace is only present on the approved upgrade path. The file leaf is
+fixed and the supervisor must stage the exact received bytes privately;
+no path argument comes from the device or user. The adapter rejects the
+default shared port, clamps the operation and output through an explicit
+bounded contract, consumes its single invocation, and emits no raw
+failure output. See the [official ADB CLI reference](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/user/adb.1.md).
+
+The production blocker is the verified subprocess supervisor. The CLI
+can start a missing local daemon or replace one whose protocol version
+differs, as shown by [the AOSP client](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/android14-mainline-networking-release/client/adb_client.cpp).
+A transport ID plus a preflight query does not prove that the same daemon
+or route remains selected during a later process launch. The host must
+provide a verified executable and dependencies, an app-owned private
+daemon with generation/route reservation, and safe staging and process
+cleanup. It must refuse shared or unverifiable daemons rather than start
+a standalone command by pathname. No such process supervisor is installed
+or invoked by this patch; tests use synthetic leases and subprocess results.
