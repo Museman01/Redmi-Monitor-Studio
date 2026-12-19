@@ -305,6 +305,16 @@ impl<D: ExactDeadlineDriver, Clock: FnMut() -> u64> DesktopDashboard<D, Clock> {
         Ok(read)
     }
 
+    pub(crate) fn picture_levels(&mut self, session: DashboardSession) -> Result<PictureLevels, DashboardError> {
+        self.check(session)?;
+        let levels = self.optional(session.generation, OrdinaryRead::PictureLevels, PictureLevels::parse);
+        match levels {
+            Ok(Card::Observed(values)) => { self.check(session)?; Ok(values) }
+            Ok(Card::Unsupported | Card::Rejected | Card::Malformed) => Ok(PictureLevels::default()),
+            Err(error) => { self.cancel()?; Err(error) }
+        }
+    }
+
     pub(crate) fn is_ready(&mut self, session: DashboardSession) -> bool { self.check(session).is_ok() }
 
     fn check(&mut self, session: DashboardSession) -> Result<(), DashboardError> {
@@ -333,6 +343,34 @@ impl<D: ExactDeadlineDriver, Clock: FnMut() -> u64> DesktopDashboard<D, Clock> {
 
     fn now(&self) -> Result<u64, DashboardError> {
         self.clock.sample().ok_or(DashboardError::Clock)
+    }
+}
+
+/// These are picture adjustments, not the independently read backlight.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct PictureLevels {
+    pub brightness: Option<u8>,
+    pub contrast: Option<u8>,
+    pub saturation: Option<u8>,
+    pub sharpness: Option<u8>,
+}
+
+impl PictureLevels {
+    fn parse(wire: &[u8]) -> Option<Self> {
+        let value = serde_json::from_slice::<serde_json::Value>(wire).ok()?;
+        let object = value.as_object()?;
+        let level = |key| {
+            let v = object.get(key)?;
+            let n = match v {
+                serde_json::Value::String(s) if !s.is_empty() && s.len() <= 3
+                    && s.bytes().all(|b| b.is_ascii_digit()) => s.parse::<u8>().ok(),
+                serde_json::Value::Number(n) => u8::try_from(n.as_u64()?).ok(),
+                _ => None,
+            }?;
+            (n <= 100).then_some(n)
+        };
+        Some(Self { brightness: level("picture_brightness"), contrast: level("picture_contrast"),
+            saturation: level("picture_saturation"), sharpness: level("picture_sharpness") })
     }
 }
 

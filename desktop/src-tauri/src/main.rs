@@ -278,6 +278,17 @@ async fn refresh_agent_dashboard(window: tauri::WebviewWindow, revision: u64, ge
         .await.map_err(|_| "Agent 工作进程不可用")?
 }
 
+#[tauri::command]
+async fn read_agent_picture(window: tauri::WebviewWindow, revision: u64, generation: u64,
+    worker: tauri::State<'_, agent_worker::AgentWorker>,
+) -> Result<redmi_wire_core::desktop_agent_dashboard::worker::PictureSnapshot, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
+    let worker = worker.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || worker.read_picture(revision, generation))
+        .await.map_err(|_| "Agent 工作进程不可用")?
+}
+
+
 type ForegroundObserver = Arc<Mutex<Observer>>;
 
 #[tauri::command]
@@ -499,7 +510,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, target_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, preview_fixture_session, preview_fixture_brightness, preview_fixture_volume, load_desktop_preferences, save_desktop_preferences, offline_lab, plan_current_rule_event, preview_civil_rule_event, agent_selection_status, select_agent_candidate, cancel_agent_selection, connect_selected_agent, refresh_agent_dashboard, replay_agent_controls, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
+        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, target_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, preview_fixture_session, preview_fixture_brightness, preview_fixture_volume, load_desktop_preferences, save_desktop_preferences, offline_lab, plan_current_rule_event, preview_civil_rule_event, agent_selection_status, select_agent_candidate, cancel_agent_selection, connect_selected_agent, refresh_agent_dashboard, read_agent_picture, replay_agent_controls, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }

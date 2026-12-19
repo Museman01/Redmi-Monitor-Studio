@@ -25,9 +25,21 @@ pub struct ReadSnapshot {
     pub active_input: Option<ActiveInput>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PictureSnapshot {
+    pub revision: u64,
+    pub generation: u64,
+    pub selected_id: usize,
+    pub levels: super::PictureLevels,
+}
+
 pub trait ReadWorker {
     fn connect(&mut self, owner: &SelectionOwner, revision: u64, generation: u64) -> Result<Status, Error>;
     fn read(&mut self, owner: &SelectionOwner, revision: u64, generation: u64) -> Result<ReadSnapshot, Error>;
+    fn read_picture(&mut self, _owner: &SelectionOwner, _revision: u64, _generation: u64) -> Result<PictureSnapshot, Error> {
+        Err(Error::ProviderUnavailable)
+    }
     fn retire_if_obsolete(&mut self, owner: &SelectionOwner);
 }
 
@@ -145,6 +157,24 @@ where D: ExactDeadlineDriver, C: FnMut() -> u64, S: ScopedCredentialSource,
             signal_hdr: match signal_hdr { Card::Observed(value) => Some(value), _ => None } })
     }
 
+    fn read_picture(&mut self, owner: &SelectionOwner, revision: u64, generation: u64) -> Result<PictureSnapshot, Error> {
+        self.retire_if_obsolete(owner);
+        let selected_id = exact(&owner.status()?, revision, generation, Phase::ProviderVerified)?;
+        let receipt = self.active.as_ref().ok_or(Error::ProviderUnavailable)?;
+        if !owner.is_current(receipt) { return Err(Error::StaleGeneration); }
+        let session = receipt.session()?;
+        let result = self.dashboard.picture_levels(session);
+        if !owner.is_current(receipt) {
+            self.retire_if_obsolete(owner);
+            return Err(Error::StaleGeneration);
+        }
+        if result.is_err() {
+            let _ = owner.retired(receipt);
+            self.retire_if_obsolete(owner);
+        }
+        Ok(PictureSnapshot { revision, generation, selected_id, levels: result.map_err(Error::Dashboard)? })
+    }
+
     fn retire_if_obsolete(&mut self, owner: &SelectionOwner) {
         if self.active.as_ref().is_some_and(|active| !owner.is_current(active)) {
             let _ = self.dashboard.cancel();
@@ -157,13 +187,14 @@ where D: ExactDeadlineDriver, C: FnMut() -> u64, S: ScopedCredentialSource,
 /// objects are created and dropped on the worker, not moved across threads.
 /// Dropping the last mailbox stops the worker after any admitted operation.
 pub mod thread {
-    use super::{Error, ReadSnapshot, ReadWorker, SelectionOwner, Status};
+    use super::{Error, PictureSnapshot, ReadSnapshot, ReadWorker, SelectionOwner, Status};
     use std::{io, sync::mpsc, thread};
 
     type Response<T> = mpsc::SyncSender<Result<T, Error>>;
     enum Request {
         Connect { revision: u64, generation: u64, reply: Response<Status> },
         Read { revision: u64, generation: u64, reply: Response<ReadSnapshot> },
+        Picture { revision: u64, generation: u64, reply: Response<PictureSnapshot> },
         Retire,
     }
 
@@ -193,6 +224,9 @@ pub mod thread {
                         Request::Read { revision, generation, reply } => {
                             let _ = reply.send(worker.read(&owner, revision, generation));
                         }
+                        Request::Picture { revision, generation, reply } => {
+                            let _ = reply.send(worker.read_picture(&owner, revision, generation));
+                        }
                         Request::Retire => {}
                     }
                     // Selection/revocation updates the owner before the
@@ -212,6 +246,10 @@ pub mod thread {
 
         pub fn read(&self, revision: u64, generation: u64) -> Result<ReadSnapshot, Error> {
             self.call(|reply| Request::Read { revision, generation, reply })
+        }
+
+        pub fn read_picture(&self, revision: u64, generation: u64) -> Result<PictureSnapshot, Error> {
+            self.call(|reply| Request::Picture { revision, generation, reply })
         }
 
         pub fn notify_retire(&self) {

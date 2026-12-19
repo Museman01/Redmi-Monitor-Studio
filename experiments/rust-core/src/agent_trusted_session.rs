@@ -18,6 +18,7 @@ const OPERATION_MS: u64 = 2_000;
 const MAX_UNMATCHED: usize = 16;
 static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 
+pub(crate) const PICTURE_LEVEL_KEYS: &[&str] = &["picture_brightness","picture_contrast","picture_saturation","picture_sharpness"];
 pub(crate) const LAST_EXTERNAL_SOURCE_KEY: &str = "mitv.tvplayer.hdmi.last.source";
 
 /// Deliberately omits arbitrary setting keys, subscriptions, and write verbs.
@@ -28,6 +29,7 @@ pub enum OrdinaryRead {
     VideoInfo,
     SoundEffect,
     LastExternalSource,
+    PictureLevels,
 }
 
 impl From<OrdinaryRead> for Read<'static> {
@@ -37,6 +39,7 @@ impl From<OrdinaryRead> for Read<'static> {
             OrdinaryRead::State { include_desktop } => Self::State { include_desktop },
             OrdinaryRead::VideoInfo => Self::VideoInfo,
             OrdinaryRead::SoundEffect => Self::SoundEffect,
+            OrdinaryRead::PictureLevels => Self::Settings { keys: PICTURE_LEVEL_KEYS, namespace: Namespace::Global },
             OrdinaryRead::LastExternalSource => Self::Settings { keys: &[LAST_EXTERNAL_SOURCE_KEY], namespace: Namespace::Global },
         }
     }
