@@ -297,6 +297,7 @@ fn decode_text(data: &[u8]) -> Result<Cow<'_, str>, DecodeError> {
 // loses this distinction for -0/large integers and overwrites duplicate keys.
 // Delegate JSON string decoding to serde_json (including escaped keys).
 type Object<'a> = HashMap<String, Json<'a>>;
+#[derive(Clone)]
 enum Json<'a> {
     Object(Object<'a>),
     Array(Vec<Json<'a>>),
