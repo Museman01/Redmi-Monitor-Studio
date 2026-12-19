@@ -30,6 +30,12 @@ To reset or add one calibration sample, choose a new output file:
 
 These commands never change the source or replace an existing destination. Only the selected curve changes in the new copy. Choose a known local directory on a filesystem that supports hard links; the complete file is published there in one step. The values describe the curve, not measured brightness or live device changes.
 
+Check the size and digest of an already saved Agent APK:
+
+    cargo run --manifest-path experiments/rust-core/Cargo.toml -- verify-agent-apk --file Agent.apk
+
+This uses the embedded v2.0 release pin. It does not download or install anything, and a match is not Android signature verification.
+
 The positional address diagnostics command is read-only. It requires an authorized ADB connection; a custom executable can be selected with --adb. The source backend checks the independently known 2025 Android model before writing. Last-source readback does not establish visual success.
 
 The BLE session requires a fresh connection after ambiguous failures. Actual GATT, MTK helpers, advanced picture controls and 2026 firmware writes still require integration and hardware verification. Python remains the reference; the new ADB integration test runs a compiled simulated ADB executable, not monitor hardware.

@@ -5,6 +5,7 @@ pub mod response;
 pub mod saved_rule_day;
 pub mod session;
 pub mod adb;
+pub mod agent_apk;
 pub mod brightness_curve;
 pub mod brightness_sync;
 pub mod compare_read;
