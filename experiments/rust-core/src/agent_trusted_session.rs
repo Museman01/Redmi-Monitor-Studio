@@ -1,6 +1,7 @@
 //! Read-only client lifecycle above a mandatory trusted Agent v3 provider.
 //! This module neither implements authentication nor opens a connection.
 
+use crate::agent_deadline_channel::ClockDomain;
 use crate::agent_identity::{DeviceScope, IdentityError, KnownDeviceStore, ProvisionedDevices};
 use crate::agent_read::{parse_hello, read_request, Capability, HelloCaps, Read, ReadError};
 use crate::agent_read_stream::{ReplyFrame, ReplyStream, StreamReadError};
@@ -95,6 +96,12 @@ pub struct Authenticated<C> {
 pub trait AuthenticatedChannel {
     type Input: BufRead;
 
+    /// The optional exact-deadline channel checks clock identity at admission.
+    /// Legacy channels keep their injected shared-clock contract.
+    fn check_clock_domain(&self, _domain: Option<&ClockDomain>) -> Result<(), ProviderError> {
+        Ok(())
+    }
+
     fn send_line(&mut self, request: &[u8], deadline_ms: u64) -> Result<(), ProviderError>;
 
     /// The bridge uses this typed entry point. Older adapters may keep their
@@ -179,17 +186,26 @@ pub struct SessionBridge<C, Clock> {
     selected: Option<Selected>,
     ready: Option<Ready<C>>,
     last_clock: Option<u64>,
+    clock_domain: Option<ClockDomain>,
     clock: Clock,
 }
 
 impl<C: AuthenticatedChannel, Clock: FnMut() -> u64> SessionBridge<C, Clock> {
     /// Use one trusted monotonic clock for this controller's entire lifetime.
     pub fn new(clock: Clock) -> Result<Self, SessionError> {
+        Self::new_with_domain(clock, None)
+    }
+
+    pub(crate) fn new_in_domain(clock: Clock, domain: ClockDomain) -> Result<Self, SessionError> {
+        Self::new_with_domain(clock, Some(domain))
+    }
+
+    fn new_with_domain(clock: Clock, clock_domain: Option<ClockDomain>) -> Result<Self, SessionError> {
         let instance = NEXT_INSTANCE.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
             current.checked_add(1)
         }).map_err(|_| SessionError::Exhausted)?;
         Ok(Self {
-            instance, generation: 0, selected: None, ready: None, last_clock: None, clock,
+            instance, generation: 0, selected: None, ready: None, last_clock: None, clock_domain, clock,
         })
     }
 
@@ -246,6 +262,8 @@ impl<C: AuthenticatedChannel, Clock: FnMut() -> u64> SessionBridge<C, Clock> {
             return Err(SessionError::WrongPeer);
         }
         if now >= proof.expires_at_ms { return Err(SessionError::Expired); }
+        proof.channel.check_clock_domain(self.clock_domain.as_ref())
+            .map_err(SessionError::Provider)?;
         let caps = parse_hello(Some(scope.device_id.as_str()), &proof.verified_hello, true)
             .map_err(SessionError::Read)?;
         Self::check_time(self.now()?, proof.expires_at_ms, deadline)?;
@@ -327,7 +345,9 @@ impl<C: AuthenticatedChannel, Clock: FnMut() -> u64> SessionBridge<C, Clock> {
 
     fn now(&mut self) -> Result<u64, SessionError> {
         let time = (self.clock)();
-        if self.last_clock.is_some_and(|previous| time < previous) {
+        if (self.clock_domain.is_some() && time == u64::MAX)
+            || self.last_clock.is_some_and(|previous| time < previous)
+        {
             return Err(SessionError::Clock);
         }
         self.last_clock = Some(time);

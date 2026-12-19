@@ -30,3 +30,34 @@ preempted by this wrapper. An I/O operation may already have transferred bytes
 when an overdue result is invalidated, but the adapter will not arm another
 operation for that deadline. No native transport or credential store is
 implemented; tests use only scripted in-memory streams and clocks.
+
+## Exact-driver handoff (inert)
+
+`ExactDeadlineClock::bridge` and `ExactDeadlineClock::wrap` use one
+owner-supplied clock, identified by a private domain token rather than by
+comparing numbers from two unrelated clocks. The bridge rejects a mismatched
+domain (including an exact driver on a legacy bridge) before enabling reads.
+The wrapper consumes and preserves the provider's prior attestation; it does
+not verify or manufacture it. The provider must still own the precise
+authenticated logical stream, with no aliases or discarded handshake
+prefetch. Wrapping raw TCP does not preserve authentication or security
+properties implemented by another logical stream over that socket.
+
+An injected `ExactDeadlineDriver` gets a single-use budget at each read, write,
+or flush. It must honor that absolute end throughout dispatch and any internal
+wait, and refuse an unsupported operation. `remaining()` checks the same clock,
+fails on zero or expired budgets, and never restarts the operation budget.
+The adapter also checks before and after dispatch and retires the channel on
+failure. These checks reject a late result, but cannot interrupt an
+uncooperative driver or undo bytes that were already transferred.
+
+The Rust stdlib's [TCP read](https://doc.rust-lang.org/std/net/struct.TcpStream.html#method.set_read_timeout)
+and [write](https://doc.rust-lang.org/std/net/struct.TcpStream.html#method.set_write_timeout)
+timeout options take relative durations. A scheduler delay between setting
+one and starting the I/O would extend the intended absolute budget; those
+options also do not establish a flush or authentication contract.
+[Rust documents](https://doc.rust-lang.org/std/net/struct.TcpStream.html#method.try_clone)
+that options propagate across cloned handles, so ownership of one Rust
+handle would not prove exclusive access. There is deliberately no bare
+`TcpStream` implementation, connector, credential handling, or default wiring.
+The exercised driver and clock are entirely in-memory.
