@@ -33,13 +33,16 @@ pub fn run(path: Option<PathBuf>) {
     #[cfg(not(windows))]
     let installed: Option<AgentWorker> = { drop(path); None };
     let ready = installed.is_some();
+    let worker = installed.unwrap_or_default();
+    let power_owner = owner.clone();
+    let power_worker = worker.clone();
     let mut context = tauri::generate_context!();
     context.config_mut().app.windows.clear();
     let result = tauri::Builder::default()
         .manage(owner)
-        .manage(installed.unwrap_or_default())
+        .manage(worker)
         .setup(move |app| {
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Redmi Monitor Studio · Agent 只读")
                 .inner_size(1040.0, 760.0)
                 .min_inner_size(680.0, 520.0)
@@ -48,6 +51,12 @@ pub fn run(path: Option<PathBuf>) {
                     "Object.defineProperty(window, '__RMS_AGENT_READ_ONLY__', {{value:{ready},writable:false,configurable:false}});"
                 ))
                 .build()?;
+            let _ = crate::lifecycle::install_power_observer(&window, move || {
+                if let Ok(status) = power_owner.status() {
+                    let _ = power_owner.cancel(status.revision, status.generation);
+                }
+                power_worker.notify_retire();
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
