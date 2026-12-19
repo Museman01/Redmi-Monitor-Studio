@@ -1,9 +1,9 @@
-//! Explicit in-memory preset edits, activation previews, and scoped file export.
+//! Explicit in-memory preset and schedule edits, activation previews, and scoped file export.
 //!
 //! References: Python gpro_profile_store, gpro_profiles_cli,
 //! gpro_automation_view and gpro_profile_plan_cli at
 //! 46e01939865c12c9ce733152e87494bf2f5403b5; Swift ProfileCoordinator and
-//! DisplayProfileStore at 6786a876f9ee5fbd31fbb037bb026ab93da6ca9d.
+//! DisplayProfileStore and ProfileScheduleWindow at 6786a876f9ee5fbd31fbb037bb026ab93da6ca9d.
 //! Adapted from GProCopilot, copyright (c) 2026 silenceLee, MIT;
 //! see third_party/gprocopilot/LICENSE.
 
@@ -19,7 +19,7 @@ use serde::Serialize;
 use serde_json::value::{to_raw_value, RawValue};
 
 use super::{
-    bounded_text, decode, parse_document, settings, DecodeError, Profile, SavedProfileLibrary,
+    bounded_text, decode, parse_document, settings, DecodeError, Profile, SavedProfileLibrary, Window,
     DATE_LIMIT, MAX_BYTES, PORTABLE,
 };
 use crate::{local_file, picture::DynamicRange, saved_profile_plan, Source};
@@ -36,6 +36,10 @@ pub enum EditError {
     NameInUse,
     InvalidName,
     MissingProfile,
+    MissingRule,
+    InvalidWindow,
+    InvalidPriority,
+    EmptyRuleUpdate,
     InvalidId,
     IdAlreadyExists,
     IdReferenced,
@@ -57,9 +61,13 @@ impl fmt::Display for EditError {
             Self::NameInUse => f.write_str("preset name is already used"),
             Self::InvalidName => f.write_str("invalid preset name"),
             Self::MissingProfile => f.write_str("no such saved profile"),
-            Self::InvalidId => f.write_str("invalid or reserved preset identifier"),
-            Self::IdAlreadyExists => f.write_str("existing preset cannot be overwritten"),
-            Self::IdReferenced => f.write_str("preset identifier is referenced by saved state"),
+            Self::MissingRule => f.write_str("no such saved schedule rule"),
+            Self::InvalidWindow => f.write_str("schedule minutes must be distinct and less than 1440"),
+            Self::InvalidPriority => f.write_str("schedule move is outside the rule list"),
+            Self::EmptyRuleUpdate => f.write_str("at least one schedule field must be supplied"),
+            Self::InvalidId => f.write_str("invalid or reserved identifier"),
+            Self::IdAlreadyExists => f.write_str("existing identifier cannot be overwritten"),
+            Self::IdReferenced => f.write_str("identifier is referenced by saved state"),
             Self::ApplicationIncomplete => f.write_str("saved state reports an incomplete application"),
             Self::InvalidDate => f.write_str("invalid preset timestamp"),
             Self::NonPortableSettings => f.write_str("import must contain portable settings only"),
@@ -149,6 +157,26 @@ pub enum Edit<'a> {
     /// Apply an explicit atomic batch of scalar assignments, never a blanket overwrite.
     SetSettings { id: &'a str, assignments: &'a [Assignment<'a>], updated_at: f64 },
     /// Delete only an unreferenced preset; never cascade into schedule or device state.
+    Delete { id: &'a str },
+    /// Edit the saved rule list without running, starting or resetting a scheduler.
+    Schedule(RuleEdit<'a>),
+}
+
+/// A rule's stable ID never changes. The list is ordered from lowest to highest priority.
+#[derive(Debug, Clone, Copy)]
+pub enum RuleEdit<'a> {
+    /// Add a new rule at highest priority. Never overwrite or implicitly enable one.
+    Insert { id: &'a str, profile_id: &'a str, window: Window, enabled: bool },
+    /// Replace only explicitly supplied fields of a rule. The window is one atomic field.
+    Update {
+        id: &'a str,
+        profile_id: Option<&'a str>,
+        window: Option<Window>,
+        enabled: Option<bool>,
+    },
+    /// Move toward higher priority with a positive offset, lower with a negative one.
+    Move { id: &'a str, offset: isize },
+    /// Remove the rule, but never a saved session or its target.
     Delete { id: &'a str },
 }
 
@@ -244,6 +272,9 @@ impl Editor {
         self.check_uniqueness()?;
         let text = bounded_text(&self.data)?;
         let mut root: RawObject = parse_raw(&text)?;
+        if let Edit::Schedule(edit) = edit {
+            return self.prepare_rule(expected, root, edit);
+        }
         let mut rows: Vec<Box<RawValue>> = parse_raw(root["profiles"].get())?;
         match edit {
             Edit::Insert { id, name, settings_json, updated_at } => {
@@ -294,8 +325,101 @@ impl Editor {
                 }
                 rows.remove(index);
             }
+            Edit::Schedule(_) => unreachable!("schedule edits use their own rule list"),
         }
         root.insert("profiles".into(), raw(&rows)?);
+        Self::candidate(expected, root)
+    }
+
+    fn rule_index(&self, id: &str) -> Result<usize, EditError> {
+        check_id(id)?;
+        self.library.rules.iter().position(|row| row.id == id).ok_or(EditError::MissingRule)
+    }
+
+    fn session_references_rule(&self, id: &str) -> bool {
+        self.library.session.as_ref().is_some_and(|session| session.rule_id == id)
+    }
+
+    // Called only after the common revision and uniqueness gates.
+    fn prepare_rule(&self, expected: &Revision, mut root: RawObject, edit: RuleEdit<'_>) -> Result<Draft, EditError> {
+        let mut rows: Vec<Box<RawValue>> = parse_raw(root["rules"].get())?;
+        match edit {
+            RuleEdit::Insert { id, profile_id, window, enabled } => {
+                check_id(id)?;
+                if self.library.rules.iter().any(|rule| rule.id == id) {
+                    return Err(EditError::IdAlreadyExists);
+                }
+                // Do not silently adopt an existing dangling session reference.
+                if self.session_references_rule(id) {
+                    return Err(EditError::IdReferenced);
+                }
+                self.index(profile_id)?;
+                check_window(window)?;
+                let row = BTreeMap::from([
+                    ("id", raw(id)?),
+                    ("profileID", raw(profile_id)?),
+                    ("window", updated_window(RawObject::new(), window, None)?),
+                    ("enabled", raw(&enabled)?),
+                ]);
+                rows.push(raw(&row)?);
+            }
+            RuleEdit::Update { id, profile_id, window, enabled } => {
+                let at = self.rule_index(id)?;
+                if profile_id.is_none() && window.is_none() && enabled.is_none() {
+                    return Err(EditError::EmptyRuleUpdate);
+                }
+                let existing = &self.library.rules[at];
+                self.index(profile_id.unwrap_or(&existing.profile_id))?;
+                if let Some(window) = window {
+                    check_window(window)?;
+                }
+                let profile_id = profile_id.filter(|id| *id != existing.profile_id);
+                let window = window.filter(|window| *window != existing.window);
+                let enabled = enabled.filter(|enabled| *enabled != existing.enabled);
+                if profile_id.is_none() && window.is_none() && enabled.is_none() {
+                    return Ok(self.unchanged());
+                }
+                // The saved session is custody evidence, never implicit mutable state.
+                if self.session_references_rule(id) {
+                    return Err(EditError::IdReferenced);
+                }
+                let mut row: RawObject = parse_raw(rows[at].get())?;
+                if let Some(profile_id) = profile_id {
+                    row.insert("profileID".into(), raw(profile_id)?);
+                }
+                if let Some(window) = window {
+                    row.insert("window".into(), updated_window(parse_raw(row["window"].get())?, window, Some(existing.window))?);
+                }
+                if let Some(enabled) = enabled {
+                    row.insert("enabled".into(), raw(&enabled)?);
+                }
+                rows[at] = raw(&row)?;
+            }
+            RuleEdit::Move { id, offset } => {
+                let at = self.rule_index(id)?;
+                self.index(&self.library.rules[at].profile_id)?;
+                let to = at.checked_add_signed(offset).filter(|&to| to < rows.len())
+                    .ok_or(EditError::InvalidPriority)?;
+                if at == to {
+                    return Ok(self.unchanged());
+                }
+                let row = rows.remove(at);
+                rows.insert(to, row);
+            }
+            RuleEdit::Delete { id } => {
+                let at = self.rule_index(id)?;
+                if self.session_references_rule(id) {
+                    return Err(EditError::IdReferenced);
+                }
+                // An explicit deletion can remove a dangling target without a cascade.
+                rows.remove(at);
+            }
+        }
+        root.insert("rules".into(), raw(&rows)?);
+        Self::candidate(expected, root)
+    }
+
+    fn candidate(expected: &Revision, root: RawObject) -> Result<Draft, EditError> {
         let data = serde_json::to_vec(&root).map_err(|_| EditError::Encoding)?;
         let library = decode(&data)?;
         Ok(Draft { revision: expected.clone(), data, library, changed: true })
@@ -501,6 +625,23 @@ fn check_id(id: &str) -> Result<(), EditError> {
         return Err(EditError::InvalidId);
     }
     Ok(())
+}
+
+fn check_window(window: Window) -> Result<(), EditError> {
+    if window.start_minute >= 1440 || window.end_minute >= 1440 || window.start_minute == window.end_minute {
+        return Err(EditError::InvalidWindow);
+    }
+    Ok(())
+}
+
+fn updated_window(mut fields: RawObject, window: Window, previous: Option<Window>) -> Result<Box<RawValue>, EditError> {
+    if previous.is_none_or(|old| old.start_minute != window.start_minute) {
+        fields.insert("startMinute".into(), raw(&window.start_minute)?);
+    }
+    if previous.is_none_or(|old| old.end_minute != window.end_minute) {
+        fields.insert("endMinute".into(), raw(&window.end_minute)?);
+    }
+    raw(&fields)
 }
 
 fn date(date: f64) -> Result<Box<RawValue>, EditError> {
