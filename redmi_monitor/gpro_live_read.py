@@ -35,6 +35,7 @@ _MISSING_LABELS = {
     "device_state": "当前设备状态",
     "desktop_state": "桌面模式状态",
     "sound_effect": "音效设置",
+    "sound_effect_not_advertised": "当前 Agent 未声明音效读取能力",
     "video_signal": "HDR / SDR 信号",
     "source_recheck": "输入源复核",
     "input_source_changed": "读取期间输入源已变化",

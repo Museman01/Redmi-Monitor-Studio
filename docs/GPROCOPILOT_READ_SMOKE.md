@@ -65,3 +65,8 @@ a percentage. Overview can compare the two backlight settings from the same
 Agent state response; matching values are not proof of actual screen brightness.
 If either side is unavailable, it does not substitute a value from a different
 read. These diagnostics are not included in the v1 evidence report.
+
+Audio distinguishes an Agent that did not advertise sound-effect reads from
+an advertised sound-effect read that failed or was incomplete. Basic volume
+and mute can still be shown. No sound-effect command is sent without the
+capability, and the distinction does not change v1 evidence fields.
