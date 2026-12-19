@@ -214,3 +214,5 @@ pub mod fixture_session;
 pub mod agent_control_request;
 #[cfg(feature = "offline-agent-replay")]
 pub mod offline_agent_replay;
+#[cfg(feature = "fixture-command-roundtrip")]
+pub mod fixture_command_roundtrip;
