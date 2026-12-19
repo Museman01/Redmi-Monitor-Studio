@@ -188,6 +188,8 @@ pub mod lan_remote;
 
 pub mod agent_audio;
 pub mod agent_read;
+#[cfg(feature = "agent-client-proof")]
+pub mod agent_client_proof;
 pub mod display_catalog;
 pub mod source_switch;
 pub mod shell_state;
