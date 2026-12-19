@@ -2,6 +2,7 @@
 //! Python remains the reference implementation.
 pub mod control;
 pub mod response;
+pub mod saved_rule_day;
 pub mod session;
 pub mod adb;
 pub mod brightness_curve;
