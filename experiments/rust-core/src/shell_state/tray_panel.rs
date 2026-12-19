@@ -346,8 +346,15 @@ mod tests {
         let now = observation.captured_at;
         let open = panel.open_from_tray(&mut shell).unwrap();
         let view = panel.project(&shell, &open.instance, Some(observation.clone()), now).unwrap();
-        assert!(panel.plan(&shell, &view, Click::Volume(30), now + MAX_OBSERVATION_AGE + Duration::from_nanos(1)).is_none());
-        assert!(panel.plan(&shell, &view, Click::Volume(30), now - Duration::from_nanos(1)).is_none());
+        // Windows Instant arithmetic rounds sub-tick offsets. Assert the
+        // inputs really lie on opposite sides of the guard on every platform.
+        let offset = Duration::from_millis(1);
+        let expired = now + MAX_OBSERVATION_AGE + offset;
+        let before_capture = now - offset;
+        assert!(expired.duration_since(now) > MAX_OBSERVATION_AGE);
+        assert!(before_capture < now);
+        assert!(panel.plan(&shell, &view, Click::Volume(30), expired).is_none());
+        assert!(panel.plan(&shell, &view, Click::Volume(30), before_capture).is_none());
         let intents = shell.reduce(Event::Control(QuickAction::Source(Source::Dp)));
         let Intent::RequestSource { request, .. } = intents[0] else { panic!("expected source request"); };
         shell.reduce(Event::FinishSource { request, revision: 2, observed: Fact::Known(ActiveSource::Input(Source::Dp)) });
