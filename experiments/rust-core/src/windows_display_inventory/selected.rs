@@ -2,6 +2,10 @@
 use super::{TargetKey, MAX_AGE, MAX_PATHS};
 use crate::edid::{self, Classification};
 use std::time::Instant;
+mod enabled;
+pub use enabled::{EnabledEvidence, EnabledError};
+#[cfg(windows)]
+pub use enabled::read_selected_enabled;
 
 /// Opaque CCD device interface spelling. Accept only the conservative ASCII
 /// subset of the SDK's 128 UTF-16 code units, including a required terminator.
@@ -149,7 +153,7 @@ fn verify(selection: &Selection<'_>, rows: &[InterfaceRow<'_>]) -> Result<(), Ou
 mod tests {
     use super::*;
 
-    fn buffer(path: &str) -> [u16; 128] {
+    pub(super) fn buffer(path: &str) -> [u16; 128] {
         let mut units = [0; 128];
         for (slot, value) in units.iter_mut().zip(path.encode_utf16()) {
             *slot = value;
