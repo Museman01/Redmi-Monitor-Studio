@@ -41,6 +41,27 @@ impl AgentWorker {
         Ok(Self(Some(mailbox)))
     }
 
+    /// Compose native Credential Manager storage with the existing Agent
+    /// client handshake. No default connector is installed; the trusted
+    /// platform owner must supply a same-stream peer-verifying connector.
+    #[cfg(windows)]
+    #[allow(dead_code)]
+    pub fn install_native<C, F>(
+        owner: &SelectionOwner, revision: u64, scope: DeviceScope, connector: F,
+    ) -> io::Result<Self>
+    where C: redmi_wire_core::agent_provider::VerifiedConnector + 'static,
+        C::Driver: 'static,
+        F: FnOnce() -> io::Result<C> + Send + 'static,
+    {
+        use redmi_wire_core::{
+            agent_provider::AgentProvider,
+            windows_agent_credential_source::bind_windows_credential_manager,
+        };
+        Self::install(owner, revision, scope, move |clock, exact_scope| {
+            Ok((bind_windows_credential_manager(exact_scope), AgentProvider::new(connector()?, clock)))
+        })
+    }
+
     fn mailbox(&self) -> Result<&Mailbox, String> {
         self.0.as_ref().ok_or_else(|| "没有配置可信的 Agent 服务".into())
     }
