@@ -199,3 +199,4 @@ pub mod offline_overview;
 pub mod agent_read_stream;
 pub mod gaming;
 pub mod shortcuts;
+pub mod offline_update_policy;
