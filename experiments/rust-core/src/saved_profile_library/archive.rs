@@ -1,4 +1,4 @@
-//! Offline portable library backups. Implements `backup` and `inspect` from
+//! Offline portable library archives. Implements `backup`, `inspect`, and `restore` from
 //! redmi_monitor/gpro_profile_backup.py at 46e01939865c12c9ce733152e87494bf2f5403b5.
 //! Never edits a saved library or applies a profile, device state, or schedule.
 mod casefold;
@@ -21,7 +21,7 @@ pub fn backup(data: &[u8]) -> Result<(Vec<u8>, Counts), DecodeError> {
     let text = bounded_text(data)?;
     let doc = parse_with_float_policy(&text, false)?;
     let mut out = format!(r#"{{"format": "{FORMAT}", "library": "#);
-    let counts = portable(&doc, Some(&mut out))?;
+    let counts = portable(&doc, false, Some(&mut out))?;
     out.push_str(", \"version\": 1}\n");
     if out.len() > MAX_BYTES {
         return Err(DecodeError::TooLarge);
@@ -32,6 +32,24 @@ pub fn backup(data: &[u8]) -> Result<(Vec<u8>, Counts), DecodeError> {
 pub fn inspect(data: &[u8]) -> Result<Counts, DecodeError> {
     let text = bounded_text(data)?;
     let doc = parse_with_float_policy(&text, false)?;
+    portable(unpack(&doc)?, true, None)
+}
+
+/// Decode a strict v1 portable archive into a standalone saved library, not
+/// another envelope. I/O and no-clobber publication are the caller's job.
+pub fn restore(data: &[u8]) -> Result<(Vec<u8>, Counts), DecodeError> {
+    let text = bounded_text(data)?;
+    let doc = parse_with_float_policy(&text, false)?;
+    let mut out = String::new();
+    let counts = portable(unpack(&doc)?, true, Some(&mut out))?;
+    out.push('\n');
+    if out.len() > MAX_BYTES {
+        return Err(DecodeError::TooLarge);
+    }
+    Ok((out.into_bytes(), counts))
+}
+
+fn unpack<'doc, 'input>(doc: &'doc Json<'input>) -> Result<&'doc Json<'input>, DecodeError> {
     let archive = doc.object("archive")?;
     exactly(archive, &["format", "version", "library"], "archive")?;
     if !matches!(required(archive, "format")?, Json::Text(s) if s == FORMAT)
@@ -39,7 +57,7 @@ pub fn inspect(data: &[u8]) -> Result<Counts, DecodeError> {
     {
         return Err(DecodeError::InvalidField("archive"));
     }
-    portable(required(archive, "library")?, None)
+    required(archive, "library")
 }
 
 fn exactly(obj: &Object<'_>, keys: &[&str], field: &'static str) -> Result<(), DecodeError> {
@@ -71,11 +89,14 @@ fn push_date(out: &mut String, value: &Json<'_>) -> Result<(), DecodeError> {
     }
 }
 
-/// With no output requested, check the exact shape of the portable projection.
-fn portable(doc: &Json<'_>, mut out: Option<&mut String>) -> Result<Counts, DecodeError> {
+/// Strict archives must already be portable, even when serializing a restore.
+fn portable(
+    doc: &Json<'_>,
+    strict: bool,
+    mut out: Option<&mut String>,
+) -> Result<Counts, DecodeError> {
     let typed = config(doc)?;
     let library = doc.object("profile config")?;
-    let strict = out.is_none();
     if strict {
         exactly(library, &["applicationIncomplete", "profiles", "rules"], "portable library")?;
         if typed.application_incomplete {
