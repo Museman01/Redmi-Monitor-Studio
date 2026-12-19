@@ -23,7 +23,12 @@ View five points on a saved SDR or HDR brightness curve beside the defaults:
 
     cargo run --manifest-path experiments/rust-core/Cargo.toml -- brightness-curve --file curves.json --display DISPLAY_ID --bucket sdr show
 
-This command reads only the selected local snapshot. The values describe the curve, not measured brightness or live device changes. Local reset and sample-file writing are not part of the Rust CLI yet.
+To reset or add one calibration sample, choose a new output file:
+
+    cargo run --manifest-path experiments/rust-core/Cargo.toml -- brightness-curve --file curves.json --display DISPLAY_ID --bucket sdr reset reset-copy.json
+    cargo run --manifest-path experiments/rust-core/Cargo.toml -- brightness-curve --file curves.json --display DISPLAY_ID --bucket hdr add-sample learned-copy.json --internal-percent 51 --backlight 72
+
+These commands never change the source or replace an existing destination. Only the selected curve changes in the new copy. Choose a known local directory on a filesystem that supports hard links; the complete file is published there in one step. The values describe the curve, not measured brightness or live device changes.
 
 The positional address diagnostics command is read-only. It requires an authorized ADB connection; a custom executable can be selected with --adb. The source backend checks the independently known 2025 Android model before writing. Last-source readback does not establish visual success.
 
