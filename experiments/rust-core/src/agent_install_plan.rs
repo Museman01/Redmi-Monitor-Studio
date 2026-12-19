@@ -8,6 +8,8 @@ use std::num::NonZeroU32;
 
 const MAX_REPORT: usize = 8192;
 
+pub mod adb_process;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AuthorizedRoute {
     pub scope: DeviceScope,
