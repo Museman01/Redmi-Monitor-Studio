@@ -41,4 +41,4 @@ The installed launcher includes `gpro-copilot profiles` for durable local profil
 
 ## Remaining gates
 
-Real device pairing/application, full interface and host-service integration, and compatible physical readback/visible-effects verification remain incomplete. Upstream hardware baseline is 27U 2026 / firmware 1.0.1.33. Model recognition of 27U 2025 is read-only and is not an acceptance substitute. Rust and native Windows integration remain on hold until complete Python parity.
+Real device pairing/application, full interface and host-service integration, and compatible physical readback/visible-effects verification remain incomplete. Upstream hardware baseline is 27U 2026 / firmware 1.0.1.33. Model recognition of 27U 2025 is read-only and is not an acceptance substitute. The Python implementation is the portable behavior reference. Rust and Windows migration is tracked in the [D01–D22 table](../experiments/rust-core/docs/rust-migration-traceability.md); finish all implementation and offline cases before any physical testing.

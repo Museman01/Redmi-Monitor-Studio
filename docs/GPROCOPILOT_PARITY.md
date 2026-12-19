@@ -34,8 +34,8 @@ All rows are **pending** as full parity gates. Source confidence is high for UI/
 ## Device and platform gates
 
 - **27U 2026** (`XMI3009`): upstream hardware evidence is firmware **1.0.1.33**, Android **14**. Test other firmware separately.
-- **Older unqualified G Pro 27U / 2025 candidate** (`XMI27B3`): source registry identifies it separately. Obtain actual EDID and firmware from the user’s display and verify capabilities read-only before enabling any hardware writes. Treat all 2025 behavior as untested until verified.
+- **Older unqualified G Pro 27U / 2025 candidate** (`XMI27B3`): source registry identifies it separately. Do not infer compatibility from the 2026 result. Any separately authorized 2025 test starts read-only after the offline gate; identification does not qualify writes.
 - **32U 2026**: placeholder model with no matching EDID in the baseline. Do not claim support.
-- **Functional phase**: record one baseline per row with deterministic fixtures, expected behavior, actionable evidence and failure cases. The parity gate precedes migration work on Rust/Windows.
+- **Functional phase**: record one baseline per row with deterministic fixtures, expected behavior, actionable evidence and failure cases. Use those cases to drive Rust/Windows migration. Complete all migration and applicable offline cases before any physical device testing.
 - **Wine**: optional Windows-build compatibility test only after there is a Windows executable; it does not run macOS SwiftUI binaries and cannot close hardware/OS integration gates.
-- **Native Windows phase**: require a repeatable x64 build and native workflow evidence (including startup, update, display/audio/keyboard integration and physical monitor tests). ARM64, if targeted, requires separate architecture-specific build and actual app workflows.
+- **Native Windows phase**: require a repeatable x64 build, isolated Windows behavior checks without connected hardware, and separately authorized physical monitor checks after the offline gate. ARM64, if targeted, requires separate architecture-specific build and actual app workflows.
