@@ -22,7 +22,7 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
 
 [features]
-windows-action-hotkeys = ["windows-sys/Win32_UI_Input_KeyboardAndMouse"]
+windows-action-hotkeys = ["windows-sys/Win32_UI_Input_KeyboardAndMouse", "windows-sys/Win32_UI_WindowsAndMessaging"]
 windows-builtin-brightness-wmi = ["windows-sys/Win32_System_Com", "windows-sys/Win32_System_Ole", "windows-sys/Win32_System_Variant", "windows-sys/Win32_System_Wmi"]
 windows-agent-credential-source = []
 offline-agent-replay = []

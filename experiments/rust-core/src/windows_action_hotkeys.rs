@@ -4,6 +4,8 @@
 
 use crate::shortcuts::{BindingId, Chord, ControlContext, Decision, RegistrationToken, ShortcutModel};
 
+pub mod owner;
+
 const FIRST_ID: u16 = 0x4000;
 const LAST_ID: u16 = 0xBFFF;
 const HOTKEY: u32 = 0x0312;
@@ -35,7 +37,7 @@ fn native_chord(chord: &Chord) -> Option<NativeChord> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RegisterFailure { Conflict, Unavailable }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Status { Registered, Conflict, Unavailable, Unsupported, NoIds, CleanupBlocked }
+pub enum Status { Registered, Conflict, Unavailable, Unsupported, NoIds, CleanupBlocked, Inactive }
 
 pub trait Backend {
     fn bind(&mut self, id: u16, chord: NativeChord) -> Result<(), RegisterFailure>;
@@ -74,11 +76,19 @@ impl<B: Backend> Registrar<B> {
     }
 
     pub fn replace(&mut self, model: &mut ShortcutModel) -> Vec<(BindingId, Status)> {
+        self.replace_filtered(model, |_| true)
+    }
+
+    fn replace_filtered(&mut self, model: &mut ShortcutModel,
+        eligible: impl Fn(crate::shortcuts::Action) -> bool,
+    ) -> Vec<(BindingId, Status)> {
         let cleaned = self.clear(model);
         let mut statuses = Vec::new();
         for candidate in model.begin_registration() {
             let status = if !cleaned {
                 Status::CleanupBlocked
+            } else if !eligible(candidate.binding.action) {
+                Status::Inactive
             } else if let Some(chord) = candidate.binding.chord.as_ref().and_then(native_chord) {
                 if self.next > LAST_ID {
                     Status::NoIds
