@@ -397,6 +397,59 @@ fn show_window(app: &tauri::AppHandle) {
     }
 }
 
+fn hide_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+        webview_memory::sync(&window);
+    }
+}
+
+fn toggle_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let visible = window.is_visible().unwrap_or(false);
+        let focused = window.is_focused().unwrap_or(false);
+        if visible && focused {
+            hide_window(app);
+        } else {
+            show_window(app);
+        }
+    }
+}
+
+fn shutdown_runtime(app: &tauri::AppHandle) {
+    if let Some(lab) = app.try_state::<Arc<Mutex<LabStore>>>() {
+        if let Some(fg) = app.try_state::<ForegroundObserver>() {
+            if let Ok(mut guard) = fg.lock() {
+                let _ = guard.set_enabled(false, lab.inner().clone());
+            }
+        }
+        if let Some(clock) = app.try_state::<ClockObserver>() {
+            if let Ok(mut guard) = clock.lock() {
+                let _ = guard.set_enabled(false, lab.inner().clone());
+            }
+        }
+        if let Some(hdr) = app.try_state::<HdrObserver>() {
+            if let Ok(mut guard) = hdr.lock() {
+                let _ = guard.set_enabled(false, None, lab.inner().clone());
+            }
+        }
+    }
+    if let Some(worker) = app.try_state::<agent_worker::AgentWorker>() {
+        worker.notify_retire();
+    }
+    if let Some(shared) = app.try_state::<Shared>() {
+        if let Ok(mut session) = shared.lock() {
+            session.authorized = false;
+            session.device = None;
+        }
+    }
+    let shortcuts = app.global_shortcut();
+    let key = window_shortcut();
+    if shortcuts.is_registered(key) {
+        let _ = shortcuts.unregister(key);
+    }
+}
+
 #[tauri::command]
 fn sync_window_memory(window:tauri::WebviewWindow){
     if window.label()=="main"{webview_memory::sync(&window);}
@@ -478,15 +531,37 @@ fn main() {
         .manage(AgentSelectionOwner::default())
         .manage(agent_worker::AgentWorker::default())
         .manage(HdrObserver::default())
-        .on_window_event(|window,event|{
-            if window.label()=="main" && matches!(event,tauri::WindowEvent::Focused(_)){
-                if let Some(view)=window.app_handle().get_webview_window("main"){webview_memory::sync(&view);}
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                tauri::WindowEvent::Focused(_) => {
+                    if let Some(view) = window.app_handle().get_webview_window("main") {
+                        webview_memory::sync(&view);
+                    }
+                }
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    let app = window.app_handle();
+                    let minimize = app
+                        .path()
+                        .app_config_dir()
+                        .map(|dir| desktop_preferences::close_to_tray(&dir))
+                        .unwrap_or(false);
+                    if minimize {
+                        api.prevent_close();
+                        hide_window(app);
+                    } else {
+                        shutdown_runtime(app);
+                    }
+                }
+                _ => {}
             }
         })
         .plugin(tauri_plugin_global_shortcut::Builder::new()
             .with_handler(|app, shortcut, event| {
                 if shortcut == &window_shortcut() && event.state() == ShortcutState::Pressed {
-                    show_window(app);
+                    toggle_window(app);
                 }
             })
             .build())
@@ -503,13 +578,16 @@ fn main() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_window(app),
-                    "hide" => { if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); webview_memory::sync(&w); } }
-                    "quit" => app.exit(0),
+                    "hide" => hide_window(app),
+                    "quit" => {
+                        shutdown_runtime(app);
+                        app.exit(0);
+                    }
                     _ => (),
                 })
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-                        show_window(tray.app_handle());
+                        toggle_window(tray.app_handle());
                     }
                 });
             if let Some(icon) = app.default_window_icon() {

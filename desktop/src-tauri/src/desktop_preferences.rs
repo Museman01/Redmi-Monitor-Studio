@@ -109,6 +109,17 @@ impl Editor {
     }
 }
 
+pub(crate) fn close_to_tray(directory: &Path) -> bool {
+    let Ok(store) = PreferencesStore::in_app_directory(directory) else {
+        return false;
+    };
+    matches!(
+        store.load().map(|loaded| loaded.state()),
+        Ok(LoadState::Present { preferences, .. })
+            if preferences.close_behavior == CloseBehavior::CloseWindow
+    )
+}
+
 const LOCK_NAME: &str = ".rms-app-preferences.lock";
 
 /// Opens only an ordinary sibling under the already-validated private app
@@ -500,4 +511,46 @@ mod tests {
         assert!(!path.join(FILE_NAME).exists());
     }
 
+    #[test]
+    fn close_to_tray_is_false_when_archive_or_directory_is_missing() {
+        let tmp = TempFixture::new();
+        let dir = tmp.path().join("app-config");
+        assert!(!close_to_tray(&dir));
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn close_to_tray_reflects_saved_close_behavior_only() {
+        let tmp = TempFixture::new();
+        let dir = tmp.path().join("app-config");
+        let mut editor = Editor::default();
+        let loaded = editor.load(&dir).unwrap();
+        let saved = editor
+            .save(
+                &dir,
+                token(&loaded),
+                &json!({
+                    "appearance": "system",
+                    "closeBehavior": "closeWindow",
+                    "restoreOnConnect": false,
+                    "autostartDesired": null,
+                }),
+            )
+            .unwrap();
+        assert!(close_to_tray(&dir));
+
+        editor
+            .save(
+                &dir,
+                token(&saved),
+                &json!({
+                    "appearance": "system",
+                    "closeBehavior": "quitApp",
+                    "restoreOnConnect": false,
+                    "autostartDesired": null,
+                }),
+            )
+            .unwrap();
+        assert!(!close_to_tray(&dir));
+    }
 }
