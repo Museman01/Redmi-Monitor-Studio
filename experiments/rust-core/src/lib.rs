@@ -184,3 +184,5 @@ mod tests {
 }
 
 pub mod lan_remote;
+
+pub mod agent_audio;
