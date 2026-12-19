@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import CivilRulePreview from "./CivilRulePreview.svelte"
   import { native, sourceName, windowsDisplays, outputLabel } from './device'
   import type { WindowsDisplay } from './device'
   import { execute, faultNames, statusNames, foregroundStatus, setForegroundObserver, timeStatus, setTimeObserver, hdrStatus, setHdrObserver } from './lab'
@@ -13,6 +14,11 @@
   let outputId = $state('')
   const hdrModes:Record<string,string>={sdr:'SDR',wcg:'WCG',hdr:'HDR',unknown:'未知'}
   let busy = $state(false)
+  let rulesMutationEpoch = $state(0)
+  let rulesMutating = $state(false)
+  const rulePreviewContext = () => ({
+    revision: data?.rulesRevision, epoch: rulesMutationEpoch, mutating: rulesMutating
+  })
   let error = $state('')
   let draft = $state<Rule>({id:'hdr-brightness',target:'virtual-2025',enabled:true,priority:10,
     trigger:{kind:'hdr',value:true},action:{kind:'backlight',value:85}})
@@ -63,10 +69,16 @@
   }
   async function run(request: Request) {
     if(!native || busy) return
+    const mutatesRules = request.op === 'put_rule' || request.op === 'delete_rule' ||
+      request.op === 'import_rules' || request.op === 'reset'
+    if (mutatesRules) {
+      ++rulesMutationEpoch
+      rulesMutating = true
+    }
     busy = true; error = ''
     try { data = await execute(request); if(request.op!=='snapshot')logPage=0 }
     catch(e) { error = String(e) }
-    finally { busy = false }
+    finally { if (mutatesRules) rulesMutating = false; busy = false }
   }
   function exportRules() {
     if (!data) return
@@ -127,6 +139,7 @@
   }
   onMount(() => { if(native) void refreshObserver() })
 </script>
+<CivilRulePreview ruleContext={rulePreviewContext} devices={devices} supported={native}/>
 
 <section class="panel lab-panel" aria-label="自动化测试">
   <div class="panel-heading"><div><h2>自动化测试</h2></div><span class="tag">模拟</span></div>
