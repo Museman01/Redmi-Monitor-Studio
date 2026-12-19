@@ -517,6 +517,14 @@ fn optional<'a, T>(
     }
 }
 
+pub(crate) fn validate_capture_settings(data: &str) -> Result<(), DecodeError> {
+    settings(&parse_document(data)?).map(|_| ())
+}
+
+pub(crate) fn is_hdr_picture_mode(mode: i64) -> bool {
+    matches!(mode, 7 | 10..=20 | 22..=24)
+}
+
 fn settings(value: &Json<'_>) -> Result<Settings, DecodeError> {
     let obj = value.object("settings")?;
     let int = |field, lo, hi| required(obj, field)?.bounded(field, lo, hi);
@@ -539,7 +547,7 @@ fn settings(value: &Json<'_>) -> Result<Settings, DecodeError> {
         return Err(DecodeError::InvalidField("rgbGains"));
     }
     let hdr_tone_mapping = optional(obj, "hdrToneMapping", Json::integer)?;
-    if matches!(picture_mode, 7 | 10..=20 | 22..=24)
+    if is_hdr_picture_mode(i64::from(picture_mode))
         && !matches!(hdr_tone_mapping.as_ref().and_then(SavedInteger::as_i64), Some(0..=3))
     {
         return Err(DecodeError::InvalidField("hdrToneMapping"));
