@@ -111,6 +111,21 @@ The file is version 1 and contains only these fields:
 - `tlsName`: the exact expected certificate DNS name.
 - `privateCaDerHex`: the dedicated CA certificate bytes, in lowercase hexadecimal.
 
+Before opening the read-only window, check the selected file and trust-anchor
+format with the offline Rust CLI from this checkout (run from the repository
+root):
+
+```powershell
+cargo run --locked --manifest-path experiments/rust-core/Cargo.toml --features agent-verified-tls --bin redmi-wire-core -- check-agent-config --file "C:\path\agent-deployment.json"
+```
+
+A locally accepted file produces
+`{"configuration":"accepted","connectionChecked":false,"credentialsChecked":false}`.
+A rejected file exits with status 2 without echoing its path, identity or
+contents. This checks local configuration only: it does not connect, inspect
+the Windows credential store, pair a device, or establish that the configured
+server is the intended Agent. The desktop still performs its own checks.
+
 No credential belongs in the file. The selected Agent credential is stored
 separately in Windows Credential Manager by approved provisioning. Missing
 routes or malformed data yield an inert read-only window. Starting this mode
