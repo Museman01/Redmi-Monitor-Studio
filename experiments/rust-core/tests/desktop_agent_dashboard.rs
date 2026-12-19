@@ -562,6 +562,7 @@ fn desktop_worker_distinguishes_active_input_from_a_retained_setting() {
     }
 }
 
+#[cfg(feature = "windows-agent-credential-source")]
 #[test]
 fn mailbox_uses_thread_local_provider_and_full_scope_credential_without_background_io() {
     use redmi_wire_core::{
