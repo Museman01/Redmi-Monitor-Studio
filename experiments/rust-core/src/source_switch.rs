@@ -350,6 +350,26 @@ impl Planner {
         Selection::Planned(intent)
     }
 
+    /// Actual independent baseline, not the UI highlight or requested target.
+    pub(crate) fn fixture_source_baseline(
+        &self,
+        session: Session,
+        source: Source,
+    ) -> Option<Observation> {
+        let (active, policy) = self.active?;
+        if active != session || policy.model != Model::Xmi3009 {
+            return None;
+        }
+        self.observation.filter(|observation| {
+            observation.session == session
+                && observation.current(policy.model) == Current::External(source)
+        })
+    }
+
+    pub(crate) fn is_unacknowledged(&self, intent: SwitchIntent) -> bool {
+        self.pending.is_some_and(|p| p.intent == intent && p.readback.is_none())
+    }
+
     /// Ack only schedules a descriptor for one independent readback. The caller supplies
     /// the latest stream position at ACK to exclude observations captured before this step.
     pub fn acknowledge(&mut self, id: RequestId, ack: Ack, barrier: u64) -> Option<ReadbackIntent> {
