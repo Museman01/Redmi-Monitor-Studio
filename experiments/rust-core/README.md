@@ -208,3 +208,36 @@ separate peer identity check in `AgentClient.swift`, and the distinct lifetime
 of a session in `MonitorSession.swift`. There is no `AgentClientAuth.swift` in
 that pinned tree. Neither storage implementation nor session/authentication
 logic is ported here.
+
+### D02: Offline Agent provisioning and upgrade replay
+
+`agent_provision_lifecycle` previews the no-change/connect/start/install/update
+decision and replays a synthetic upgrade or restoration attempt. An outdated
+installed version takes precedence over TCP readiness. Install/update require
+a matching fixture pin observation; this is not verification evidence. Use the
+existing strict APK byte/file checks separately; the fixture reducer changes
+neither of them.
+
+Upgrade readiness requires a saved authenticated fixture owner, an older
+positive version, the pinned release, and no matching recovery obligation or
+retry cooldown. The attempt records an off baseline's recovery obligation
+before the temporary-access phase; an on baseline creates no obligation and
+an unknown baseline is rejected. A fresh authenticated handshake at the pinned
+version or newer is needed for success. A matching authenticated off readback,
+not a successful write acknowledgement, clears the obligation. Cancellation or
+ownership change stops the attempt without clearing debt. Replaying recovery
+requires a fresh owner for the same device and host; retry clears cooldown only.
+Attempt tickets and workflow generations keep late observations out of later
+attempts. These guarantees apply to observations supplied by the replay caller,
+not to any real device or session.
+
+This is an in-memory, library-only reducer: no CLI, wire commands, installation,
+downloads, ADB/socket calls, persistent recovery, native authorization, or
+credential access. An attempt is neither permission nor proof of actual work.
+Run `cargo test --offline --locked --test agent_provision_lifecycle --test agent_apk_cli`.
+
+Sources: GProCopilot v1.0.6 (`6786a876`, MIT), specifically
+`AgentProvisioning.swift`, `AdbProvisioner.swift`,
+`AgentUpgradeCoordinator.swift`, and `ConnectionCoordinator.swift`; the
+stricter observation-only restoration rules follow Python `gpro_provision.py`
+and `gpro_agent_upgrade.py` at `46e0193`. No shell fallback is ported.
