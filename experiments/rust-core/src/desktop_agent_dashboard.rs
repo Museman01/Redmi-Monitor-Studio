@@ -2,6 +2,7 @@
 //! One owner serializes events on the exact deadline clock. No I/O/provider
 //! acquisition, retry loop, Tauri command, or startup wiring lives here.
 
+pub mod owner;
 use crate::{
     agent_audio::{self, BasicAudio, SoundEffectBody},
     agent_deadline_channel::{ExactDeadlineChannel, ExactDeadlineClock, ExactDeadlineDriver},
