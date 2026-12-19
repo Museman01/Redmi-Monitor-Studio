@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -50,6 +51,40 @@ class VerifyAgentApkTests(TestCase):
         self.path.write_bytes(b"X" + self.data[1:])
         with patch.object(gpro_agent_apk_cli, "PINNED_AGENT", self.synthetic_pin), redirect_stderr(StringIO()):
             self.assertEqual(main(["verify-agent-apk", "--file", str(self.path)]), 2)
+
+    def test_windows_path_and_descriptor_timestamps_are_compatible(self):
+        actual = self.path.stat()
+        fields = {name: getattr(actual, name) for name in
+                  ("st_mode", "st_dev", "st_ino", "st_size", "st_mtime_ns")}
+        by_path = SimpleNamespace(**fields, st_birthtime_ns=100, st_ctime_ns=100)
+        by_fd = SimpleNamespace(**fields, st_birthtime_ns=100, st_ctime_ns=200)
+
+        def changed(snapshot, **updates):
+            return SimpleNamespace(**(vars(snapshot) | updates))
+
+        cases = (
+            ("stable", by_path, by_fd, by_fd, self.synthetic_pin, None),
+            ("replaced before read", by_path, changed(by_fd, st_ino=by_fd.st_ino + 1),
+             by_fd, self.synthetic_pin, "changed before hashing"),
+            ("same-size replacement", changed(by_path, st_ino=by_path.st_ino + 1),
+             by_fd, by_fd, self.synthetic_pin, "changed while hashing"),
+            ("descriptor metadata change", by_path, by_fd, changed(by_fd, st_ctime_ns=300),
+             self.synthetic_pin, "changed while hashing"),
+            ("descriptor growth", by_path, by_fd, changed(by_fd, st_size=by_fd.st_size + 1),
+             self.synthetic_pin, "changed while hashing"),
+            ("wrong digest", by_path, by_fd, by_fd, replace(self.synthetic_pin, sha256="0" * 64),
+             "SHA-256 does not match"),
+        )
+        for label, path_after, fd_before, fd_after, pin, error in cases:
+            with (self.subTest(label=label),
+                  patch("redmi_monitor.gpro_provision._WINDOWS", True),
+                  patch.object(Path, "lstat", side_effect=[by_path, path_after]),
+                  patch("redmi_monitor.gpro_provision.os.fstat", side_effect=[fd_before, fd_after])):
+                if error is None:
+                    verify_local_apk(self.path, pin)
+                else:
+                    with self.assertRaisesRegex(ValueError, error):
+                        verify_local_apk(self.path, pin)
 
     def test_refuses_large_or_non_regular_file_before_open(self):
         large = self.folder / "large.apk"

@@ -27,6 +27,7 @@ PINNED_AGENT = AgentRelease(
 AGENT_PACKAGE = "com.silencelee.agent"
 AGENT_TCP_PORT = 39876
 _MAX_APK_BYTES = 16 * 1024 * 1024
+_WINDOWS = os.name == "nt"
 
 def verify_local_apk(path: Path, release: AgentRelease = PINNED_AGENT) -> None:
     """Check one stable, size-bounded regular file against a specified pin."""
@@ -40,7 +41,16 @@ def verify_local_apk(path: Path, release: AgentRelease = PINNED_AGENT) -> None:
         raise ValueError("Agent APK size does not match the pinned release")
 
     def identity(info: os.stat_result) -> tuple[int, int, int, int, int]:
-        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+        # Windows lstat gives creation time in st_ctime_ns, but fstat can
+        # report metadata-change time. Use creation time across the two APIs.
+        timestamp = (getattr(info, "st_birthtime_ns", info.st_ctime_ns)
+                     if _WINDOWS else info.st_ctime_ns)
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, timestamp
+
+    def unchanged(before: os.stat_result, after: os.stat_result) -> bool:
+        # Same-source checks can also compare the original ctime semantics.
+        return (stat.S_ISREG(after.st_mode) and identity(before) == identity(after)
+                and before.st_ctime_ns == after.st_ctime_ns)
 
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     # If the path changes to a FIFO between lstat and open on POSIX, do
@@ -62,8 +72,7 @@ def verify_local_apk(path: Path, release: AgentRelease = PINNED_AGENT) -> None:
         # Never read beyond the already verified byte count. Catch growth or
         # replacement without following the potentially changed final entry.
         last = path.lstat()
-        if (identity(os.fstat(fd)) != identity(initial) or not stat.S_ISREG(last.st_mode)
-                or identity(last) != identity(initial)):
+        if not unchanged(initial, os.fstat(fd)) or not unchanged(expected, last):
             raise ValueError("Agent APK changed while hashing")
         if not compare_digest(digest.hexdigest(), release.sha256):
             raise ValueError("Agent APK SHA-256 does not match the pinned release")
