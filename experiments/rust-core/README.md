@@ -181,3 +181,30 @@ domain is otherwise available. The pinned decoder's hidden color IDs 4/5 are
 known non-custom readings, not new selectable options. Missing parent support,
 contradictory evidence, and unknown IDs do not activate dependent controls.
 The caller must omit stale observations; this pure function cannot date them.
+
+### D03: Offline provisioned Agent identity
+
+`agent_identity` parses a bare host/port and a 32-lowercase-hex Agent ID. Load
+an explicit, trusted local allowlist of exact endpoint/Agent ID pairs before
+asking a `KnownDeviceStore` for one provisioned key. Canonical aliases are
+matched syntactically; no DNS lookup, hardware/model inference, implicit
+selection, or sibling fallback is performed. Duplicate endpoints or device
+IDs are rejected. The adapter returns an opaque handle and its saved scope;
+missing, malformed, unavailable and mismatched records fail without exposing
+backend details. Re-check the current target before consuming the handle, and
+rebuild the snapshot/re-run lookup after configuration changes.
+
+The Rust boundary has no persistent store, native vault, authentication,
+credential formats or network integration. A saved handle says nothing about
+the identity or capabilities of a live peer. Existing scripted Agent reads
+remain independent; this is not an alternate route to a connected session.
+Run `cargo test --offline --locked --test agent_identity --test agent_read`.
+
+Source scope: Python `gpro_pairing_store.py` at 46e0193 for endpoint/pairing
+checks and `gpro_identity.py` for separation of cached display metadata and
+authenticated session identity. GProCopilot v1.0.6 (`6786a876`, MIT) supplies
+the per-device lookup/output ID check in `AgentCredentialsStore.swift`, the
+separate peer identity check in `AgentClient.swift`, and the distinct lifetime
+of a session in `MonitorSession.swift`. There is no `AgentClientAuth.swift` in
+that pinned tree. Neither storage implementation nor session/authentication
+logic is ported here.
