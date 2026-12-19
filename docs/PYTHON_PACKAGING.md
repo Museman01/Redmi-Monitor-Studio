@@ -314,3 +314,17 @@ reopen displays the selected fixture page. A hide-close keeps the modeled
 application running; use `--shell-close quit` to preview a terminated
 application that cannot reopen without a new launch. This does not start a
 real login item, install an OS menu, or change any preferences.
+
+Run `gpro-copilot exercise schedule-wake` to inspect fixed-time wake scenarios.
+Like the upstream wake handler, the exercise checks the winner at the current
+minute rather than replaying elapsed windows. It also models restoring the
+previous preset once the gate reopens after a window ends. The timestamps and
+readbacks are fixtures; this does not observe operating-system sleep/wake or
+apply presets.
+
+`gpro-copilot picture-wire-fixture [match|mismatch|rejected|missing-readback|stale-readback]`
+exercises the exact upstream brightness-setting JSON command and a separate
+settings read with a fixed in-memory peer. It has no endpoint, credential or
+arbitrary setting arguments. It shows why the write reply's echo does not
+confirm the subsequent read. A matching fixture value is not a measured picture
+effect and does not authorize a write adapter.

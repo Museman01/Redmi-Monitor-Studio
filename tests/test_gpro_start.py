@@ -54,7 +54,7 @@ class StartTests(unittest.TestCase):
         output.getvalue().encode("ascii")
         report = json.loads(output.getvalue())
         self.assertIs(report["simulation_only"], True)
-        self.assertEqual(len(report["cases"]), 7)
+        self.assertEqual(len(report["cases"]), 8)
         self.assertTrue(all(case["simulation_only"] and case["rows"] for case in report["cases"]))
         by_name = {case["case"]: case["rows"] for case in report["cases"]}
         self.assertNotEqual(by_name["agent-upgrade"], by_name["agent-wrong-version"])
