@@ -1,4 +1,4 @@
-//! Offline portable library archives. Implements `backup`, `inspect`, and `restore` from
+//! Offline portable library archives. Implements `backup`, `inspect`, `restore`, and `merge-profile` from
 //! redmi_monitor/gpro_profile_backup.py at 46e01939865c12c9ce733152e87494bf2f5403b5.
 //! Never edits a saved library or applies a profile, device state, or schedule.
 mod casefold;
@@ -49,6 +49,98 @@ pub fn restore(data: &[u8]) -> Result<(Vec<u8>, Counts), DecodeError> {
     Ok((out.into_bytes(), counts))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RulePriority {
+    Higher,
+    Lower,
+}
+
+impl RulePriority {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Higher => "higher",
+            Self::Lower => "lower",
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum MergeError {
+    NonportableBase,
+    Invalid(DecodeError),
+}
+
+impl From<DecodeError> for MergeError {
+    fn from(error: DecodeError) -> Self {
+        Self::Invalid(error)
+    }
+}
+
+const RUNTIME_FIELDS: [&str; 4] = ["activeProfileID", "activeDeviceIdentity", "baseline", "session"];
+
+/// Copy one exact archived profile and its linked rules. Load the archive only
+/// after checking the base, so invalid base data retains diagnostic precedence.
+pub fn merge_profile(
+    base_data: &[u8],
+    load_archive: impl FnOnce() -> Option<Vec<u8>>,
+    profile_id: &str,
+    priority: RulePriority,
+) -> Result<(Vec<u8>, Counts, usize), MergeError> {
+    let base_text = bounded_text(base_data)?;
+    let mut base = parse_with_float_policy(&base_text, false)?;
+    // Validate all fields whose shape is known, including runtime state that is
+    // stripped. Projection also checks canonical IDs and cross-references.
+    portable(&base, false, None)?;
+    let Json::Object(library) = &mut base else { unreachable!("validated base") };
+    for key in RUNTIME_FIELDS {
+        library.remove(key);
+    }
+    library.insert("applicationIncomplete".into(), Json::Bool(false));
+    // After stripping documented state, reject anything else the portable
+    // serializer would discard or normalize, rather than silently losing it.
+    if portable_shape(&base).is_err() {
+        return Err(MergeError::NonportableBase);
+    }
+
+    let data = load_archive().ok_or(DecodeError::InvalidField("archive"))?;
+    let text = bounded_text(&data)?;
+    let archive = parse_with_float_policy(&text, false)?;
+    let incoming = unpack(&archive)?;
+    portable(incoming, true, None)?;
+    let Json::Object(library) = &mut base else { unreachable!("validated base") };
+    let incoming = incoming.object("portable library")?;
+    let selected = required(incoming, "profiles")?.array("profiles")?.iter()
+        .find(|row| row_matches(row, "id", profile_id))
+        .ok_or(DecodeError::InvalidField("selected profile not found in archive"))?
+        .clone();
+    let added: Vec<_> = required(incoming, "rules")?.array("rules")?.iter()
+        .filter(|row| row_matches(row, "profileID", profile_id))
+        .cloned()
+        .collect();
+    let added_count = added.len();
+    let Some(Json::Array(profiles)) = library.get_mut("profiles") else { unreachable!("validated base") };
+    profiles.push(selected);
+    let Some(Json::Array(rules)) = library.get_mut("rules") else { unreachable!("validated base") };
+    // Last matching rule wins. Imported rows keep their relative order.
+    match priority {
+        RulePriority::Higher => rules.extend(added),
+        RulePriority::Lower => { rules.splice(..0, added); }
+    }
+    // Revalidate the combination: catches IDs and Unicode casefolded names
+    // that were unique within each library but now collide.
+    let mut out = String::new();
+    let counts = portable(&base, true, Some(&mut out))?;
+    out.push('\n');
+    if out.len() > MAX_BYTES {
+        return Err(DecodeError::TooLarge.into());
+    }
+    Ok((out.into_bytes(), counts, added_count))
+}
+
+fn row_matches(row: &Json<'_>, key: &str, id: &str) -> bool {
+    matches!(row, Json::Object(obj) if matches!(obj.get(key), Some(Json::Text(text)) if text == id))
+}
+
 fn unpack<'doc, 'input>(doc: &'doc Json<'input>) -> Result<&'doc Json<'input>, DecodeError> {
     let archive = doc.object("archive")?;
     exactly(archive, &["format", "version", "library"], "archive")?;
@@ -89,6 +181,33 @@ fn push_date(out: &mut String, value: &Json<'_>) -> Result<(), DecodeError> {
     }
 }
 
+fn portable_shape(doc: &Json<'_>) -> Result<(), DecodeError> {
+    let library = doc.object("profile config")?;
+    exactly(library, &["applicationIncomplete", "profiles", "rules"], "portable library")?;
+    if !matches!(required(library, "applicationIncomplete")?, Json::Bool(false)) {
+        return Err(DecodeError::InvalidField("portable library"));
+    }
+    for row in required(library, "profiles")?.array("profiles")? {
+        let row = row.object("profile")?;
+        exactly(row, &["id", "name", "settings", "updatedAt"], "portable profile")?;
+        let name = required(row, "name")?.text("name")?;
+        let settings = required(row, "settings")?.object("settings")?;
+        if trim(&name) != name || settings.keys().any(|key| !PORTABLE.contains(&key.as_str())) {
+            return Err(DecodeError::InvalidField("portable profile"));
+        }
+        if let Some(Json::Object(rgb)) = settings.get("rgbGains") {
+            exactly(rgb, &["blue", "green", "red"], "portable rgbGains")?;
+        }
+    }
+    for row in required(library, "rules")?.array("rules")? {
+        let row = row.object("rule")?;
+        exactly(row, &["enabled", "id", "profileID", "window"], "portable rule")?;
+        exactly(required(row, "window")?.object("window")?,
+            &["endMinute", "startMinute"], "portable rule window")?;
+    }
+    Ok(())
+}
+
 /// Strict archives must already be portable, even when serializing a restore.
 fn portable(
     doc: &Json<'_>,
@@ -98,10 +217,7 @@ fn portable(
     let typed = config(doc)?;
     let library = doc.object("profile config")?;
     if strict {
-        exactly(library, &["applicationIncomplete", "profiles", "rules"], "portable library")?;
-        if typed.application_incomplete {
-            return Err(DecodeError::InvalidField("portable library"));
-        }
+        portable_shape(doc)?;
     }
     let profiles = required(library, "profiles")?.array("profiles")?;
     let rules = required(library, "rules")?.array("rules")?;
@@ -119,15 +235,6 @@ fn portable(
             return Err(DecodeError::InvalidField("duplicate or non-canonical profile id/name"));
         }
         let settings = required(row, "settings")?.object("settings")?;
-        if strict {
-            exactly(row, &["id", "name", "settings", "updatedAt"], "portable profile")?;
-            if name != profile.name || settings.keys().any(|key| !PORTABLE.contains(&key.as_str())) {
-                return Err(DecodeError::InvalidField("portable profile"));
-            }
-            if let Some(Json::Object(rgb)) = settings.get("rgbGains") {
-                exactly(rgb, &["blue", "green", "red"], "portable rgbGains")?;
-            }
-        }
         if let Some(out) = out.as_deref_mut() {
             if i != 0 {
                 out.push_str(", ");
@@ -148,19 +255,13 @@ fn portable(
     if let Some(out) = out.as_deref_mut() {
         out.push_str(r#"], "rules": ["#);
     }
-    for (i, (row, rule)) in rules.iter().zip(&typed.rules).enumerate() {
+    for (i, rule) in typed.rules.iter().enumerate() {
         let id = rule.id.as_str();
         if id != trim(id) || !rule_ids.insert(id) {
             return Err(DecodeError::InvalidField("duplicate or non-canonical rule id"));
         }
         if !profile_ids.contains(rule.profile_id.as_str()) {
             return Err(DecodeError::InvalidField("missing rule target profile"));
-        }
-        if strict {
-            let row = row.object("rule")?;
-            exactly(row, &["enabled", "id", "profileID", "window"], "portable rule")?;
-            exactly(required(row, "window")?.object("window")?,
-                &["endMinute", "startMinute"], "portable rule window")?;
         }
         if let Some(out) = out.as_deref_mut() {
             if i != 0 {

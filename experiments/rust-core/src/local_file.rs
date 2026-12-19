@@ -122,12 +122,9 @@ pub fn read_regular(path: &Path, min: usize, max: usize) -> io::Result<Vec<u8>> 
     Ok(raw)
 }
 
-/// Publish complete bytes at a new local path, never replacing an existing name.
-pub fn write_new(destination: &Path, data: &[u8], max_bytes: usize, draft_prefix: &str) -> io::Result<()> {
-    if !is_explicit_local_path(destination.as_os_str())
-        || destination.file_name().is_none()
-        || data.len() > max_bytes
-    {
+/// Check that the destination is an explicit, unused local file name.
+pub fn check_new_destination(destination: &Path) -> io::Result<()> {
+    if !is_explicit_local_path(destination.as_os_str()) || destination.file_name().is_none() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     #[cfg(windows)]
@@ -135,10 +132,18 @@ pub fn write_new(destination: &Path, data: &[u8], max_bytes: usize, draft_prefix
         return Err(io::ErrorKind::InvalidInput.into());
     }
     match fs::symlink_metadata(destination) {
-        Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        Err(_) => (),
+        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        Err(_) => Ok(()),
     }
+}
+
+/// Publish complete bytes at a new local path, never replacing an existing name.
+pub fn write_new(destination: &Path, data: &[u8], max_bytes: usize, draft_prefix: &str) -> io::Result<()> {
+    if data.len() > max_bytes {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    check_new_destination(destination)?;
     let parent = destination
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

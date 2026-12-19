@@ -80,11 +80,12 @@ limit; malformed Unicode (including lone JSON surrogates) is rejected, even in
 excluded fields. Output is UTF-8 JSON, at most 1 MiB. This is not backup, import,
 apply, or monitor access.
 
-### Back up, inspect, or restore a portable profile library (offline)
+### Back up, inspect, restore, or merge a portable profile library (offline)
 
     cargo run --manifest-path experiments/rust-core/Cargo.toml -- profile-backup backup profiles.json new-backup.json
     cargo run --manifest-path experiments/rust-core/Cargo.toml -- profile-backup inspect new-backup.json
     cargo run --manifest-path experiments/rust-core/Cargo.toml -- profile-backup restore new-backup.json new-profiles.json
+    cargo run --manifest-path experiments/rust-core/Cargo.toml -- profile-backup merge-profile base.json new-backup.json PROFILE_ID merged.json --priority higher
 
 The version-1 archive keeps named profiles, approved settings and rules in
 their original order. It excludes device identity, active bindings, baseline,
@@ -92,10 +93,16 @@ session and other extensions, and clears the incomplete-application flag.
 Inspect validates the portable archive and reports counts without writing.
 Restore requires the same strict v1 archive as inspect and writes its portable
 library (without the archive envelope) to a new file. It cannot recover data
-excluded by backup. No command applies settings or runs a schedule. Import
-and merge are not implemented here.
+excluded by backup. Merge copies one exact archived profile ID and only its
+rules to a new library. `--priority higher` puts imported rules after all base
+rules (last matching rule wins); `--priority lower` puts them before. Both inputs
+stay unchanged. Output strips documented runtime state and resets
+`applicationIncomplete`; unsupported saved data in the base is rejected
+rather than silently dropped. ID or case-folded profile-name collisions are
+rejected. No command applies settings or runs a schedule. `import-config`
+and `merge-rule` are not implemented here.
 
-Use an explicit regular local input and an unused destination in an existing
+Use explicit regular local inputs and an unused destination in an existing
 directory on a filesystem that supports hard links. Input and output each
 have a 1 MiB limit; the parser rejects duplicate JSON keys, invalid Unicode
 and nesting beyond the shared Rust decoder limit. The backup matches Python's

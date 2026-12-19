@@ -378,3 +378,188 @@ fn simultaneous_restores_only_publish_one_complete_library() {
     assert_eq!(fs::read(&archive_path).unwrap(), original);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
 }
+
+const MERGE_FAILURE: &[u8] =
+    b"No destination was written. Check the source format and use a new local destination.\n";
+const MERGE_NONPORTABLE: &[u8] =
+    b"Base library has unsupported saved data. Neither input was changed.\n";
+
+fn merge(base: &Path, archive: &Path, id: &str, dest: &Path, priority: &str) -> Output {
+    cli().arg("merge-profile").arg(base).arg(archive).arg(id).arg(dest)
+        .args(["--priority", priority]).output().unwrap()
+}
+
+fn merge_fixture() -> (Value, Value) {
+    let mut settings = settings();
+    settings.as_object_mut().unwrap().remove("unapproved");
+    settings["rgbGains"].as_object_mut().unwrap().remove("secret");
+    settings["freesync"] = json!(true);
+    let profile = |id, name| json!({"id":id,"name":name,"settings":settings,"updatedAt":-0.0});
+    let rule = |id, target, enabled, start, end| {
+        json!({"id":id,"profileID":target,"enabled":enabled,"window":{"startMinute":start,"endMinute":end}})
+    };
+    let base = json!({
+        "applicationIncomplete":true,
+        "activeProfileID":"b", "activeDeviceIdentity":"fixture-only",
+        "baseline":{"capturedAt":1,"deviceIdentity":"fixture-only","settings":settings},
+        "session":{"ruleID":"b1","appliedTargetID":"b","previousProfileID":null,"startedAt":0},
+        "profiles":[profile("b", "Straße")],
+        "rules":[rule("b1", "b", true, 0, 1439),rule("b2", "b", false, 12, 16)]
+    });
+    let archive = json!({
+        "format":FORMAT, "version":1,
+        "library":{"applicationIncomplete":false,
+            "profiles":[profile("skip", "Unselected"),profile("n", "夜 🌖"),profile("norule", "No rules")],
+            "rules":[rule("n2", "n", true, 1439, 0),rule("skip0", "skip", true, 5, 6),
+                     rule("n1", "n", false, 7, 9)]
+        }
+    });
+    (base, archive)
+}
+
+#[test]
+fn merge_profile_copies_only_exact_selection_and_places_rules_on_selected_side() {
+    let dir = tempfile::tempdir().unwrap();
+    let base_path = dir.path().join("base.json");
+    let archive_path = dir.path().join("archive.json");
+    let (base, archive) = merge_fixture();
+    let base_raw = serde_json::to_vec_pretty(&base).unwrap();
+    let archive_raw = serde_json::to_vec(&archive).unwrap();
+    fs::write(&base_path, &base_raw).unwrap();
+    fs::write(&archive_path, &archive_raw).unwrap();
+    for (id, priority, added_rules, expected_ids) in [
+        ("n", "higher", 2, vec!["b1", "b2", "n2", "n1"]),
+        ("n", "lower", 2, vec!["n2", "n1", "b1", "b2"]),
+        ("norule", "higher", 0, vec!["b1", "b2"]),
+    ] {
+        let dest = dir.path().join(format!("{id}-{priority}.json"));
+        let result = merge(&base_path, &archive_path, id, &dest, priority);
+        assert!(result.status.success(), "{:?}", result);
+        assert!(result.stderr.is_empty());
+        let expected_stdout = format!(
+            "{{\"action\": \"merge-profile\", \"added_profiles\": 1, \"added_rules\": {added_rules}, \"device_state_transferred\": false, \"imported_rule_priority\": \"{priority}\", \"profiles\": 2, \"rules\": {}}}\n",
+            expected_ids.len()
+        );
+        assert_eq!(result.stdout, expected_stdout.as_bytes());
+        let raw = fs::read(&dest).unwrap();
+        assert_eq!(raw.last(), Some(&b'\n'));
+        let library = &archive["library"];
+        let selected = library["profiles"].as_array().unwrap().iter().find(|p| p["id"] == id).unwrap();
+        let expected_rules: Vec<_> = expected_ids.iter().map(|id| {
+            base["rules"].as_array().unwrap().iter().chain(library["rules"].as_array().unwrap())
+                .find(|rule| rule["id"] == *id).unwrap()
+        }).collect();
+        assert_eq!(serde_json::from_slice::<Value>(&raw).unwrap(),
+            json!({"applicationIncomplete":false,"profiles":[&base["profiles"][0],selected],"rules":expected_rules}));
+        let retry = merge(&base_path, &archive_path, id, &dest, priority);
+        assert_eq!(retry.status.code(), Some(2));
+        assert_eq!(retry.stderr, MERGE_FAILURE);
+        assert_eq!(fs::read(dest).unwrap(), raw);
+        assert_eq!(fs::read(&base_path).unwrap(), base_raw);
+        assert_eq!(fs::read(&archive_path).unwrap(), archive_raw);
+    }
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 5);
+}
+
+#[test]
+fn merge_profile_rejects_lossy_base_separately_from_invalid_or_colliding_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let base_path = dir.path().join("base.json");
+    let archive_path = dir.path().join("archive.json");
+    let dest = dir.path().join("dest.json");
+    let (base, archive) = merge_fixture();
+    let assert_rejected = |base: &Value, archive: &Value, id, stderr| {
+        let base_raw = serde_json::to_vec(base).unwrap();
+        let archive_raw = serde_json::to_vec(archive).unwrap();
+        fs::write(&base_path, &base_raw).unwrap();
+        fs::write(&archive_path, &archive_raw).unwrap();
+        let result = merge(&base_path, &archive_path, id, &dest, "higher");
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty());
+        assert_eq!(result.stderr, stderr);
+        assert_eq!(fs::read(&base_path).unwrap(), base_raw);
+        assert_eq!(fs::read(&archive_path).unwrap(), archive_raw);
+        assert!(!dest.exists());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    };
+    for (parent, key, val) in [
+        ("", "future", json!(null)),
+        ("/profiles/0", "future", json!("not echoed")),
+        ("/profiles/0", "name", json!(" Straße ")),
+        ("/profiles/0/settings", "future", json!(true)),
+        ("/profiles/0/settings/rgbGains", "future", json!(true)),
+        ("/rules/0", "future", json!(true)),
+        ("/rules/0/window", "future", json!(true)),
+    ] {
+        let mut bad = base.clone();
+        bad.pointer_mut(parent).unwrap()[key] = val;
+        assert_rejected(&bad, &archive, "n", MERGE_NONPORTABLE);
+    }
+    for (parent, key, val) in [
+        ("/baseline", "capturedAt", json!(false)),
+        ("/session", "startedAt", json!(null)),
+        ("/profiles/0", "id", json!(" b ")),
+        ("/rules/0", "profileID", json!("missing")),
+        ("/rules/1", "id", json!("b1")),
+    ] {
+        let mut bad = base.clone();
+        bad.pointer_mut(parent).unwrap()[key] = val;
+        assert_rejected(&bad, &archive, "n", MERGE_FAILURE);
+    }
+    for (parent, key, val) in [
+        ("/library/profiles/1", "name", json!("STRASSE")),
+        ("/library/rules/2", "id", json!("b1")),
+        ("/library/profiles/0/settings", "future", json!(null)),
+        ("/library", "activeProfileID", json!(null)),
+        ("", "version", json!(1.0)),
+    ] {
+        let mut bad = archive.clone();
+        bad.pointer_mut(parent).unwrap()[key] = val;
+        assert_rejected(&base, &bad, "n", MERGE_FAILURE);
+    }
+    let mut bad = archive.clone();
+    bad["library"]["profiles"][1]["id"] = json!("b");
+    bad["library"]["rules"][0]["profileID"] = json!("b");
+    bad["library"]["rules"][2]["profileID"] = json!("b");
+    assert_rejected(&base, &bad, "b", MERGE_FAILURE);
+    assert_rejected(&base, &archive, "N", MERGE_FAILURE);
+
+    let mut huge_base = base.clone();
+    huge_base["profiles"][0]["name"] = json!("b".repeat(550_000));
+    let mut huge_archive = archive.clone();
+    huge_archive["library"]["profiles"][1]["name"] = json!("n".repeat(550_000));
+    assert_rejected(&huge_base, &huge_archive, "n", MERGE_FAILURE);
+}
+
+#[test]
+fn simultaneous_merges_only_publish_one_complete_library_and_keep_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let (base, mut archive) = merge_fixture();
+    archive["library"]["profiles"][1]["id"] = json!("-n");
+    archive["library"]["rules"][0]["profileID"] = json!("-n");
+    archive["library"]["rules"][2]["profileID"] = json!("-n");
+    let base_raw = serde_json::to_vec(&base).unwrap();
+    let archive_raw = serde_json::to_vec(&archive).unwrap();
+    let base_path = dir.path().join("-base.json");
+    let archive_path = dir.path().join("-archive.json");
+    fs::write(&base_path, &base_raw).unwrap();
+    fs::write(&archive_path, &archive_raw).unwrap();
+    let mut cmd = cli();
+    cmd.current_dir(dir.path())
+        .args(["merge-profile", "--priority=lower", "--", "-base.json", "-archive.json", "-n", "-out.json"])
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    let mut a = cmd.spawn().unwrap();
+    let mut b = cmd.spawn().unwrap();
+    let mut codes = [a.wait().unwrap().code(), b.wait().unwrap().code()];
+    codes.sort_unstable();
+    assert_eq!(codes, [Some(0), Some(2)]);
+    let dest = dir.path().join("-out.json");
+    let raw = fs::read(&dest).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&raw).unwrap()["rules"][0]["id"], "n2");
+    for existing in [&base_path, &archive_path] {
+        assert_eq!(merge(&base_path, &archive_path, "n", existing, "higher").stderr, MERGE_FAILURE);
+    }
+    assert_eq!(fs::read(base_path).unwrap(), base_raw);
+    assert_eq!(fs::read(archive_path).unwrap(), archive_raw);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+}
