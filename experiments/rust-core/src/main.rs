@@ -58,7 +58,7 @@ fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), String> {
     let mut executable = PathBuf::from("adb");
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
-            println!("redmi-wire-core ADDRESS[:PORT] [--adb PATH]\nRead-only device diagnostics.\nredmi-wire-core identify-edid --file PATH\nOffline saved EDID classification.\nredmi-wire-core compare-read --report PATH --expected PATH\nOffline saved report comparison.\nredmi-wire-core brightness-curve --file PATH --display ID --bucket sdr|hdr show\nOffline brightness curve comparison.");
+            println!("redmi-wire-core ADDRESS[:PORT] [--adb PATH]\nRead-only device diagnostics.\nredmi-wire-core identify-edid --file PATH\nOffline saved EDID classification.\nredmi-wire-core compare-read --report PATH --expected PATH\nOffline saved report comparison.\nredmi-wire-core brightness-curve --file PATH --display ID --bucket sdr|hdr ACTION\nOffline brightness curve review or new local copy.");
             return Ok(());
         } else if arg == "--adb" {
             executable = args.next().ok_or("--adb requires a path")?.into();
