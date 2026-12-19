@@ -149,3 +149,70 @@ pub fn admit(
     }
     Ok(AdmittedBrightness(level))
 }
+
+#[cfg(all(windows, feature = "windows-builtin-brightness-wmi"))]
+pub mod wmi;
+
+#[cfg(any(test, all(windows, feature = "windows-builtin-brightness-wmi")))]
+fn wmi_bind_reading<'a>(
+    selected: Selection<'a>,
+    started_at: Instant,
+    actual_key: &[u16],
+    active: bool,
+    level: u8,
+    advertised: &[u8],
+) -> Evidence<'a> {
+    let key = selected.panel.provider_identity;
+    if selected.panel.source != Source::WindowsBuiltinProvider
+        || selected.panel.kind != PanelKind::BuiltIn
+        || selected.domain != Domain::IntegerPercent
+    {
+        return Evidence::Unknown;
+    }
+    if key.is_empty() || key.len() > MAX_ID_BYTES || key.len() % 2 != 0
+        || actual_key.is_empty() || actual_key.len() > MAX_ID_BYTES / 2
+        || actual_key.contains(&0)
+    {
+        return Evidence::Invalid;
+    }
+    if key.len() / 2 != actual_key.len()
+        || !key.chunks_exact(2).zip(actual_key).all(|(a, b)| u16::from_le_bytes([a[0], a[1]]) == *b)
+        || !active
+    {
+        return Evidence::Unknown;
+    }
+    if level > 100 || advertised.is_empty() || advertised.len() > 101
+        || advertised.iter().any(|&v| v > 100) || !advertised.contains(&level)
+    {
+        return Evidence::Invalid;
+    }
+    Evidence::Captured(Capture { panel: selected.panel, started_at, level: Level::IntegerPercent(level) })
+}
+
+#[cfg(test)]
+mod wmi_boundary_tests {
+    use super::*;
+
+    #[test]
+    fn wmi_key_and_advertised_level_must_match_the_independent_selection() {
+        let selected = Selection {
+            panel: PanelContext {
+                provider_identity: &[b'A', 0, 0x23, 0x01],
+                epoch: 1.try_into().unwrap(),
+                source: Source::WindowsBuiltinProvider,
+                kind: PanelKind::BuiltIn,
+            },
+            domain: Domain::IntegerPercent,
+        };
+        let now = Instant::now();
+        let read = |key, active, val, levels| {
+            admit(Some(selected), wmi_bind_reading(selected, now, key, active, val, levels), now)
+        };
+        assert_eq!(read(&[65, 0x123], true, 20, &[0, 20, 100]).unwrap().sync_input(), Some(0.2));
+        assert_eq!(read(&[97, 0x123], true, 20, &[20]), Err(NotAdmitted::Unknown));
+        assert_eq!(read(&[65, 0], true, 20, &[20]), Err(NotAdmitted::Invalid));
+        assert_eq!(read(&[65, 0x123], false, 20, &[20]), Err(NotAdmitted::Unknown));
+        assert_eq!(read(&[65, 0x123], true, 20, &[0, 100]), Err(NotAdmitted::Invalid));
+        assert_eq!(read(&[65, 0x123], true, 20, &[20, 101]), Err(NotAdmitted::Invalid));
+    }
+}
