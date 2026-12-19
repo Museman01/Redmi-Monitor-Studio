@@ -50,6 +50,13 @@ Explain how two saved profiles differ under a hypothetical input and signal:
 
 The report compares saved applicable values only. It is not a write filter and does not connect to or change a monitor.
 
+Inspect a saved profile library without changing it:
+
+    cargo run --manifest-path experiments/rust-core/Cargo.toml -- profiles --file profiles.json list
+    cargo run --manifest-path experiments/rust-core/Cargo.toml -- profiles --file profiles.json rule-at 22:30 --profile PROFILE_ID
+
+The list displays rules chronologically but keeps saved priority numbers. The optional profile explanation requires an existing file; plain list and winner lookup treat a missing library as empty and do not create it. List reports are bounded to 8 MiB and explanations to 64 KiB; oversized results produce no report. Nothing schedules or applies a setting.
+
 The positional address diagnostics command is read-only. It requires an authorized ADB connection; a custom executable can be selected with --adb. The source backend checks the independently known 2025 Android model before writing. Last-source readback does not establish visual success.
 
 The BLE session requires a fresh connection after ambiguous failures. Actual GATT, MTK helpers, advanced picture controls and 2026 firmware writes still require integration and hardware verification. Python remains the reference; the new ADB integration test runs a compiled simulated ADB executable, not monitor hardware.
