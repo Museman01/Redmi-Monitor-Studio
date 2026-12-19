@@ -217,3 +217,4 @@ pub mod offline_agent_replay;
 #[cfg(feature = "fixture-command-roundtrip")]
 pub mod fixture_command_roundtrip;
 pub mod agent_deadline_channel;
+pub mod windows_builtin_brightness;
