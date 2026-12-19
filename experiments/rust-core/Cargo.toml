@@ -25,6 +25,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 windows-action-hotkeys = ["windows-sys/Win32_UI_Input_KeyboardAndMouse", "windows-sys/Win32_UI_WindowsAndMessaging"]
 windows-builtin-brightness-wmi = ["windows-sys/Win32_System_Com", "windows-sys/Win32_System_Ole", "windows-sys/Win32_System_Variant", "windows-sys/Win32_System_Wmi"]
 windows-agent-credential-source = []
+windows-agent-credential-manager = ["windows-agent-credential-source", "windows-sys/Win32_Security_Credentials"]
 offline-agent-replay = []
 fixture-command-roundtrip = []
 windows-display-inventory = ["windows-sys/Win32_Devices_Display", "windows-sys/Win32_Graphics_Gdi", "windows-sys/Win32_Devices_DeviceAndDriverInstallation", "windows-sys/Win32_Devices_Properties"]
