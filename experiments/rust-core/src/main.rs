@@ -1,13 +1,55 @@
 use redmi_wire_core::adb::Adb;
-use std::{env, path::PathBuf, process::ExitCode, time::Duration};
+use redmi_wire_core::edid;
+use std::{env, ffi::OsString, path::PathBuf, process::ExitCode, time::Duration};
 
-fn run() -> Result<(), String> {
-    let mut args = env::args_os().skip(1);
+fn identify_edid(mut args: impl Iterator<Item = OsString>) -> ExitCode {
+    const HELP: &str = "redmi-wire-core identify-edid --file PATH\nClassify one explicitly selected saved binary EDID without accessing a monitor.";
+    let mut file = None;
+    while let Some(arg) = args.next() {
+        if arg == "--help" || arg == "-h" {
+            println!("{HELP}");
+            return ExitCode::SUCCESS;
+        }
+        if arg == "--file" && file.is_none() {
+            file = args.next().filter(|value| value == "-" || !value.as_encoded_bytes().starts_with(b"-"));
+        } else if let Some(value) = arg.as_encoded_bytes().strip_prefix(b"--file=") {
+            // Strip an ASCII prefix at an ASCII boundary, preserving native path encoding.
+            if file.is_none() {
+                file = Some(unsafe { OsString::from_encoded_bytes_unchecked(value.to_vec()) });
+            } else {
+                eprintln!("{HELP}");
+                return ExitCode::from(2);
+            }
+        } else {
+            eprintln!("{HELP}");
+            return ExitCode::from(2);
+        }
+    }
+    let Some(file) = file.filter(|p| edid::is_explicit_local_path(p)) else {
+        eprintln!("{HELP}");
+        return ExitCode::from(2);
+    };
+    match edid::read_saved(std::path::Path::new(&file))
+        .ok()
+        .and_then(|raw| edid::classify(&raw).ok())
+    {
+        Some(result) => {
+            println!("{}", result.to_json());
+            ExitCode::SUCCESS
+        }
+        None => {
+            eprintln!("{}", edid::CLASSIFICATION_FAILURE);
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), String> {
     let mut address = None;
     let mut executable = PathBuf::from("adb");
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
-            println!("redmi-wire-core ADDRESS[:PORT] [--adb PATH]\nRead-only device diagnostics.");
+            println!("redmi-wire-core ADDRESS[:PORT] [--adb PATH]\nRead-only device diagnostics.\nredmi-wire-core identify-edid --file PATH\nOffline saved EDID classification.");
             return Ok(());
         } else if arg == "--adb" {
             executable = args.next().ok_or("--adb requires a path")?.into();
@@ -25,7 +67,12 @@ fn run() -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    match run() {
+    let mut args = env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "identify-edid") {
+        args.next();
+        return identify_edid(args);
+    }
+    match run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => { eprintln!("ADB: {error}"); ExitCode::FAILURE }
     }
