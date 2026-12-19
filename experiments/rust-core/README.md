@@ -131,3 +131,22 @@ finite representable range; errors are generic. This does not implement Python's
 argument abbreviations. The shared path guard rejects URL/UNC-style paths and
 final symlinks/special files; it does not detect network mounts or reject symlinked
 ancestor directories. Select a known local fixture directory.
+
+### Summarize a saved runtime log (offline)
+
+    cargo run --manifest-path experiments/rust-core/Cargo.toml -- log-summary --file path/to/runtime.log
+
+Choose a local synthetic file named exactly `runtime.log` or `runtime.1.log`.
+Only counts and completeness flags are printed, never tags, timestamps, messages
+or file paths. The reader streams at most the final 2 MiB in fixed-size chunks.
+For an oversized file it always discards the first tail record, even if the
+cut happens to align with a record boundary. Incomplete final lines are omitted
+and flagged; only LF terminates a line. Current-level and legacy patterns
+match Python's byte rules, without decoding the log or validating dates.
+
+This command does not discover, follow, or write logs. The shared local-file
+guard refuses URL/UNC paths and special files or symlinks at the final path
+component, checks file identity and size/mtime around the read, and does not
+detect network mounts or symlinks in ancestor directories. Only the canonical
+`--file` spelling is supported (including `--file=PATH`); usage and I/O errors
+are generic and do not echo user input.
