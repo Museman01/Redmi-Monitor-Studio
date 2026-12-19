@@ -494,6 +494,13 @@
           {#if localWarning}<p class="hint" role="status">{localWarning}</p>{/if}
           {#if backupMessage}<p class="hint" role="status">{backupMessage}</p>{/if}
         </section>
+        {#await import('./DesktopPreferences.svelte')}
+          <p class="hint">正在加载应用偏好存档…</p>
+        {:then module}
+          <module.default {native}/>
+        {:catch}
+          <p class="error" role="alert">无法加载应用偏好存档。</p>
+        {/await}
         <section class="panel">
           <div class="panel-heading"><div><h2>托盘与快捷键</h2></div></div>
           <div class="control-row"><span>Ctrl + Shift + M 打开窗口</span><button disabled={!native || shortcutBusy} onclick={toggleShortcut}>{shortcut ? '关闭快捷键' : '启用快捷键'}</button></div>
