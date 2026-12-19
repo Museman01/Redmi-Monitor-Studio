@@ -189,3 +189,4 @@ pub mod lan_remote;
 pub mod agent_audio;
 pub mod agent_read;
 pub mod display_catalog;
+pub mod source_switch;
