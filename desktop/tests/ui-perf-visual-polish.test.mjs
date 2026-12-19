@@ -26,3 +26,13 @@ test('CSS containment, thin scrollbars, high-contrast support, and single-blur b
   const activeBlurs = [...glassCss.matchAll(/\{[^}]*backdrop-filter:\s*blur\(/g)]
   assert.equal(activeBlurs.length, 1, 'Liquid Utility budget allows at most one active backdrop-filter')
 })
+
+test('usability shortcuts, quick mute, undo feedback, and accessible hints exist', async () => {
+  const app = await readFile(new URL('../src/App.svelte', import.meta.url), 'utf8')
+  assert.match(app, /aria-label="常用亮度"/)
+  assert.match(app, /aria-pressed=\{device\.muted\}/)
+  assert.match(app, /function undoPicture\(\)/)
+  assert.match(app, /function stepRange\(/)
+  assert.match(app, /请先点击上方“允许切换”解锁信号源切换/)
+  assert.match(app, /title="开启：离线模拟演示；关闭：连接真实显示器"/)
+})

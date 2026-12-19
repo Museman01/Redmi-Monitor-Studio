@@ -127,9 +127,36 @@
     source: '最后记录的信号源', audio_pcm: '音频 PCM'
   }
 
+  const brightnessPresets: readonly [string, number][] = [['夜间', 25], ['办公', 45], ['日间', 75]]
+  let previousPicture = $state<ReturnType<typeof picture> | null>(null)
+  let feedbackMessage = $state('')
   function preset(name: string) {
     const match = allPresets.find(p => p.name === name)
-    if (match) Object.assign(device, match.picture)
+    if (!match) return
+    previousPicture = picture(device)
+    Object.assign(device, match.picture)
+    feedbackMessage = '已应用“' + name + '”预设。'
+  }
+  function undoPicture() {
+    if (!previousPicture) return
+    Object.assign(device, previousPicture)
+    previousPicture = null
+    feedbackMessage = '已撤销上一次画质变更。'
+  }
+  function resetDemo() {
+    previousPicture = picture(device)
+    device = { ...initial }
+    feedbackMessage = '已重置模拟设置。'
+  }
+  function stepRange(event: KeyboardEvent, current: number, min: number, max: number, apply: (v: number) => void) {
+    if (!event.shiftKey) return
+    if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      apply(Math.min(max, current + 10))
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+      event.preventDefault()
+      apply(Math.max(min, current - 10))
+    }
   }
   function addPreset() {
     presetError = ''
@@ -286,9 +313,9 @@
           </button>
         {/each}
       {:else}
-        <button class:active={page!=='settings' && page!=='fixture'} aria-label="显示器" aria-current={page!=='settings' && page!=='fixture'?'page':undefined} onclick={()=>page='overview'}>{@render icon(pages[1][2])}<span>显示器</span></button>
-        <button class:active={page==='settings'} aria-label="设置" aria-current={page==='settings'?'page':undefined} onclick={()=>page='settings'}>{@render icon(pages[6][2])}<span>设置</span></button>
-        <button class:active={page==='fixture'} aria-label="虚构回放" aria-current={page==='fixture'?'page':undefined} onclick={()=>page='fixture'}>{@render icon(pages[7][2])}<span>虚构回放</span></button>
+        <button class:active={page!=='settings' && page!=='fixture'} aria-label="显示器" title="显示器" aria-current={page!=='settings' && page!=='fixture'?'page':undefined} onclick={()=>page='overview'}>{@render icon(pages[1][2])}<span>显示器</span></button>
+        <button class:active={page==='settings'} aria-label="设置" title="设置" aria-current={page==='settings'?'page':undefined} onclick={()=>page='settings'}>{@render icon(pages[6][2])}<span>设置</span></button>
+        <button class:active={page==='fixture'} aria-label="虚构回放" title="虚构回放" aria-current={page==='fixture'?'page':undefined} onclick={()=>page='fixture'}>{@render icon(pages[7][2])}<span>虚构回放</span></button>
       {/if}
     </nav>
     <div class="rail-footer"><span class="dot" class:live={!demo && report !== null}></span>{demo ? '模拟模式' : report ? '已连接' : '未连接'}<small>v0.1.0</small></div>
@@ -304,7 +331,7 @@
         {#if offlinePreview}
           <span role="status">离线预览 · 不连接设备</span>
         {:else}
-          <label class="mode-switch"><input class="toggle" type="checkbox" bind:checked={demo} onchange={()=>{invalidate();page='overview';lanOpened=false}} disabled={busy}/> 模拟模式</label>
+          <label class="mode-switch" title="开启：离线模拟演示；关闭：连接真实显示器"><input class="toggle" type="checkbox" bind:checked={demo} onchange={()=>{invalidate();page='overview';lanOpened=false}} disabled={busy}/> 模拟模式</label>
         {/if}
       </div>
     </header>
@@ -329,7 +356,7 @@
           <p class="error" role="alert">无法显示电脑连接的显示器。</p>
         {/await}
         <section class="panel">
-          <div class="panel-heading"><div><h2>{connection ? attachedName : '连接显示器'}</h2></div></div>
+          <div class="panel-heading"><div><h2>{connection ? attachedName : '连接显示器'}</h2><p>步骤：确保同局域网 → 点「发现设备」或输入 IP:5555 → 点「连接」</p></div></div>
           <div class="control-row"><span>通过网络连接</span><button disabled={!native||busy} onclick={discoverDevices}>发现设备</button></div>
           {#if discovered}
             {#if discovered.warning}<p class="hint">{discovered.warning}</p>{/if}
@@ -372,6 +399,7 @@
               </div>
             </form>
             {#if message}<p class="hint" role="status">{message}</p>{/if}
+            {#if !controlAuthorized}<p class="hint">请先点击上方“允许切换”解锁信号源切换。</p>{/if}
             <p class="hint">切换后当前画面可能中断。</p>
           </section>
         {:else if connection}
@@ -427,8 +455,9 @@
         </section>
         <h2 class="section-title">基本设置</h2>
         <section class="panel controls">
-          <div class="control-row"><span>{@render icon('M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2')}<label for="brightness">背光亮度</label></span><input id="brightness" style:--progress={(device.brightness - 1) / 99 * 100 + '%'} type="range" min="1" max="100" bind:value={device.brightness} /><output for="brightness">{device.brightness}%</output></div>
-          <div class="control-row"><span>{@render icon(pages[3][2])}<label for="volume">扬声器音量</label></span><input id="volume" style:--progress={device.volume + '%'} type="range" min="0" max="100" bind:value={device.volume}/><output for="volume">{device.volume}%</output></div>
+          <div class="control-row"><span>{@render icon('M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2')}<label for="brightness">背光亮度</label></span><input id="brightness" style:--progress={(device.brightness - 1) / 99 * 100 + '%'} type="range" min="1" max="100" bind:value={device.brightness} onkeydown={e => stepRange(e, device.brightness, 1, 100, v => device.brightness = v)} title="支持 Shift + 左右键快速 ±10 调节"/><output for="brightness">{device.brightness}%</output></div>
+          <div class="quick-steps" role="group" aria-label="常用亮度">{#each brightnessPresets as [label, val]}<button type="button" class="chip" class:selected={device.brightness === val} onclick={() => device.brightness = val}>{label} {val}%</button>{/each}</div>
+          <div class="control-row"><span>{@render icon(pages[3][2])}<label for="volume">扬声器音量</label></span><input id="volume" style:--progress={device.volume + '%'} type="range" min="0" max="100" bind:value={device.volume} onkeydown={e => stepRange(e, device.volume, 0, 100, v => device.volume = v)} title="支持 Shift + 左右键快速 ±10 调节"/><output for="volume">{device.volume}%</output><button type="button" class="quiet" aria-label={device.muted ? '取消静音' : '静音'} aria-pressed={device.muted} title={device.muted ? '取消静音' : '静音'} onclick={() => device.muted = !device.muted}>{@render icon(device.muted ? 'M3 9h4l5-4v14l-5-4H3z M16 9l5 6 M21 9l-5 6' : pages[3][2])}</button></div>
           <div class="control-row"><span>{@render icon(pages[1][2])}<label for="source">信号源</label></span><select id="source" bind:value={device.input}>{#each previewInputs as input}<option value={input}>{input}</option>{/each}</select></div>
         </section>
         <div class="tiles">
@@ -438,10 +467,11 @@
         </div>
         <h2 class="section-title">画质预设</h2>
         <div class="preset-list">{#each allPresets as p}<button class:selected={selectedPreset === p.name} onclick={() => preset(p.name)}>{p.name}</button>{/each}</div>
+        {#if feedbackMessage}<p class="hint" role="status">{feedbackMessage}{#if previousPicture} <button type="button" class="link-btn" onclick={undoPicture}>撤销</button>{/if}</p>{/if}
       {:else if page === 'display'}
         <section class="panel controls">
           <div class="panel-heading"><div><h2>图像</h2></div></div>
-          <div class="control-row"><label for="display-brightness">背光亮度</label><input id="display-brightness" style:--progress={(device.brightness - 1) / 99 * 100 + '%'} type="range" min="1" max="100" bind:value={device.brightness}/><output>{device.brightness}%</output></div>
+          <div class="control-row"><label for="display-brightness">背光亮度</label><input id="display-brightness" style:--progress={(device.brightness - 1) / 99 * 100 + '%'} type="range" min="1" max="100" bind:value={device.brightness} onkeydown={e => stepRange(e, device.brightness, 1, 100, v => device.brightness = v)} title="支持 Shift + 左右键快速 ±10 调节"/><output>{device.brightness}%</output></div>
           <div class="control-row"><label for="gamut">色域</label><select id="gamut" bind:value={device.gamut}><option>sRGB</option><option>DCI-P3</option><option>原生</option></select></div>
           <div class="control-row"><label for="temp">色温</label><select id="temp" bind:value={device.temperature}><option>标准</option><option>暖色</option><option>冷色</option></select></div>
           <label class="control-row"><span>HDR</span><input type="checkbox" class="toggle" bind:checked={device.hdr}/></label>
@@ -459,7 +489,7 @@
       {:else if page === 'audio'}
         <section class="panel controls">
           <div class="panel-heading"><div><h2>扬声器</h2></div></div>
-          <div class="control-row"><label for="audio-volume">音量</label><input id="audio-volume" style:--progress={device.volume + '%'} type="range" min="0" max="100" bind:value={device.volume}/><output>{device.volume}%</output></div>
+          <div class="control-row"><label for="audio-volume">音量</label><input id="audio-volume" style:--progress={device.volume + '%'} type="range" min="0" max="100" bind:value={device.volume} onkeydown={e => stepRange(e, device.volume, 0, 100, v => device.volume = v)} title="支持 Shift + 左右键快速 ±10 调节"/><output>{device.volume}%</output></div>
           <label class="control-row"><span>静音</span><input type="checkbox" class="toggle" bind:checked={device.muted}/></label>
         </section>
       {:else if page === 'system'}
@@ -494,7 +524,7 @@
           {/if}
         </details>
       {:else}
-        <section class="panel controls"><div class="panel-heading"><div><h2>外观</h2></div></div><div class="control-row"><label for="theme">主题</label><select id="theme" bind:value={theme}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div><div class="control-row"><label for="effects">视觉效果</label><select id="effects" bind:value={effects}><option value="glass">透明与动画（默认）</option><option value="lite">关闭模糊与动画</option></select></div>{#if demo}<div class="control-row"><span>重置模拟设置</span><button onclick={() => { device = { ...initial } }}>重置</button></div>{/if}</section>
+        <section class="panel controls"><div class="panel-heading"><div><h2>外观</h2></div></div><div class="control-row"><label for="theme">主题</label><select id="theme" bind:value={theme}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div><div class="control-row"><label for="effects">视觉效果</label><select id="effects" bind:value={effects}><option value="glass">透明与动画（默认）</option><option value="lite">关闭模糊与动画</option></select></div>{#if demo}<div class="control-row"><span>重置模拟设置</span><button onclick={resetDemo}>重置</button></div>{#if feedbackMessage}<p class="hint" role="status">{feedbackMessage}{#if previousPicture} <button type="button" class="link-btn" onclick={undoPicture}>撤销</button>{/if}</p>{/if}{/if}</section>
         <section class="panel">
           <div class="panel-heading"><div><h2>本地配置</h2></div></div>
           <button onclick={exportBackup}>导出配置</button>

@@ -109,3 +109,7 @@ nav button.active svg { color: var(--accent); }
   button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
   nav button.active::before { background: Highlight; }
 }
+
+.quick-steps { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 12px; }
+button.chip { font-size: 12px; padding: 4px 10px; border-radius: 999px; }
+button.link-btn { border: none; background: transparent; color: var(--accent); padding: 0 4px; font-weight: 600; text-decoration: underline; }
