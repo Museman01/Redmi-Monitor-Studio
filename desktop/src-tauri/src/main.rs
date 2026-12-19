@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod agent_worker;
 mod offline_startup;
+mod agent_read_only_startup;
 mod foreground;
 mod time_observer;
 mod hdr_observer;
@@ -462,6 +463,11 @@ fn main() {
     if let Some(mode) = offline_startup::command_line() {
         offline_startup::run(mode);
         return;
+    }
+    match agent_read_only_startup::command_line() {
+        agent_read_only_startup::Intent::ReadOnly(path) => return agent_read_only_startup::run(Some(path)),
+        agent_read_only_startup::Intent::Invalid => return agent_read_only_startup::run(None),
+        agent_read_only_startup::Intent::Default => {}
     }
     tauri::Builder::default()
         .manage(Shared::default())

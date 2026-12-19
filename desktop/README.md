@@ -99,3 +99,22 @@ The private migration packaging workflow uses `--offline-ui-smoke` on its
 hosted Windows runner. The isolated process returns exit code 65 only once its
 bundled renderer mounts and acknowledges readiness. This is an executable
 startup check, not installation, a hardware test, or a functional-parity claim.
+
+### Explicit Agent read-only window
+
+On Windows, the application accepts `--agent-read-only-config <local-json-file>`
+for a separately provisioned deployment. This is **not** discovery or pairing.
+The file is version 1 and contains only these fields:
+
+- `agentHost`, `agentPort`, and `deviceId`: the exact approved Agent identity.
+- `socket`: a fixed IP literal with port for the verified endpoint or dedicated relay.
+- `tlsName`: the exact expected certificate DNS name.
+- `privateCaDerHex`: the dedicated CA certificate bytes, in lowercase hexadecimal.
+
+No credential belongs in the file. The selected Agent credential is stored
+separately in Windows Credential Manager by approved provisioning. Missing
+routes or malformed data yield an inert read-only window. Starting this mode
+does not look up credentials or open connections; only an explicit connection
+action for the selected target can do that. This mode does not offer installation,
+discovery, firmware actions or monitor writes, and does not load the normal
+desktop device backend.
