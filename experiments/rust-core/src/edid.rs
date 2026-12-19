@@ -5,6 +5,9 @@
 //! see docs/GPROCOPILOT_IDENTITY_LICENSE.txt).
 use std::{io, path::Path};
 
+// Preserve the path predicate previously exported alongside the EDID reader.
+pub use crate::local_file::is_explicit_local_path;
+
 const BLOCK: usize = 128;
 const MAX_EDID: usize = 256 * BLOCK;
 const HEADER: [u8; 8] = [0, 255, 255, 255, 255, 255, 255, 0];
