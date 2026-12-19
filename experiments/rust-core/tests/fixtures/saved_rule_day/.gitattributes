@@ -1,0 +1,4 @@
+# Expected stdout is compared byte-for-byte; preserve the Python fixture's LF on Windows.
+plan.json text eol=lf
+compare.json text eol=lf
+transition.json text eol=lf
