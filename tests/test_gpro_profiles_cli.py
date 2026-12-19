@@ -364,3 +364,44 @@ class LocalProfilesTests(unittest.TestCase):
             self.assertEqual(main(["preferences", "--path", str(self.path), "show"]), 0)
         self.assertEqual(json.loads(out.getvalue())["theme"], "system")
         self.assertFalse(self.path.exists())
+
+    def set_up_rules(self):
+        self.assertEqual(self.cli("import", "p1", "First", str(self.source))[0], 0)
+        self.assertEqual(self.cli("import", "p2", "Second", str(self.source))[0], 0)
+        self.assertEqual(self.cli("save-rule", "r1", "p1", "21:00", "06:00", "--disabled")[0], 0)
+        self.assertEqual(self.cli("save-rule", "r2", "p2", "22:00", "05:00")[0], 0)
+        doc = json.loads(self.path.read_bytes())
+        doc["rules"][0]["window"]["extra"] = {"note": "preserve"}
+        doc["rules"][0]["extra"] = ["keep"]
+        doc["session"] = {"ruleID": "r2", "appliedTargetID": "p2", "startedAt": 0}
+        self.path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+        return doc
+
+    def test_partial_rule_edit_preserves_enablement_priority_and_unrelated_data(self):
+        original = self.set_up_rules()
+        actual = self.cli("edit-rule", "r1", "--start", "23:15", "--profile", "p2")
+        self.assertEqual(actual, (0, {"saved": True, "changed": True, "priority": 1,
+                                      "enabled": False, "rule_id": "r1", "profile_id": "p2",
+                                      "start": "23:15", "end": "06:00"}))
+        original["rules"][0]["profileID"] = "p2"
+        original["rules"][0]["window"]["startMinute"] = 1395
+        self.assertEqual(json.loads(self.path.read_bytes()), original)
+        self.assertEqual(self.cli("rule-at", "23:30")[1]["rule_id"], "r2")
+        self.assertFalse(self.cli("rule-at", "05:30")[1]["matched"])
+
+    def test_noop_and_rejected_edits_do_not_rewrite(self):
+        original = self.set_up_rules()
+        before = self.path.read_bytes()
+        for args in (("r1",), ("r1", "--end", "21:00"), ("r1", "--start", "25:00"),
+                     ("r1", "--profile", "missing"), ("missing", "--end", "07:30")):
+            with self.subTest(args=args):
+                self.assertEqual(self.cli("edit-rule", *args)[0], 2)
+                self.assertEqual(self.path.read_bytes(), before)
+        self.assertFalse(self.cli("edit-rule", "r1", "--start", "21:00")[1]["changed"])
+        self.assertEqual(self.path.read_bytes(), before)
+
+        original["rules"].append(original["rules"][0].copy())
+        self.path.write_text(json.dumps(original), encoding="utf-8")
+        before = self.path.read_bytes()
+        self.assertEqual(self.cli("edit-rule", "r1", "--end", "07:30")[0], 2)
+        self.assertEqual(self.path.read_bytes(), before)

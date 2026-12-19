@@ -175,6 +175,37 @@ class AutomationPreferencesModel:
             config["rules"].append(replacement)
         self.store.save(config)
 
+    def edit_rule(self, id: str, *, profile_id: str | None = None,
+                  start: str | None = None, end: str | None = None) -> dict[str, object]:
+        """Edit fields of one existing rule while preserving its saved order/state."""
+        if profile_id is None and start is None and end is None:
+            raise ProfileError("at least one edit is required")
+        config = self._edit()
+        matches = [(idx, row) for idx, row in enumerate(config["rules"], 1) if row["id"] == id]
+        if len(matches) != 1:
+            raise ProfileError("rule id must match exactly one saved rule")
+        priority, row = matches[0]
+        target = row["profileID"] if profile_id is None else profile_id
+        if sum(item["id"] == target for item in config["profiles"]) != 1:
+            raise ProfileError("target id must match exactly one saved profile")
+
+        current = _rule(row).window
+        window = ScheduleWindow.from_text(
+            format_minute(current.start_minute) if start is None else start,
+            format_minute(current.end_minute) if end is None else end,
+        )
+        if window is None or not window.is_valid:
+            raise ProfileError("start and end must be valid and different times")
+
+        changed = target != row["profileID"] or current != window
+        if changed:
+            row["profileID"] = target
+            row["window"].update(startMinute=window.start_minute, endMinute=window.end_minute)
+            self.store.save(config)
+        return {"saved": True, "changed": changed, "priority": priority,
+                "enabled": row["enabled"], "rule_id": id, "profile_id": target,
+                "start": format_minute(window.start_minute), "end": format_minute(window.end_minute)}
+
     def enable_rule(self, id: str, enabled: bool) -> bool:
         config = self._edit()
         for row in config["rules"]:
