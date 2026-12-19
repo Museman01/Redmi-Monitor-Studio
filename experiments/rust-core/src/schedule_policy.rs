@@ -9,6 +9,7 @@
 use crate::saved_rule_day::Rule;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
+pub mod civil;
 
 // Compare identities only inside this process; this is not transport/session
 // authentication, and an intent must never be serialized or replayed on a link.
