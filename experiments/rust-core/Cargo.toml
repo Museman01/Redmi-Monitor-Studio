@@ -24,6 +24,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 [features]
 windows-agent-credential-source = []
 offline-agent-replay = []
+fixture-command-roundtrip = []
 windows-display-inventory = ["windows-sys/Win32_Devices_Display", "windows-sys/Win32_Graphics_Gdi"]
 windows-fixture-preview = [
     "windows-sys/Win32_Graphics_Gdi",
