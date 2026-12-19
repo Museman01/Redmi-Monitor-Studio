@@ -4,6 +4,9 @@
 use crate::agent_trusted_session::{AuthenticatedChannel, OrdinaryRequest, ProviderError};
 use std::io::{self, BufRead, BufReader, Read, Write};
 
+mod exact;
+pub use exact::{ClockDomain, ExactDeadlineChannel, ExactDeadlineClock, ExactDeadlineDriver, OperationBudget};
+
 const BUFFER_BYTES: usize = 4096;
 const MAX_ORDINARY_REQUEST_BYTES: usize = 256;
 
