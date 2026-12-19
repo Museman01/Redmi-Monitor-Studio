@@ -1,7 +1,7 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core'
-  import { formatReading, replayFixture, scenarios } from './fixturePreview'
-  import type { FixtureReport, Scenario } from './fixturePreview'
+  import { brightnessScenarios, formatReading, replayFixture, scenarios, simulateBrightness } from './fixturePreview'
+  import type { BrightnessReport, BrightnessScenario, FixtureReport, Scenario } from './fixturePreview'
 
   let { native }: { native: boolean } = $props()
   const names: Record<Scenario, string> = { normal: '正常', partial: '部分数据缺失', disconnected: '刷新中断开' }
@@ -18,6 +18,30 @@
     try { report = await replayFixture(invoke<FixtureReport>, scenario) }
     catch { error = true }
     finally { busy = false }
+  }
+  const brightnessNames: Record<BrightnessScenario, string> = {
+    'ack-only': '仅收到模拟回执',
+    'matching-readback': '独立模拟读回：一致',
+    'mismatched-readback': '独立模拟读回：不一致',
+  }
+  const brightnessStatus: Record<BrightnessReport['status'], string> = {
+    'awaiting-readback': '已收到回执，仍待读回',
+    confirmed: '独立读回已确认',
+    mismatched: '独立读回与请求不一致',
+  }
+  let brightnessScenario = $state<BrightnessScenario>('ack-only')
+  let brightnessReport = $state.raw<BrightnessReport | null>(null)
+  let brightnessBusy = $state(false)
+  let brightnessError = $state(false)
+
+  async function runBrightness() {
+    if (!native || brightnessBusy) return
+    brightnessBusy = true
+    brightnessReport = null
+    brightnessError = false
+    try { brightnessReport = await simulateBrightness(invoke<BrightnessReport>, brightnessScenario) }
+    catch { brightnessError = true }
+    finally { brightnessBusy = false }
   }
 </script>
 
@@ -64,4 +88,30 @@
       {/if}
     </section>
   {/each}
+{/if}
+
+{#if native}
+  <section class="panel" aria-labelledby="fixture-brightness-title">
+    <div class="panel-heading"><div><h2 id="fixture-brightness-title">虚构背光演练</h2></div></div>
+    <p class="hint">回执只表示模拟请求被接受。当前值来自独立的模拟观测，不会用请求值替代，也不会控制显示器。</p>
+    <div class="control-row">
+      <label for="fixture-brightness-scenario">演练场景</label>
+      <select id="fixture-brightness-scenario" bind:value={brightnessScenario} disabled={brightnessBusy}
+        onchange={() => { brightnessReport = null; brightnessError = false }}>
+        {#each brightnessScenarios as name}
+          <option value={name}>{brightnessNames[name]}</option>
+        {/each}
+      </select>
+    </div>
+    <button type="button" onclick={runBrightness} disabled={brightnessBusy}>运行模拟</button>
+    {#if brightnessBusy}<p role="status">正在演练…</p>{/if}
+    {#if brightnessError}<p class="error" role="alert">无法完成此虚构背光演练。</p>{/if}
+    {#if brightnessReport}
+      <p role="status">{brightnessStatus[brightnessReport.status]}</p>
+      <div class="control-row"><span>模拟初始值</span><span>{brightnessReport.baseline}</span></div>
+      <div class="control-row"><span>模拟请求值</span><span>{brightnessReport.requested}</span></div>
+      <div class="control-row"><span>回执后观测值</span><span>{brightnessReport.afterAck ?? '未知'}</span></div>
+      <div class="control-row"><span>模拟当前观测值</span><span>{brightnessReport.current ?? '未知'}</span></div>
+    {/if}
+  </section>
 {/if}

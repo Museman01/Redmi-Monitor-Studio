@@ -1,4 +1,8 @@
-//! Read-only projection of the core's embedded fictional scenarios for the desktop panel.
+//! Read-only projection of the core's embedded fictional scenarios and drill.
+use redmi_wire_core::{
+    fixture_command_roundtrip::{self as roundtrip, Outcome, Scenario},
+    offline_control::{Intent, Progress},
+};
 use redmi_wire_core::{
     display_catalog::{Observation, State},
     fixture_session::{FixtureFrame, FixtureScenario, Projection},
@@ -86,6 +90,32 @@ pub fn replay(name: &str) -> Result<Value, String> {
     Ok(json!({ "fixtureOnly": true, "scenario": name, "frames": frames }))
 }
 
+pub fn brightness(name: &str) -> Result<Value, String> {
+    let scenario = match name {
+        "ack-only" => Scenario::AckOnly,
+        "matching-readback" => Scenario::Confirmed,
+        "mismatched-readback" => Scenario::MismatchedValue,
+        _ => return Err("不支持的虚构背光场景".into()),
+    };
+    let report = roundtrip::run(scenario).map_err(|_| "虚构背光演练失败")?;
+    let status = match report.outcome {
+        Outcome::Ack(Progress::AwaitingObservation) => "awaiting-readback",
+        Outcome::Readback(Progress::Confirmed(Intent::Backlight(_))) => "confirmed",
+        Outcome::Readback(Progress::Mismatch(Intent::Backlight(_))) => "mismatched",
+        _ => return Err("虚构背光演练结果异常".into()),
+    };
+    // Project only the displayed observations, never the prepared command bytes.
+    Ok(json!({
+        "fixtureOnly": true,
+        "scenario": name,
+        "baseline": report.baseline,
+        "requested": report.requested,
+        "afterAck": report.observed_after_ack,
+        "current": report.final_observed,
+        "status": status,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,6 +160,32 @@ mod tests {
         assert_eq!(frame["retiredResult"], "obsolete");
         assert_eq!(frame["current"], Value::Null);
         assert_eq!(frame["tray"], json!({ "status": "connection-prompt", "action": "Reconnect" }));
+    }
+
+    #[test]
+    fn brightness_roundtrip_keeps_ack_and_independent_readback_separate() {
+        for (scenario, current, status) in [
+            ("ack-only", 26, "awaiting-readback"),
+            ("matching-readback", 48, "confirmed"),
+            ("mismatched-readback", 39, "mismatched"),
+        ] {
+            assert_eq!(brightness(scenario).unwrap(), json!({
+                "fixtureOnly": true,
+                "scenario": scenario,
+                "baseline": 26,
+                "requested": 48,
+                "afterAck": 26,
+                "current": current,
+                "status": status,
+            }));
+        }
+    }
+
+    #[test]
+    fn brightness_rejects_raw_controls_and_unknown_choices() {
+        for name in ["", "ACK-ONLY", "ack-only ", "backlight.set", "48", "fixture.json"] {
+            assert!(brightness(name).is_err(), "accepted {name:?}");
+        }
     }
 
     #[test]

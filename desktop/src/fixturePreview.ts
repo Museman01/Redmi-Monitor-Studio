@@ -47,3 +47,33 @@ export function formatReading(reading: Reading<string | number | boolean>): stri
   const status = statuses[reading.status]
   return reading.value === null ? status : `${String(reading.value)}（${status}）`
 }
+
+export const brightnessScenarios = ['ack-only', 'matching-readback', 'mismatched-readback'] as const
+export type BrightnessScenario = typeof brightnessScenarios[number]
+
+const brightnessStatuses = ['awaiting-readback', 'confirmed', 'mismatched'] as const
+type BrightnessStatus = typeof brightnessStatuses[number]
+export type BrightnessReport = {
+  fixtureOnly: true
+  scenario: BrightnessScenario
+  baseline: number
+  requested: number
+  afterAck: number | null
+  current: number | null
+  status: BrightnessStatus
+}
+type InvokeBrightness = (
+  command: 'preview_fixture_brightness',
+  args: { scenario: BrightnessScenario },
+) => Promise<BrightnessReport>
+
+export async function simulateBrightness(
+  invoke: InvokeBrightness, name: BrightnessScenario,
+): Promise<BrightnessReport> {
+  if (!brightnessScenarios.includes(name)) throw new Error('不支持的虚构背光场景')
+  const result = await invoke('preview_fixture_brightness', { scenario: name })
+  if (result?.fixtureOnly !== true || result.scenario !== name || !brightnessStatuses.includes(result.status)) {
+    throw new Error('虚构背光结果不一致')
+  }
+  return result
+}

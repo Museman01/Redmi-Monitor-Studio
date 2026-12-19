@@ -36,6 +36,7 @@ pub struct Report {
     /// Prepared bytes for inspection only. They are never sent or evaluated as code.
     pub prepared: Option<Vec<u8>>,
     pub baseline: u8,
+    pub requested: u8,
     /// Only recorded after a correlated accepted ACK, before any readback.
     pub observed_after_ack: Option<u8>,
     /// The D11 projection, not a claim about a real device.
@@ -110,6 +111,7 @@ pub fn run(scenario: Scenario) -> Result<Report, DrillError> {
     let mut report = Report {
         prepared: None,
         baseline: BASELINE,
+        requested: value,
         observed_after_ack: None,
         final_observed: None,
         outcome: Outcome::WrongAckId,
