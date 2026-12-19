@@ -390,6 +390,7 @@ fn project(data: &DashboardRead, (revision, generation, selected_id): (u64, u64,
     worker::ReadSnapshot {
         revision, generation, selected_id, backlight: basic.backlight, volume: basic.volume,
         volume_max: basic.volume_max, muted: basic.muted, active_input: data.active_input,
+        sound_effects: worker::SoundEffects::NotRead,
         signal_hdr: match data.signal_hdr { Card::Observed(value) => Some(value), _ => None },
     }
 }

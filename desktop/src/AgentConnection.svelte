@@ -1,6 +1,7 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core'
   import { onDestroy } from 'svelte'
+  import { decodeSoundEffects, type SoundEffects } from './agentSoundEffects'
   import AgentControlReplay from './AgentControlReplay.svelte'
 
   import { acceptsAgentSelectionStatus, parseAgentSelectionStatus,
@@ -14,7 +15,7 @@
   type ActiveInput = keyof typeof inputs
   type AgentObservation = {
     backlight: number | null; volume: number | null; volumeMax: number | null
-    muted: boolean | null; signalHdr: boolean | null; activeInput: ActiveInput | null
+    muted: boolean | null; signalHdr: boolean | null; activeInput: ActiveInput | null; soundEffects: SoundEffects
   }
   let observation = $state<AgentObservation | null>(null)
   type PictureLevels = { brightness: number | null; contrast: number | null; saturation: number | null; sharpness: number | null }
@@ -69,11 +70,13 @@
   function decodeRead(raw: unknown, expected: AgentSelectionStatus): AgentObservation | null {
     if (!raw || typeof raw !== 'object') return null
     const v = raw as Record<string, unknown>
+    const soundEffects = decodeSoundEffects(v.soundEffects)
+    if (!soundEffects) return null
     if (v.revision !== expected.revision || v.generation !== expected.generation || v.selectedId !== expected.selectedId
       || !readNumber(v.backlight, 1) || !readNumber(v.volume, 0) || !readNumber(v.volumeMax, 1)
       || !readBool(v.muted) || !readBool(v.signalHdr) || !isActiveInput(v.activeInput)
       || (v.volume !== null && v.volumeMax !== null && v.volume > v.volumeMax)) return null
-    return {backlight: v.backlight, volume: v.volume, volumeMax: v.volumeMax, muted: v.muted, signalHdr: v.signalHdr, activeInput: v.activeInput}
+    return {backlight: v.backlight, volume: v.volume, volumeMax: v.volumeMax, muted: v.muted, signalHdr: v.signalHdr, activeInput: v.activeInput, soundEffects}
   }
   function decodePicture(raw: unknown, expected: AgentSelectionStatus): PictureLevels | null {
     if (!raw || typeof raw !== 'object') return null
@@ -165,6 +168,17 @@
       <div class="control-row"><span>静音</span><output>{switchLabel(observation.muted)}</output></div>
       <div class="control-row"><span>当前输入</span><output>{observation.activeInput === null ? '未知' : inputs[observation.activeInput]}</output></div>
       <div class="control-row"><span>信号 HDR</span><output>{switchLabel(observation.signalHdr)}</output></div>
+      {#if observation.soundEffects.status === 'observed'}
+        <details class="extra">
+          <summary>音效参数</summary>
+          <div class="control-row"><span>音效模式编号</span><output>{observation.soundEffects.modeId ?? '未知'}</output></div>
+          <div class="control-row"><span>音频输出编号</span><output>{observation.soundEffects.outputId ?? '未知'}</output></div>
+          <div class="control-row"><span>环绕 / 对白增强 / 低音增强</span><output>{observation.soundEffects.dap.map(value => value ?? '未知').join(' / ')}</output></div>
+          <div class="control-row"><span>五段均衡器（低频到高频）</span><output>{observation.soundEffects.eq.map(value => value ?? '未知').join(' / ')}</output></div>
+        </details>
+      {:else if observation.soundEffects.status !== 'not_read'}
+        <p class="hint">{observation.soundEffects.status === 'unsupported' ? 'Agent 未声明支持音效读取。' : '本次未取得有效的音效参数。'}</p>
+      {/if}
     {/if}
     {#if picture}
       <p class="hint">图像亮度与背光是不同的设置。未返回的参数显示为未知。</p>

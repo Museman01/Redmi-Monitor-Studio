@@ -209,6 +209,12 @@ pub fn parse_sound_effect(bytes: &[u8]) -> Result<SoundEffectBody, BodyError> {
 }
 
 impl SoundEffectBody {
+    /// IDs are decimal tokens, not floats or captions; the desktop must not
+    /// round an unrecognized value or guess a corresponding mode.
+    pub(crate) fn desktop_values(&self) -> (&str, &str, [Option<i64>; 3], [Option<i64>; 5]) {
+        (self.sound_mode.as_str(), self.audio_output_device.as_str(), self.dap, self.eq)
+    }
+
     pub fn observations(&self) -> Observations {
         let mut values = Observations::from([
             ("sound_mode".into(), Observation::OpenInteger(self.sound_mode.clone())),

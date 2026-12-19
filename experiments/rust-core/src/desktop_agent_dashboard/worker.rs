@@ -23,6 +23,38 @@ pub struct ReadSnapshot {
     pub muted: Option<bool>,
     pub signal_hdr: Option<bool>,
     pub active_input: Option<ActiveInput>,
+    pub sound_effects: SoundEffects,
+
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum SoundEffects {
+    NotRead,
+    Unsupported,
+    Rejected,
+    Malformed,
+    Observed {
+        mode_id: Option<String>,
+        output_id: Option<String>,
+        dap: [Option<i64>; 3],
+        eq: [Option<i64>; 5],
+    },
+}
+
+impl SoundEffects {
+    pub(crate) fn from_card(card: &Card<crate::agent_audio::SoundEffectBody>) -> Self {
+        match card {
+            Card::Unsupported => Self::Unsupported,
+            Card::Rejected => Self::Rejected,
+            Card::Malformed => Self::Malformed,
+            Card::Observed(body) => {
+                let (mode, output, dap, eq) = body.desktop_values();
+                let bound = |id: &str| (id.len() <= 64).then(|| id.to_owned());
+                Self::Observed { mode_id: bound(mode), output_id: bound(output), dap, eq }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -147,13 +179,14 @@ where D: ExactDeadlineDriver, C: FnMut() -> u64, S: ScopedCredentialSource,
         let active = self.active.as_ref().ok_or(Error::ProviderUnavailable)?;
         let result = owner.refresh_with_source(active, &mut self.dashboard);
         self.retire_if_obsolete(owner);
-        let DashboardRead { basic, signal_hdr, active_input, .. } = result?;
+        let DashboardRead { basic, signal_hdr, active_input, sound_effect, .. } = result?;
         if exact(&owner.status()?, revision, generation, Phase::ProviderVerified)? != selected_id
             || !self.active.as_ref().is_some_and(|active| owner.is_current(active)) {
             return Err(Error::StaleGeneration);
         }
         Ok(ReadSnapshot { revision, generation, selected_id, backlight: basic.backlight,
             volume: basic.volume, volume_max: basic.volume_max, muted: basic.muted, active_input,
+            sound_effects: SoundEffects::from_card(&sound_effect),
             signal_hdr: match signal_hdr { Card::Observed(value) => Some(value), _ => None } })
     }
 
