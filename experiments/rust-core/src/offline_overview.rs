@@ -57,6 +57,8 @@ impl SourceSample {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Picture {
+    /// Canonical decoded global settings mirror, not Agent.state.
+    pub backlight_mirror: Option<u8>,
     /// Normalized UI scene ID, not a raw MTK ID.
     pub mode: Option<i32>,
     pub contrast: Option<u8>,
@@ -80,7 +82,7 @@ pub struct OverviewFixture {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Evidence {
-    FixtureDeviceState, FixtureSourcePair, FixtureSettings, FixtureSignal, FixtureModeInference,
+    FixtureDeviceState, FixtureSourcePair, FixtureSettings, FixtureBacklightMirror, FixtureSignal, FixtureModeInference,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +94,8 @@ pub enum Reading<T> {
     /// An observation was usable but cannot be attributed to a stable active source.
     SourceUnconfirmed,
     Observed { value: T, evidence: Evidence },
+    /// A display-only value; not evidence of current device state.
+    Hint { value: T, evidence: Evidence },
 }
 
 impl<T: Copy> Reading<T> {
@@ -99,10 +103,18 @@ impl<T: Copy> Reading<T> {
         match self { Self::Observed { value, .. } => Some(value), _ => None }
     }
 
+    pub fn display_value(self) -> Option<T> {
+        match self { Self::Hint { value, .. } => Some(value), _ => self.value() }
+    }
+
     fn map<U>(self, f: impl FnOnce(T) -> Option<U>) -> Reading<U> {
         match self {
             Self::Observed { value, evidence } => match f(value) {
                 Some(value) => Reading::Observed { value, evidence },
+                None => Reading::Unknown,
+            },
+            Self::Hint { value, evidence } => match f(value) {
+                Some(value) => Reading::Hint { value, evidence },
                 None => Reading::Unknown,
             },
             Self::Unknown => Reading::Unknown,
@@ -134,6 +146,8 @@ pub enum MirrorStatus { Match, Mismatch }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BrightnessVolume {
     pub backlight: Reading<u8>,
+    pub state_backlight: Reading<u8>,
+    pub settings_backlight: Reading<u8>,
     pub xiaomi_backlight: Reading<u8>,
     pub mirror_status: Reading<MirrorStatus>,
     /// Native volume steps and bound, not a computed percent.
@@ -206,6 +220,16 @@ fn project(batch: OverviewFixture) -> OverviewReport {
         pair => pair.map(|p| p.0),
     };
     let stable = active.value().is_some();
+    let last_external = pair.map(|p| p.1);
+    // A matching connector without a desktop discriminator is sufficient
+    // to display a settings mirror as a hint, never as active-state proof.
+    let settings_backlight = reading(batch.picture, batch.capabilities.settings, FixtureBacklightMirror)
+        .map(|p| bounded(p.backlight_mirror, 1, 100))
+        .anchored(stable || last_external.value().is_some());
+    let settings_backlight = match settings_backlight {
+        Reading::Observed { value, evidence } => Reading::Hint { value, evidence },
+        other => other,
+    };
     let picture = reading(batch.picture, batch.capabilities.settings, FixtureSettings).anchored(stable);
     let signal_hdr = reading(batch.signal_hdr, batch.capabilities.video_signal, FixtureSignal).anchored(stable);
     let mode = picture.map(|p| p.mode);
@@ -217,10 +241,16 @@ fn project(batch: OverviewFixture) -> OverviewReport {
     let basic = reading(batch.device_state, Fact::Unknown, FixtureDeviceState);
     let state_backlight = |b: BasicAudio| bounded(b.state_backlight, 1, 100);
     let xiaomi_backlight = |b: BasicAudio| bounded(b.xiaomi_backlight, 1, 100);
+    let canonical_state = basic.map(|b| bounded(b.backlight, 1, 100));
+    let backlight = if canonical_state.value().is_some() || settings_backlight.display_value().is_none() {
+        canonical_state
+    } else { settings_backlight };
     OverviewReport {
         capabilities: batch.capabilities,
         brightness_volume: BrightnessVolume {
-            backlight: basic.map(|b| bounded(b.backlight, 1, 100)),
+            backlight,
+            state_backlight: basic.map(state_backlight),
+            settings_backlight,
             xiaomi_backlight: basic.map(xiaomi_backlight),
             mirror_status: basic.map(|b| Some(if state_backlight(b)? == xiaomi_backlight(b)? {
                 MirrorStatus::Match
@@ -243,7 +273,7 @@ fn project(batch: OverviewFixture) -> OverviewReport {
             dynamic_definition: picture.map(|p| bounded(p.dynamic_definition, 0, 3)),
             response_time: picture.map(|p| bounded(p.response_time, 1, 3)),
         },
-        input_source: InputSource { active, last_external: pair.map(|p| p.1) },
+        input_source: InputSource { active, last_external },
     }
 }
 
