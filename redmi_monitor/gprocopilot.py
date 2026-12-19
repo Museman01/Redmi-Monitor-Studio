@@ -95,11 +95,14 @@ class DeviceState:
     muted: bool | None = None
     backlight: int | None = None
     desktop_active: bool | None = None
+    volume_max: int | None = None
+    xiaomi_backlight: int | None = None
 
     @classmethod
     def parse(cls, body: dict[str, Any]) -> DeviceState:
         return cls(_integer(body.get("volume")), _boolean(body.get("muted")),
-                   _integer(body.get("backlight")), _boolean(body.get("desktopActive")))
+                   _integer(body.get("backlight")), _boolean(body.get("desktopActive")),
+                   _integer(body.get("max")), _integer(body.get("xiaomi_backlight")))
 
 
 @dataclass(frozen=True)

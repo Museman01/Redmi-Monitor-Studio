@@ -536,3 +536,44 @@ class LiveReadStackTests(unittest.TestCase):
                 self.assertEqual(evidence["fields"][0]["observed"], expected_raw)
         self.assertEqual([cmd for kind, cmd, _ in peers[0].frames if kind == "req"],
                          ["setting.getBatch"] * 6)
+    def test_supplemental_state_diagnostics_do_not_replace_canonical_values_or_evidence(self):
+        from datetime import datetime, timezone
+        from redmi_monitor.gpro_demo import _STATE
+        from redmi_monitor.gpro_live_read import display_observation, reply_view
+        from redmi_monitor.gpro_read_evidence import Scope, from_reply
+
+        peers = []
+        bridge = self.bridge(**{A: self.peer_factory(peers, caps={"jniExec": False})})
+        bridge.connect(A, 39876, PAIR)
+        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
+        for state_fields, expected, canonical in (
+            ({"max": 15, "volume": 7, "backlight": 25, "xiaomi_backlight": 28},
+             {"volume_max": 15, "xiaomi_backlight": 28, "backlight_mirror_status": "mismatch"}, 25),
+            ({"max": 15, "volume": 7, "backlight": 25, "xiaomi_backlight": 25},
+             {"volume_max": 15, "xiaomi_backlight": 25, "backlight_mirror_status": "match"}, 25),
+            ({"max": True, "volume": 7, "backlight": -1, "xiaomi_backlight": 31},
+             {"xiaomi_backlight": 31, "backlight_mirror_status": "unknown"}, 31),
+            ({"max": 6, "volume": 7, "backlight": -1, "xiaomi_backlight": "31"}, {}, 31),
+        ):
+            with self.subTest(fields=state_fields), patch("redmi_monitor.gpro_demo._STATE", {
+                **_STATE, **state_fields,
+            }):
+                stamp = bridge.request("overview")
+                reply = self.reply(bridge)
+                values = reply_view(reply)[2]
+                fields = {"volume_max", "xiaomi_backlight", "backlight_mirror_status"}
+                self.assertEqual({k: v for k, v in values.items() if k in fields}, expected)
+                self.assertEqual((values["backlight"], values["volume"]), (canonical, 7))
+                evidence = from_reply(reply, Scope.OVERVIEW, current_revision=stamp,
+                                      observed_at=datetime.now(timezone.utc)).to_dict()
+                self.assertFalse(fields.intersection(row["field"] for row in evidence["fields"]))
+        with patch("redmi_monitor.gpro_demo._STATE", {**_STATE, "volume": 7, "max": 15}):
+            bridge.request("audio")
+            values = reply_view(self.reply(bridge))[2]
+            self.assertEqual(values["volume_max"], 15)
+            self.assertNotIn("backlight_mirror_status", values)
+        self.assertIn("非音量百分比", display_observation("volume_max", 15)[0])
+        self.assertEqual(display_observation("backlight_mirror_status", "unknown")[1], "未能比对")
+        self.assertIn("非实测亮度", display_observation("backlight_mirror_status", "mismatch")[0])
+        self.assertEqual([cmd for kind, cmd, _ in peers[0].frames if kind == "req"],
+                         ["setting.getBatch", "state", "setting.getBatch"] * 4 + ["state"])

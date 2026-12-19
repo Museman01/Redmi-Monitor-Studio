@@ -16,10 +16,10 @@ _PAGE_SCOPES = {
     "light": RefreshScope.LIGHT,
 }
 _FIELDS = {
-    "overview": ("input_source", "signal_is_hdr", "backlight", "volume", "muted", "picture_mode"),
+    "overview": ("input_source", "signal_is_hdr", "backlight", "volume", "volume_max", "muted", "picture_mode"),
     "picture": ("picture_mode", "signal_is_hdr", "backlight", "brightness", "contrast", "saturation",
                 "color_temp", "hdr_tone_mapping", "local_dimming", "usb_c_type", "usb_power_supply"),
-    "audio": ("volume", "muted", "sound_mode", "audio_output_device", "dap_surround",
+    "audio": ("volume", "volume_max", "muted", "sound_mode", "audio_output_device", "dap_surround",
               "dap_dialogue_enhance", "dap_bass_enhance",
               "eq_band120", "eq_band500", "eq_band1500", "eq_band4500", "eq_band10000"),
     # GAME refresh does not re-read response_time; only present observed game
@@ -94,6 +94,16 @@ def project_page(
                             if type(observed := getattr(result.snapshot, field)) is int and 0 <= observed <= upper)
     values = {field: value for field in fields
               if (value := getattr(result.snapshot, field)) is not None}
+    if resolved == "overview":
+        primary = result.snapshot.state_backlight
+        mirror = result.snapshot.xiaomi_backlight
+        if mirror is not None:
+            values["xiaomi_backlight"] = mirror
+        if primary is not None or mirror is not None:
+            # Compare the pair from one Agent.state reply, never a picture
+            # value from another request or a retained/canonical fallback.
+            values["backlight_mirror_status"] = ("unknown" if None in (primary, mirror)
+                                                 else "match" if primary == mirror else "mismatch")
     if source_scope and desktop is True:
         values = {"is_desktop_source": True, **values}
     elif source_scope and desktop is None and result.snapshot.input_source is not None:
