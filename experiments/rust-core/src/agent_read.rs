@@ -309,6 +309,13 @@ impl FixtureSession {
 }
 
 pub(crate) fn reply(wire: &[u8], expected_id: i64) -> Result<Option<Box<RawValue>>, ReadError> {
+    reply_with_shape(wire, expected_id).map(|reply| reply.map(|(body, _)| body))
+}
+
+/// Carry explicit object shape alongside the legacy normalized business body.
+pub(crate) fn reply_with_shape(
+    wire: &[u8], expected_id: i64,
+) -> Result<Option<(Box<RawValue>, bool)>, ReadError> {
     let frame = line(wire)?;
     let kind = string(frame.get("t")).ok_or(ReadError::Malformed)?;
     // Events are ignored by this synchronous boundary and never satisfy a request.
@@ -321,10 +328,10 @@ pub(crate) fn reply(wire: &[u8], expected_id: i64) -> Result<Option<Box<RawValue
     };
     if id != expected_id { return Ok(None); }
     if !ok { return Err(ReadError::Rejected); }
-    let Some(raw) = frame.get("b") else { return Ok(Some(empty_body())); };
-    let Some(body) = object(raw) else { return Ok(Some(empty_body())); };
+    let Some(raw) = frame.get("b") else { return Ok(Some((empty_body(), false))); };
+    let Some(body) = object(raw) else { return Ok(Some((empty_body(), false))); };
     if body.get("transact").is_some_and(|v| matches!(v.get(), "false" | "0" | "-0")) {
         return Err(ReadError::NotExecuted);
     }
-    Ok(Some((*raw).to_owned()))
+    Ok(Some(((*raw).to_owned(), true)))
 }

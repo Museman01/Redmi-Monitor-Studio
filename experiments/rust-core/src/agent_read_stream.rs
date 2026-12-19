@@ -9,7 +9,7 @@
 //! the limit excludes LF and an optional CR and is independent of read sizes.
 //! Partial EOF is rejected, not treated as an implicit final newline.
 
-use crate::agent_read::{reply, ReadError, MAX_LINE};
+use crate::agent_read::{reply_with_shape, ReadError, MAX_LINE};
 use serde_json::value::RawValue;
 use std::io::{self, BufRead};
 
@@ -61,8 +61,16 @@ impl<R: BufRead> ReplyStream<R> {
     /// malformed input and I/O failures terminally close the decoder: it
     /// never scans ahead for a newline to recover from a bad frame.
     pub fn next_reply(&mut self, expected_id: i64) -> Result<ReplyFrame, StreamReadError> {
+        self.next_reply_with_shape(expected_id).map(|(frame, _)| frame)
+    }
+
+    /// The flag is meaningful only for a matched frame. It records whether
+    /// the peer actually sent an object instead of the legacy empty fallback.
+    pub(crate) fn next_reply_with_shape(
+        &mut self, expected_id: i64,
+    ) -> Result<(ReplyFrame, bool), StreamReadError> {
         match self.state {
-            State::Ended => return Ok(ReplyFrame::End),
+            State::Ended => return Ok((ReplyFrame::End, false)),
             State::Failed => return Err(StreamReadError::Closed),
             State::Ready => {}
         }
@@ -71,18 +79,18 @@ impl<R: BufRead> ReplyStream<R> {
         }
         let result = self.next_line().and_then(|has_line| {
             if !has_line {
-                return Ok(ReplyFrame::End);
+                return Ok((ReplyFrame::End, false));
             }
-            match reply(&self.frame, expected_id) {
-                Ok(Some(body)) => Ok(ReplyFrame::Matched(body)),
-                Ok(None) => Ok(ReplyFrame::Unmatched),
+            match reply_with_shape(&self.frame, expected_id) {
+                Ok(Some((body, supplied_object))) => Ok((ReplyFrame::Matched(body), supplied_object)),
+                Ok(None) => Ok((ReplyFrame::Unmatched, false)),
                 Err(error) => Err(StreamReadError::Envelope(error)),
             }
         });
         self.frame.clear();
         match &result {
-            Ok(ReplyFrame::End) => self.state = State::Ended,
-            Ok(ReplyFrame::Unmatched | ReplyFrame::Matched(_))
+            Ok((ReplyFrame::End, _)) => self.state = State::Ended,
+            Ok((ReplyFrame::Unmatched | ReplyFrame::Matched(_), _))
             | Err(StreamReadError::Envelope(ReadError::Rejected | ReadError::NotExecuted)) => {}
             Err(_) => self.state = State::Failed,
         }
