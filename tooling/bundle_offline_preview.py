@@ -50,10 +50,11 @@ def assemble(*, verified: Path, readme: Path, commit: str, tree: str) -> tuple[b
     readme_bytes = _read(readme, 128 * 1024)
     readme_bytes.decode("utf-8")
     installer = _read(Path(__file__).with_name("install_offline_preview.py"), 128 * 1024)
+    if recorded.get("installer_sha256") != sha256(installer).hexdigest():
+        raise ValueError("installer does not match the verified source snapshot")
     for key, value in (("source_commit", commit), ("source_tree", tree)):
-        if key in recorded and recorded[key] != value:
-            raise ValueError("supplied Git IDs conflict with the evidence")
-        recorded[key] = value
+        if recorded.get("source_snapshot_verified") is not True or recorded.get(key) != value:
+            raise ValueError("source-verified evidence must match the requested Git IDs")
     # Only attest to the offline verification performed by the input tool.
     for key in ("physical_display_verified", "native_windows_verified", "rust_port"):
         if key in recorded and recorded[key] is not False:

@@ -221,7 +221,13 @@ It does not capture new events or change the selected log.
 
 To assemble a repeatable distribution ZIP from an already verified build,
 retain the wheel and capture the verifier's JSON output as
-`build-evidence.json` in the same directory. Run from the exact source checkout:
+`build-evidence.json` in the same directory. Run the verifier with
+`--source-manifest FILE` pointing to a trusted Git manifest obtained for the
+chosen commit (commit ID, tree ID, and the Git blob ID for each build input).
+The manifest contains JSON keys `commit`, `tree`, and `blobs` (path-to-blob-ID
+mapping for `redmi_monitor/**/*.py`, `pyproject.toml`,
+`tooling/install_offline_preview.py` and `third_party/gprocopilot/LICENSE`). This checks the actual snapshot bytes before building; it does not
+authenticate the manifest. Then assemble from the exact checkout:
 
 ```sh
 python tooling/bundle_offline_preview.py --verified-dir VERIFIED_DIR \
@@ -230,7 +236,8 @@ python tooling/bundle_offline_preview.py --verified-dir VERIFIED_DIR \
 ```
 
 Use the first seven characters of the commit in the output filename. This
-checks the retained wheel against the locally produced evidence and assembles
+requires source-verified evidence for those exact Git IDs, checks the retained
+wheel against that evidence and assembles
 the same five members in fixed order with fixed metadata. The same bytes
 and compressor version produce the same archive. It never overwrites a ZIP,
 and requires an output filesystem that supports hard links. It does not build,

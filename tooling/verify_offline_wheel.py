@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 import base64
 import csv
-from hashlib import sha256
+from hashlib import sha1, sha256
 from io import StringIO
 import json
 from pathlib import Path, PurePosixPath
@@ -25,7 +25,8 @@ import zlib
 
 EPOCH = "1797619200"
 LICENSE = "third_party/gprocopilot/LICENSE"
-PROJECT_FILES = frozenset({"pyproject.toml", LICENSE})
+INSTALLER = "tooling/install_offline_preview.py"
+PROJECT_FILES = frozenset({"pyproject.toml", LICENSE, INSTALLER})
 SCRIPT_CHECK = """
 from contextlib import redirect_stdout
 from importlib import import_module, metadata
@@ -435,9 +436,36 @@ def retain_verified_wheel(directory: Path, filename: str, binary: bytes) -> None
             temp.unlink(missing_ok=True)
 
 
-def run(source: Path, expected: str | None = None,
-        retain_dir: Path | None = None) -> dict[str, object]:
+def verify_source_files(source_files: dict[str, bytes], manifest: Path) -> dict[str, object]:
+    """Verify the builder's actual input bytes against an independently obtained Git manifest."""
+    if manifest.is_symlink() or not manifest.is_file():
+        raise ValueError("source manifest must be a regular local file")
+    with manifest.open("rb") as handle:
+        blob = handle.read(256 * 1024 + 1)
+    if len(blob) > 256 * 1024:
+        raise ValueError("source manifest exceeds 256 KiB")
+    doc = json.loads(blob)
+    if not isinstance(doc, dict) or set(doc) != {"commit", "tree", "blobs"}:
+        raise ValueError("source manifest does not match the expected shape")
+    def oid(value: object) -> bool:
+        return type(value) is str and re.fullmatch(r"[0-9a-f]{40}", value) is not None
+    if not oid(doc["commit"]) or not oid(doc["tree"]):
+        raise ValueError("source manifest is missing exact Git IDs")
+    hashes = doc["blobs"]
+    if not isinstance(hashes, dict) or set(hashes) != set(source_files):
+        raise ValueError("source manifest must cover exactly the snapshot inputs")
+    for name, data in source_files.items():
+        digest = sha1(b"blob " + str(len(data)).encode("ascii") + bytes([0]) + data,
+                      usedforsecurity=False).hexdigest()
+        if not oid(hashes[name]) or hashes[name] != digest:
+            raise ValueError(f"source file does not match the manifest: {name}")
+    return {"source_commit": doc["commit"], "source_tree": doc["tree"], "source_snapshot_verified": True}
+
+
+def run(source: Path, expected: str | None = None, retain_dir: Path | None = None,
+        source_manifest: Path | None = None) -> dict[str, object]:
     source_files = snapshot(source)
+    provenance = verify_source_files(source_files, source_manifest) if source_manifest is not None else {}
     expected_modules = frozenset(name for name in source_files if name.startswith("redmi_monitor/"))
     with TemporaryDirectory(prefix="gpro-private-wheel-") as temp:
         root = Path(temp).resolve()
@@ -467,7 +495,8 @@ def run(source: Path, expected: str | None = None,
         return {
             "retained": retain_dir is not None, "epoch": int(EPOCH), "wheel": first.name, "sha256": digest,
             "byte_identical": True, "record_verified": True,
-            **info, **import_evidence,
+            **info, **import_evidence, **provenance,
+            "installer_sha256": sha256(source_files[INSTALLER]).hexdigest(),
             "toolchain": {**toolchain, "python": sys.version.split()[0], "zlib": zlib.ZLIB_RUNTIME_VERSION},
         }
 
@@ -478,11 +507,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--expect-sha256", type=str)
     parser.add_argument("--retain-dir", type=Path,
                         help="retain the verified wheel in an existing local directory; never overwrite")
+    parser.add_argument("--source-manifest", type=Path, help="independently obtained Git inputs manifest")
     args = parser.parse_args(argv)
     if args.expect_sha256 is not None and not re.fullmatch("[0-9a-f]{64}", args.expect_sha256):
         parser.error("--expect-sha256 must be 64 lowercase hexadecimal characters")
     try:
-        print(json.dumps(run(args.source, args.expect_sha256, args.retain_dir), indent=2, sort_keys=True))
+        print(json.dumps(run(args.source, args.expect_sha256, args.retain_dir, args.source_manifest), indent=2, sort_keys=True))
     except (OSError, RuntimeError, ValueError) as exc:
         print(f"offline verification failed: {exc}", file=sys.stderr)
         return 1

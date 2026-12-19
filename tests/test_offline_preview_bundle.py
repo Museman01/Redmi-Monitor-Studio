@@ -1,4 +1,4 @@
-from hashlib import sha256
+from hashlib import sha1, sha256
 import json
 from pathlib import Path
 import subprocess
@@ -8,6 +8,8 @@ from unittest import TestCase
 from zipfile import ZipFile
 
 from tooling import bundle_offline_preview as bundler
+from tooling.verify_offline_wheel import verify_source_files
+from tooling import install_offline_preview
 
 
 class OfflineBundleTests(TestCase):
@@ -22,6 +24,8 @@ class OfflineBundleTests(TestCase):
         self.evidence = self.root / "build-evidence.json"
         self.doc = {"wheel": self.wheel.name, "sha256": sha256(self.wheel.read_bytes()).hexdigest(),
                     "record_verified": True, "byte_identical": True,
+                    "source_commit": "1" * 40, "source_tree": "2" * 40, "source_snapshot_verified": True,
+                    "installer_sha256": sha256(Path(install_offline_preview.__file__).read_bytes()).hexdigest(),
                     "installed_offline_check": {"ok": True, "simulation_only": True}}
         self.evidence.write_text(json.dumps(self.doc), encoding="ascii")
         self.dest = self.root / ("gprocopilot-python-preview-" + "1" * 7 + ".zip")
@@ -55,7 +59,22 @@ class OfflineBundleTests(TestCase):
     def test_conflicting_evidence_and_tampered_wheel_never_create_zip(self):
         for bad in ({"source_commit": "3" * 40}, {"sha256": "0" * 64},
                     {"record_verified": False}, {"native_windows_verified": True},
+                    {"source_snapshot_verified": False}, {"source_tree": None}, {"installer_sha256": "0" * 64},
                     {"wheel": "../" + self.wheel.name}):
             self.evidence.write_text(json.dumps({**self.doc, **bad}), encoding="ascii")
             self.assertEqual(subprocess.run(self.command(), capture_output=True).returncode, 2)
             self.assertFalse(self.dest.exists())
+
+    def test_verifier_binds_metadata_to_all_snapshot_input_bytes(self):
+        manifest = self.root / "source-manifest.json"
+        local = {"redmi_monitor/__init__.py": b"print('hello')"}
+        data = next(iter(local.values()))
+        oid = sha1(b"blob " + str(len(data)).encode() + bytes([0]) + data, usedforsecurity=False).hexdigest()
+        doc = {"commit": "1" * 40, "tree": "2" * 40, "blobs": {"redmi_monitor/__init__.py": oid}}
+        manifest.write_text(json.dumps(doc), encoding="ascii")
+        self.assertEqual(verify_source_files(local, manifest), {
+            "source_commit": "1" * 40, "source_tree": "2" * 40, "source_snapshot_verified": True})
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            verify_source_files({"redmi_monitor/__init__.py": b"print('bye')"}, manifest)
+        with self.assertRaisesRegex(ValueError, "cover exactly"):
+            verify_source_files({**local, "pyproject.toml": b"extra"}, manifest)
