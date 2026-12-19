@@ -80,7 +80,7 @@ class InstallBundleTests(unittest.TestCase):
                 stderr, stdout = StringIO(), StringIO()
                 with patch.object(installer, "verify_bundle", return_value=("preview.whl", b"fixture")), \
                         patch.object(installer.subprocess, "run",
-                                     side_effect=[SimpleNamespace(stdout=""), SimpleNamespace(stdout=""),
+                                     side_effect=[SimpleNamespace(stdout=""), SimpleNamespace(stdout=""), SimpleNamespace(stdout=""),
                                                   SimpleNamespace(stdout=result)]), \
                         redirect_stderr(stderr), redirect_stdout(stdout):
                     self.assertEqual(installer.main(["--target", str(target)]), 2)
@@ -88,3 +88,25 @@ class InstallBundleTests(unittest.TestCase):
                 self.assertIn("running the installed offline fixture", stderr.getvalue())
                 self.assertIn("partial install", stderr.getvalue())
                 self.assertTrue(target.is_dir())
+
+    def test_missing_venv_or_ensurepip_does_not_create_target(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from unittest.mock import patch
+        from tooling import install_offline_preview as installer
+
+        with TemporaryDirectory() as tmp:
+            target = Path(tmp) / "new"
+            stderr = StringIO()
+            with patch.object(installer, "verify_bundle", return_value=("preview.whl", b"fixture")), \
+                    patch.object(installer.subprocess, "run",
+                                 side_effect=installer.subprocess.CalledProcessError(1, "preflight")) as run, \
+                    redirect_stderr(stderr):
+                self.assertEqual(installer.main(["--target", str(target)]), 2)
+            self.assertFalse(target.exists())
+            run.assert_called_once()
+            args = run.call_args.args[0]
+            self.assertEqual(args[:3], (installer.sys.executable, "-I", "-c"))
+            self.assertIn("ensurepip.version()", args[3])
+            self.assertIn("checking for Python venv and ensurepip", stderr.getvalue())
+            self.assertIn("No target directory was created", stderr.getvalue())

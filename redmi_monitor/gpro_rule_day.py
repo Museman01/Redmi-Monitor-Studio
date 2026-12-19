@@ -24,8 +24,7 @@ def _encode(report: dict) -> str:
     return json.dumps(report, ensure_ascii=True, separators=(",", ":"))
 
 
-def evaluate_day(config: dict, day: date, *, starting_profile: str | None = None) -> dict:
-    """Evaluate nominal wall-clock labels; no DST, clock, device, or apply logic."""
+def _validated_rules(config: dict) -> tuple[dict[str, str], tuple[ScheduleRule, ...]]:
     config = validate_config(config)
     profiles = {row["id"]: row["name"] for row in config["profiles"]}
     if len(profiles) != len(config["profiles"]):
@@ -38,6 +37,17 @@ def evaluate_day(config: dict, day: date, *, starting_profile: str | None = None
     if any(rule.profile_id not in profiles for rule in rules):
         raise ValueError("a rule references an unavailable profile")
 
+    return profiles, rules
+
+
+def _intervals(window: ScheduleWindow) -> tuple[tuple[int, int], ...]:
+    start, end = window.start_minute, window.end_minute
+    return ((0, end), (start, 1440)) if window.is_overnight else ((start, end),)
+
+
+def evaluate_day(config: dict, day: date, *, starting_profile: str | None = None) -> dict:
+    """Evaluate nominal wall-clock labels; no DST, clock, device, or apply logic."""
+    profiles, rules = _validated_rules(config)
     if starting_profile is not None and starting_profile not in profiles:
         raise ValueError("unknown starting profile")
     known_profiles = frozenset(profiles)
@@ -50,9 +60,7 @@ def evaluate_day(config: dict, day: date, *, starting_profile: str | None = None
     for index, rule in enumerate(rules):
         if not rule.enabled:
             continue
-        start, end = rule.window.start_minute, rule.window.end_minute
-        intervals = ((0, end), (start, 1440)) if rule.window.is_overnight else ((start, end),)
-        for low, high in intervals:
+        for low, high in _intervals(rule.window):
             if low < high:
                 starts.setdefault(low, []).append(index)
                 ends.setdefault(high, []).append(index)
@@ -116,19 +124,85 @@ def evaluate_day(config: dict, day: date, *, starting_profile: str | None = None
     return report
 
 
+def _winning_slots(rules: tuple[ScheduleRule, ...]) -> list[tuple[str, str] | None]:
+    # Saved order gives precedence to the last enabled match. Walk in reverse
+    # and claim each still-unassigned minute just once with a bounded day mask.
+    slots: list[tuple[str, str] | None] = [None] * 1440
+    unclaimed = (1 << len(slots)) - 1
+    for rule in reversed(rules):
+        if not unclaimed:
+            break
+        if not rule.enabled:
+            continue
+        key = (rule.id, rule.profile_id)
+        for start, end in _intervals(rule.window):
+            hit = unclaimed & (((1 << (end - start)) - 1) << start)
+            unclaimed ^= hit
+            while hit:
+                bit = hit & -hit
+                slots[bit.bit_length() - 1] = key
+                hit ^= bit
+    return slots
+
+
+def compare_day(before: dict, after: dict, day: date) -> dict:
+    """Compare winning rule/profile IDs only, not settings or session effects."""
+    _, left = _validated_rules(before)
+    _, right = _validated_rules(after)
+    pair = list(zip(_winning_slots(left), _winning_slots(right)))
+    rows = []
+    result = {"day": day.isoformat(), "basis": "nominal_local_wall_clock",
+              "comparison": "winning_rule_and_profile_ids_only", "dry_run": True,
+              "changed_minutes": 0, "unchanged_minutes": 1440, "segments": rows}
+    budget = REPORT_MAX_BYTES - len(_encode(result)) - 5
+
+    def side(key: tuple[str, str] | None) -> dict[str, str] | None:
+        return {"rule_id": key[0], "profile_id": key[1]} if key is not None else None
+
+    changed = 0
+    start = 0
+    for end in range(1, len(pair) + 1):
+        if end < len(pair) and pair[end] == pair[start]:
+            continue
+        previous, current = pair[start]
+        if previous != current:
+            if sum(len(id) for key in (previous, current) if key for id in key) > budget:
+                raise ReportTooLarge
+            row = {"start": format_minute(start), "end": format_minute(end) if end < 1440 else "24:00",
+                   "before": side(previous), "after": side(current)}
+            budget -= len(_encode(row)) + bool(rows)
+            if budget < 0:
+                raise ReportTooLarge
+            rows.append(row)
+            changed += end - start
+        start = end
+    result.update(changed_minutes=changed, unchanged_minutes=1440 - changed)
+    return result
+
+
+def _load(path) -> dict:
+    require_regular_or_missing(path, missing=False)
+    store = ProfileStore(path, readonly_existing=True)
+    if store.load_error is not None:
+        raise ValueError("invalid profile store")
+    return store.config
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--file", type=local_path, required=True)
     parser.add_argument("--day", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD")
-    parser.add_argument("--assume-starting-profile", metavar="PROFILE_ID",
-                        help="simulate apply/restore from this active profile, assuming every action succeeds")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--assume-starting-profile", metavar="PROFILE_ID",
+                      help="simulate apply/restore from this active profile, assuming every action succeeds")
+    mode.add_argument("--compare", type=local_path, metavar="SECOND_LIBRARY",
+                      help="compare the winning rule and target profile before and after")
     args = parser.parse_args(argv)
     try:
-        require_regular_or_missing(args.file, missing=False)
-        store = ProfileStore(args.file, readonly_existing=True)
-        if store.load_error is not None:
-            raise ValueError("invalid profile store")
-        encoded = _encode(evaluate_day(store.config, args.day, starting_profile=args.assume_starting_profile))
+        previous = _load(args.file)
+        report = (compare_day(previous, _load(args.compare), args.day) if args.compare is not None else
+                  evaluate_day(previous, args.day, starting_profile=args.assume_starting_profile))
+        encoded = _encode(report)
         if len(encoded) + 2 > REPORT_MAX_BYTES:
             raise ReportTooLarge
         print(encoded)

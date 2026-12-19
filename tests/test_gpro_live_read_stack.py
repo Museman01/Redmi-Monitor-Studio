@@ -462,3 +462,41 @@ class LiveReadStackTests(unittest.TestCase):
         self.assertEqual([ns for kind, cmd, ns in peers[0].frames if kind == "req" and cmd == "setting.getBatch"],
                          ["global", "system", "global"] * 3)
         self.assertEqual({cmd for kind, cmd, _ in peers[0].frames if kind == "req"}, {"setting.getBatch"})
+
+    def test_display_projects_current_bounded_picture_details_without_extending_evidence(self):
+        from datetime import datetime, timezone
+        from redmi_monitor.gpro_demo import _SETTINGS
+        from redmi_monitor.gpro_live_read import display_observation, reply_view
+        from redmi_monitor.gpro_read_evidence import Scope, from_reply
+
+        peers = []
+        bridge = self.bridge(**{A: self.peer_factory(peers, caps={"jniExec": True})})
+        bridge.connect(A, 39876, PAIR)
+        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
+        details = {"hue": 0, "sharpness": 100, "dynamic_definition": 0, "response_time": 3}
+        with patch("redmi_monitor.gpro_demo._SETTINGS", {
+            **_SETTINGS, "picture_hue": "0", "picture_sharpness": "100",
+            "picture_dynamic_definition": "0", "picture_response_time": "1",
+            "g_video__vid_od_response_time": "3",
+        }):
+            revision = bridge.request("picture")
+            reply = self.reply(bridge)
+            active, values = reply_view(reply)[1:3]
+            self.assertTrue(active)
+            self.assertEqual({key: values[key] for key in details}, details)
+            self.assertEqual(display_observation("hue", values["hue"]), ("色调", "0"))
+            self.assertEqual(display_observation("sharpness", values["sharpness"]), ("锐度", "100"))
+            self.assertEqual(display_observation("dynamic_definition", values["dynamic_definition"]), ("动态清晰度", "关"))
+            self.assertEqual(display_observation("response_time", values["response_time"]),
+                             ("灰阶响应时间（设备设置）", "高速"))
+            evidence = from_reply(reply, Scope.PICTURE, observed_at=datetime.now(timezone.utc),
+                                  current_revision=revision).to_dict()
+            self.assertFalse(set(details).intersection(field["field"] for field in evidence["fields"]))
+        with patch("redmi_monitor.gpro_demo._SETTINGS", {
+            **_SETTINGS, "picture_hue": "101", "picture_sharpness": "-1",
+            "picture_dynamic_definition": "4",
+        }):
+            bridge.request("picture")
+            self.assertFalse(set(details).intersection(reply_view(self.reply(bridge))[2]))
+        self.assertEqual([cmd for kind, cmd, _ in peers[0].frames if kind == "req"],
+                         ["setting.getBatch", "jni.batchGet", "setting.getBatch"] * 2)

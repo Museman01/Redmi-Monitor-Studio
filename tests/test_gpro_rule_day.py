@@ -103,3 +103,51 @@ class RuleDayTests(TestCase):
             failed = subprocess.run([*cmd, "missing"], capture_output=True)
             self.assertEqual((failed.returncode, failed.stdout), (2, b""))
             self.assertEqual(path.read_bytes(), original)
+
+    def test_compare_launch_reports_only_changed_winners_and_same_id_rebinding(self):
+        previous = config()
+        previous["profiles"].append(dict(id="p2", name="电影", updatedAt=0, settings=SETTINGS))
+        current = {**previous, "rules": [
+            {**previous["rules"][1], "profileID": "p2"},
+            *previous["rules"][0:1],
+            *previous["rules"][2:],
+        ]}
+        with TemporaryDirectory() as root:
+            before = Path(root, "base.json")
+            after = Path(root, "candidate.json")
+            raw = json.dumps(previous).encode(), json.dumps(current).encode()
+            before.write_bytes(raw[0])
+            after.write_bytes(raw[1])
+            cmd = [sys.executable, "-m", "redmi_monitor.gpro_start", "rule-day",
+                   "--file", str(before), "--day", "2026-12-19", "--compare", str(after)]
+            output = subprocess.run(cmd, capture_output=True, check=True)
+            report = json.loads(output.stdout)
+            self.assertEqual(report["changed_minutes"], 30)
+            self.assertEqual(report["unchanged_minutes"], 1410)
+            self.assertTrue(report["dry_run"])
+            self.assertEqual(report["comparison"], "winning_rule_and_profile_ids_only")
+            self.assertEqual(report["segments"], [
+                {"start": "00:15", "end": "00:30", "before": {"rule_id": "overlap", "profile_id": "p"},
+                 "after": {"rule_id": "overnight", "profile_id": "p"}},
+                {"start": "00:30", "end": "00:45", "before": {"rule_id": "overlap", "profile_id": "p"},
+                 "after": {"rule_id": "overlap", "profile_id": "p2"}},
+            ])
+            self.assertEqual((before.read_bytes(), after.read_bytes()), raw)
+            self.assertNotIn("电影".encode(), output.stdout)
+
+    def test_compare_readonly_handles_unmatched_and_rejects_invalid_schedule(self):
+        from redmi_monitor.gpro_rule_day import compare_day
+        previous = config()
+        current = {**previous, "rules": []}
+        day = date(2026, 12, 19)
+        report = compare_day(previous, current, day)
+        self.assertEqual(report["changed_minutes"], 105)
+        self.assertEqual([(row["start"], row["end"], row["after"]) for row in report["segments"]],
+                         [("00:00", "00:15", None), ("00:15", "00:45", None), ("23:00", "24:00", None)])
+        self.assertEqual(compare_day(previous, previous, day)["segments"], [])
+        duplicated = {**previous, "rules": previous["rules"] + previous["rules"][:1]}
+        with self.assertRaises(ValueError):
+            compare_day(previous, duplicated, day)
+        absent = {**previous, "rules": [{**previous["rules"][0], "profileID": "gone"}]}
+        with self.assertRaises(ValueError):
+            compare_day(absent, previous, day)
