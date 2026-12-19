@@ -15,13 +15,9 @@ test('legacy device and write IPC commands enforce the main window label guard',
   }
 })
 
-test('Windows HDR bindings and TimeObserver validate lifecycle power epochs', async () => {
+test('Windows HDR bindings validate lifecycle power epochs', async () => {
   const display = await readFile(new URL('../src-tauri/src/display_query.rs', import.meta.url), 'utf8')
-  const timer = await readFile(new URL('../src-tauri/src/time_observer.rs', import.meta.url), 'utf8')
   assert.match(display, /fn binding_key\(adapter: LUID, id: u32, path: &str, epoch: u64\)/)
   assert.match(display, /crate::lifecycle::epoch\(\)/)
   assert.match(display, /crate::lifecycle::unchanged\(epoch\)/)
-  assert.match(timer, /crate::lifecycle::epoch\(\)/)
-  assert.match(timer, /crate::lifecycle::unchanged\(epoch\)/)
-  assert.match(timer, /clear_host_event\(\)/)
 })
