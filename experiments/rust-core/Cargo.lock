@@ -99,6 +99,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 name = "redmi-wire-core"
 version = "0.2.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "tempfile",

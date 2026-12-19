@@ -4,6 +4,7 @@ pub mod control;
 pub mod response;
 pub mod session;
 pub mod adb;
+pub mod edid;
 pub mod live;
 pub mod simulation;
 pub mod lab;
