@@ -162,6 +162,18 @@ if (actions != [("00:00", "apply", "p1"), ("01:00", "apply", "p2"), ("04:00", "a
                 ("06:00", "restore", "p3"), ("22:30", "apply", "p1")]
         or restored.read_bytes() != before_transitions):
     raise SystemExit("installed schedule transition preview disagreed or modified the library")
+edit_rule_file = Path.cwd() / "edit-rule.json"
+edit_rule_file.write_bytes(restored.read_bytes())
+edit_rule_header = ["profiles", "--file", str(edit_rule_file)]
+if local_command(edit_rule_header + ["edit-rule", "r1", "--end", "06:30"]) != {
+    "saved": True, "changed": True, "priority": 1, "enabled": True,
+    "rule_id": "r1", "profile_id": "p1", "start": "22:30", "end": "06:30",
+}:
+    raise SystemExit("installed partial rule edit did not preserve precedence or enablement")
+if (local_command(edit_rule_header + ["rule-at", "06:15"])["rule_id"] != "r1"
+        or local_command(edit_rule_header + ["rule-at", "03:00"])["rule_id"] != "r2"
+        or restored.read_bytes() != before_transitions):
+    raise SystemExit("installed partial rule edit did not persist locally as expected")
 local_command(restored_header + ["move-rule", "r1", "higher"])
 if local_command(restored_header + ["rule-at", "03:00"])["rule_id"] != "r1":
     raise SystemExit("installed rule priority did not persist")
@@ -298,7 +310,7 @@ print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": 
                   "installed_rule_explanation": True, "installed_local_update_check": True,
                   "installed_local_curve_reset": True, "installed_local_curve_sample": True,
                   "installed_local_profile_merge": True, "installed_evidence_comparison": True,
-                  "installed_log_summary": True}))
+                  "installed_log_summary": True, "installed_edit_rule": True}))
 """
 
 

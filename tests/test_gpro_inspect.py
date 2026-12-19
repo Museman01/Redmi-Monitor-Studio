@@ -75,3 +75,87 @@ class InspectTests(unittest.TestCase):
         self.assertEqual(report["page"]["view"]["page"], "audio")
         self.assertEqual(report["page"]["values"], {"volume":12})
         self.assertFalse(any(c["enabled"] for c in report["page"]["view"]["controls"]))
+
+    def test_launcher_evidence_uses_one_authenticated_fixture_read_and_compares(self):
+        from functools import partial
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from redmi_monitor import gpro_inspect
+        from redmi_monitor.gpro_demo import _OfflineAgent
+        from redmi_monitor.gpro_refresh import MonitorRefresher
+        from redmi_monitor.gpro_start import main as launch
+        from redmi_monitor.gprocopilot import AgentClient
+
+        requests = []
+        readers = []
+
+        class RecordingFixture(_OfflineAgent):
+            def write(self, frame):
+                document = json.loads(frame)
+                if document["t"] == "req":
+                    requests.append(document["cmd"])
+                super().write(frame)
+
+        def make(host, port, credentials):
+            self.assertEqual((host, port), ("192.168.2.15", 39876))
+
+            async def connect(host, port, *, limit):
+                fixture = RecordingFixture(credentials)
+                readers.append(fixture)
+                return await fixture.open_connection("offline.invalid", 1, limit=limit)
+
+            return MonitorRefresher(AgentClient(host, port, credentials, connector=connect))
+
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(gpro_inspect, "main", partial(main, prompt_token=lambda _: TOKEN,
+                                                      make_refresher=make)), patch(
+            "asyncio.open_connection", side_effect=AssertionError("actual connection forbidden")
+        ), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = launch(["inspect", "--host", "192.168.2.15", "--device-id", DID,
+                           "--evidence", "audio"])
+        self.assertEqual((code, err.getvalue()), (0, ""))
+        self.assertEqual(requests, ["state", "soundEffectGet"])
+        self.assertEqual(len(readers), 1)
+        self.assertTrue(readers[0].is_closing())
+        rendered = out.getvalue()
+        self.assertNotIn(DID, rendered)
+        self.assertNotIn(TOKEN, rendered)
+        self.assertNotIn("192.168.2.15", rendered)
+        report = json.loads(rendered)
+        self.assertEqual(set(report), {"format_version", "scope", "observed_at_utc",
+                                       "comparison", "fields"})
+        self.assertEqual(report["scope"], "audio")
+        observed = {item["field"]: item["observed"] for item in report["fields"]}
+        self.assertEqual((observed["volume"], observed["muted"]), (42, False))
+        self.assertNotIn("sound_mode", observed)
+        with TemporaryDirectory() as tmp:
+            spec = Path(tmp) / "expected.json"
+            saved = Path(tmp) / "report.json"
+            spec.write_text('{"volume":42}', encoding="utf-8")
+            saved.write_bytes(rendered.encode("utf-8"))
+            with contextlib.redirect_stdout(out := io.StringIO()):
+                self.assertEqual(launch(["compare-read", "--report", str(saved), "--expected", str(spec)]), 0)
+            comparison = json.loads(out.getvalue())
+            self.assertEqual(comparison["comparison"], "pass")
+            self.assertFalse(comparison["physical_acceptance_verified"])
+
+    def test_evidence_error_and_unsupported_selection_do_not_print_a_report(self):
+        r = FakeRefresher(fail=True)
+        code, out, err, _ = self.run_cli(r, ("--evidence", "light"))
+        self.assertEqual((code, out), (2, ""))
+        self.assertNotIn(TOKEN, err)
+        self.assertEqual(r.calls, ["connect", "close"])
+
+        r = FakeRefresher()
+        for selection in (("--evidence", "source"), ("--page", "picture", "--evidence", "light")):
+            with self.assertRaises(SystemExit) as raised:
+                self.run_cli(r, selection)
+            self.assertEqual(raised.exception.code, 2)
+        self.assertEqual(r.calls, [])
+
+    def test_evidence_with_only_out_of_scope_observations_is_not_exported(self):
+        r = FakeRefresher()  # Picture/Overview/Audio fields only; no Light observation.
+        code, out, err, _ = self.run_cli(r, ("--evidence", "light"))
+        self.assertEqual((code, out), (2, ""))
+        self.assertNotIn(TOKEN, err)
+        self.assertEqual(r.calls, ["connect", "light", "close"])

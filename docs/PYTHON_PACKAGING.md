@@ -218,3 +218,36 @@ For counts by severity in an existing upstream runtime log, run
 leading line fragment through its first newline. Only newline-terminated
 records with recognizable headers contribute to severity counts. Reports contain counts and truncation flags, not log text.
 It does not capture new events or change the selected log.
+
+To assemble a repeatable distribution ZIP from an already verified build,
+retain the wheel and capture the verifier's JSON output as
+`build-evidence.json` in the same directory. Run from the exact source checkout:
+
+```sh
+python tooling/bundle_offline_preview.py --verified-dir VERIFIED_DIR \
+  --readme README-zh.md --source-commit FULL_COMMIT --source-tree FULL_TREE \
+  --output gprocopilot-python-preview-SHORT_COMMIT.zip
+```
+
+Use the first seven characters of the commit in the output filename. This
+checks the retained wheel against the locally produced evidence and assembles
+the same five members in fixed order with fixed metadata. The same bytes
+and compressor version produce the same archive. It never overwrites a ZIP,
+and requires an output filesystem that supports hard links. It does not build,
+install, or independently authenticate the code; run the installed self-check
+using the included installer after extraction.
+
+An already paired monitor can produce the same allowlisted report in a terminal
+without Tk. On an authorized private LAN endpoint only, use
+`gpro-copilot inspect --host PRIVATE_IPV4 --device-id PAIRED_ID --evidence audio`.
+It prompts for the paired token without echoing it, completes one scoped
+refresh, closes the session, and prints only the v1 JSON report. No report
+is produced if the page has no allowlisted observation. Save the output as
+UTF-8 to use with `compare-read`; the system’s default redirection encoding is not
+assumed. This command does not find or pair a monitor, change settings, or
+independently verify the device's physical behavior.
+
+Edit part of an existing saved rule without changing its enabled state or
+priority: `gpro-copilot profiles --file profiles.json edit-rule RULE_ID --end 06:30`.
+Supply one or more of `--profile`, `--start`, and `--end`. The command only
+edits the selected local file, and does not run the schedule or start a session.

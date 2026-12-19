@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from dataclasses import asdict
+from datetime import datetime, timezone
 import getpass
 import ipaddress
 import json
@@ -15,6 +16,7 @@ import warnings
 from typing import Callable
 
 from .gpro_dashboard import page_scope, project_page
+from .gpro_read_evidence import Scope, capture
 from .gpro_refresh import MonitorRefresher, RefreshScope
 from .gpro_view_state import Page, ViewInputs
 from .gprocopilot import AgentError, Credentials
@@ -44,15 +46,23 @@ def port_number(value: str) -> int:
 
 async def inspect_once(host: str, port: int, credentials: Credentials, scope: RefreshScope,
                        make_refresher=MonitorRefresher.for_target, *,
-                       page: Page | None = None) -> dict[str, object]:
+                       page: Page | None = None, evidence: Scope | None = None) -> dict[str, object]:
     host = paired_lan_address(host)
     port = port_number(str(port))
     if page is not None and page_scope(page) is not scope:
         raise ValueError("page and read scope must agree")
+    if evidence is not None and (page is not None or page_scope(evidence.value) is not scope):
+        raise ValueError("evidence and read scope must agree")
     reader = make_refresher(host,port,credentials)
     try:
         await reader.connect()
         result = await reader.refresh(scope)
+        if evidence is not None:
+            view = project_page(evidence.value, ViewInputs(connected=True), (scope, result))
+            report = capture(evidence, view.values, observed_at=datetime.now(timezone.utc))
+            if not any(field.observed is not None for field in report.fields):
+                raise ValueError("no allowlisted observation for the selected page")
+            return report.to_dict()
         if page is not None:
             view = project_page(page, ViewInputs(connected=True), (scope, result))
             return {"scope": scope.value, "read_only": True, "page": asdict(view)}
@@ -77,14 +87,18 @@ def main(argv: list[str] | None = None, *,
     select.add_argument("--scope", choices=[s.value for s in RefreshScope])
     select.add_argument("--page", choices=["overview", "picture", "audio", "game", "light"],
                         help="present selected values with read-only interface metadata")
+    select.add_argument("--evidence", choices=[s.value for s in Scope],
+                        help="print only a privacy-minimal v1 report for compare-read")
     args=parser.parse_args(argv)
-    scope = page_scope(args.page) if args.page else RefreshScope(args.scope or "overview")
+    page_name = args.page or args.evidence
+    scope = page_scope(page_name) if page_name else RefreshScope(args.scope or "overview")
     if scope is None:
         parser.error("page has no monitor read scope")
     try:
         credentials=Credentials(args.device_id,prompt_token("Paired Agent token: "))
         result=asyncio.run(inspect_once(args.host,args.port,credentials,scope,
-                                       make_refresher=make_refresher,page=args.page))
+                                       make_refresher=make_refresher,page=args.page,
+                                       evidence=Scope(args.evidence) if args.evidence else None))
     except (ValueError, AgentError, OSError, asyncio.TimeoutError, EOFError, getpass.GetPassWarning,
             argparse.ArgumentTypeError):
         print("Read-only inspection failed. Check the pairing, input and connection.",file=sys.stderr)

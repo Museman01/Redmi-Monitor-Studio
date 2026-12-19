@@ -219,6 +219,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     rule.add_argument("start", help="HH:MM")
     rule.add_argument("end", help="HH:MM")
     rule.add_argument("--disabled", action="store_true")
+    edit_rule = sub.add_parser("edit-rule", help="edit a saved rule without changing its priority or enabled state")
+    edit_rule.add_argument("rule_id")
+    edit_rule.add_argument("--profile", help="saved target profile ID")
+    edit_rule.add_argument("--start", metavar="HH:MM")
+    edit_rule.add_argument("--end", metavar="HH:MM")
     for command in ("enable-rule", "disable-rule", "remove-rule"):
         opt = sub.add_parser(command)
         opt.add_argument("rule_id")
@@ -311,6 +316,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "save-rule":
             editor.save_rule(args.rule_id, args.profile_id, args.start, args.end, enabled=not args.disabled)
             result = {"saved": True, "rule_id": args.rule_id}
+        elif args.command == "edit-rule":
+            result = editor.edit_rule(args.rule_id, profile_id=args.profile, start=args.start, end=args.end)
         elif args.command == "move-rule":
             matches = [rule for rule in store.config["rules"] if rule["id"] == args.rule_id]
             if len(matches) != 1:
@@ -325,7 +332,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, ValueError, TypeError, RecursionError):
         print("Could not apply the requested local change; check the inputs and selected file.", file=sys.stderr)
         return 2
-    print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+    print(json.dumps(result, ensure_ascii=args.command == "edit-rule", sort_keys=True))
     return 1 if result.get("saved") is False else 0
 
 

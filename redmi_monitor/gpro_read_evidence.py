@@ -12,10 +12,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
 import json
-from typing import Mapping
+from typing import TYPE_CHECKING, Mapping
 
-from .gpro_live_read_bridge import Reply
 from .gpro_read_controller import Connection
+
+if TYPE_CHECKING:
+    from .gpro_live_read_bridge import Reply
 
 
 class Scope(str, Enum):
