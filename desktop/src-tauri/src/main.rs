@@ -9,6 +9,7 @@ mod ble;
 mod webview_memory;
 mod lifecycle;
 mod fixture_preview;
+mod desktop_preferences;
 use foreground::Observer;
 use redmi_wire_core::{live::LiveDevice, lab::Request, lab_store::LabStore};
 use serde_json::{json, Value};
@@ -343,9 +344,39 @@ fn set_window_shortcut(app: tauri::AppHandle, enabled: bool) -> Result<bool, Str
     Ok(shortcuts.is_registered(key))
 }
 
+// These settings commands have no filesystem path argument and no startup caller.
+#[tauri::command]
+async fn load_desktop_preferences(
+    window: tauri::WebviewWindow,
+    settings: tauri::State<'_, desktop_preferences::Managed>,
+) -> Result<Value, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
+    let directory = window.app_handle().path().app_config_dir().map_err(|_| "unavailable")?;
+    let owner = Arc::clone(settings.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        owner.lock().map_err(|_| "unavailable")?.load(&directory)
+    }).await.map_err(|_| "unavailable")?.map_err(str::to_owned)
+}
+
+#[tauri::command]
+async fn save_desktop_preferences(
+    window: tauri::WebviewWindow,
+    settings: tauri::State<'_, desktop_preferences::Managed>,
+    token: String,
+    draft: Value,
+) -> Result<Value, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
+    let directory = window.app_handle().path().app_config_dir().map_err(|_| "unavailable")?;
+    let owner = Arc::clone(settings.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        owner.lock().map_err(|_| "unavailable")?.save(&directory, &token, &draft)
+    }).await.map_err(|_| "unavailable")?.map_err(str::to_owned)
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Shared::default())
+        .manage(desktop_preferences::Managed::default())
         .manage(DeviceBusy::default())
         .manage(ForegroundObserver::default())
         .manage(ClockObserver::default())
@@ -393,7 +424,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, target_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, preview_fixture_session, preview_fixture_brightness, offline_lab, plan_current_rule_event, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
+        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, target_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, preview_fixture_session, preview_fixture_brightness, load_desktop_preferences, save_desktop_preferences, offline_lab, plan_current_rule_event, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }

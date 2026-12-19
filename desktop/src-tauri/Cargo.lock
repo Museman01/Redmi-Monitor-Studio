@@ -2510,6 +2510,7 @@ version = "0.1.0"
 dependencies = [
  "btleplug",
  "futures-util",
+ "libc",
  "redmi-wire-core",
  "serde_json",
  "tauri",
