@@ -219,3 +219,6 @@ pub mod offline_agent_replay;
 pub mod fixture_command_roundtrip;
 pub mod agent_deadline_channel;
 pub mod windows_builtin_brightness;
+
+#[cfg(any(test, feature = "windows-action-hotkeys"))]
+pub mod windows_action_hotkeys;
