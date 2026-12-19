@@ -10,6 +10,7 @@ from .gpro_codec import InputSource
 from .gpro_live_read_bridge import LiveReadBridge, Reply
 from .gpro_read_controller import Connection
 from .gpro_read_evidence import Scope, from_reply
+from .gpro_usb_c_plan import PowerOptions, TransferOptions
 from .gprocopilot import Credentials
 
 PAGES = {
@@ -39,6 +40,9 @@ _MISSING_LABELS = {
     "game_source_changed": "读取期间输入源已变化",
     "input_source_unconfirmed": "未确认输入源",
     "game_source_unconfirmed": "未确认输入源",
+    "desktop_recheck": "桌面模式复核",
+    "game_desktop_changed": "读取期间已切换到桌面模式",
+    "game_desktop_unconfirmed": "未能复核桌面模式",
 }
 
 
@@ -80,6 +84,12 @@ def display_observation(field: str, value: object) -> tuple[str, str]:
         except ValueError:
             name = f"未知输入源（{value}）"
         return ("当前输入源" if field == "input_source" else "上次外部输入"), name
+    if field == "usb_c_type" and type(value) is int:
+        choice = dict(TransferOptions).get(value)
+        return "USB-C 传输偏好（设备设置）", choice or f"未知设置（{value}）"
+    if field == "usb_power_supply" and type(value) is int:
+        choice = dict(PowerOptions).get(value)
+        return "USB-C 供电档位（设备设置，非实测功率）", choice or f"未知设置（{value}）"
     if field == "signal_is_hdr" and type(value) is bool:
         return "输入信号（Agent 回读）", "HDR" if value else "SDR"
     if field == "mode320hz" and type(value) is bool:

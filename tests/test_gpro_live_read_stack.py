@@ -427,3 +427,38 @@ class LiveReadStackTests(unittest.TestCase):
                 self.assertFalse(any(control.enabled for control in page.view.controls))
         self.assertEqual([command for kind, command, _ in peers[0].frames if kind == "req"],
                          ["setting.getBatch", "video.info", "setting.getBatch"] * 3)
+
+    def test_picture_usb_c_readback_labels_do_not_claim_current_power_or_write_support(self):
+        from redmi_monitor.gpro_demo import _SETTINGS
+        from redmi_monitor.gpro_live_read import display_observation, reply_view
+        from redmi_monitor.gpro_read_evidence import Scope, from_reply
+        from datetime import datetime, timezone
+
+        peers = []
+        bridge = self.bridge(**{A: self.peer_factory(peers, caps={"systemSettings": True, "jniExec": False})})
+        bridge.connect(A, 39876, PAIR)
+        self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
+        for transfer, power, expected_transfer, expected_power in (
+            ("4", "6", "外设数据优先", "65W"),
+            ("3", "7", "视频画质优先", "仅数据传输"),
+            ("81", "82", "未知设置（81）", "未知设置（82）"),
+        ):
+            with patch("redmi_monitor.gpro_demo._SETTINGS", {
+                **_SETTINGS, "current_usb_c_type": transfer, "current_usb_power_supply": power,
+            }):
+                revision = bridge.request("picture")
+                reply = self.reply(bridge)
+                values = reply_view(reply)[2]
+                transfer_label, transfer_value = display_observation("usb_c_type", values["usb_c_type"])
+                power_label, power_value = display_observation("usb_power_supply", values["usb_power_supply"])
+                self.assertIn("设备设置", transfer_label)
+                self.assertIn("非实测功率", power_label)
+                self.assertEqual((transfer_value, power_value), (expected_transfer, expected_power))
+                self.assertTrue(all(not control.enabled for control in reply.state.page.view.controls))
+                evidence = from_reply(reply, Scope.PICTURE, observed_at=datetime.now(timezone.utc),
+                                      current_revision=revision).to_dict()
+                self.assertFalse({"usb_c_type", "usb_power_supply"}.intersection(
+                    field["field"] for field in evidence["fields"]))
+        self.assertEqual([ns for kind, cmd, ns in peers[0].frames if kind == "req" and cmd == "setting.getBatch"],
+                         ["global", "system", "global"] * 3)
+        self.assertEqual({cmd for kind, cmd, _ in peers[0].frames if kind == "req"}, {"setting.getBatch"})

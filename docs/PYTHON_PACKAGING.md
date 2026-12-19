@@ -258,3 +258,15 @@ Edit part of an existing saved rule without changing its enabled state or
 priority: `gpro-copilot profiles --file profiles.json edit-rule RULE_ID --end 06:30`.
 Supply one or more of `--profile`, `--start`, and `--end`. The command only
 edits the selected local file, and does not run the schedule or start a session.
+
+Preview a saved baseline and target in upstream application order:
+
+```sh
+gpro-copilot profile-plan --file profiles.json --from-profile BASE_ID --profile TARGET_ID --source hdmi1 --signal hdr
+```
+
+The opt-in comparison shows each applicable planned field as changed,
+unchanged, or unavailable in the baseline. Add `--include-backlight` to
+include backlight when saved. The target signal-family guard still applies.
+This is a comparison of saved values, not of current monitor state or a
+list of writes that can safely be skipped when applying a preset.
