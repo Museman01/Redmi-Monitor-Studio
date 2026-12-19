@@ -114,5 +114,36 @@ class ScheduleRunnerTests(unittest.TestCase):
         self.assertIsNone(run.active_profile_id)
         self.assertIsNone(run.session)
 
+
+
+
+class ScheduleWakeExerciseCliTests(unittest.TestCase):
+    def test_launcher_wake_exercise_does_not_replay_missed_intervals(self):
+        import json
+        import subprocess
+        import sys
+
+        result = subprocess.run([sys.executable, "-m", "redmi_monitor.gpro_start", "exercise",
+                                 "schedule-wake"], capture_output=True, check=True)
+        document = json.loads(result.stdout)
+        self.assertIs(document["simulation_only"], True)
+        [exercise] = document["cases"]
+        self.assertEqual(exercise["case"], "schedule-wake")
+        self.assertIs(exercise["simulation_only"], True)
+        rows = dict(exercise["rows"])
+        self.assertEqual(rows["wake-after-overlap/wake"], "tick=unchanged; active=night; dispatch=none")
+        self.assertEqual(rows["wake-after-overlap/end-gate-closed"],
+                         "tick=unchanged; active=night; dispatch=none")
+        self.assertEqual(rows["wake-after-overlap/end-gate-open"],
+                         "tick=restored_verified_offline; active=prior; dispatch=restore:prior")
+        self.assertEqual(rows["wake-during-overlap/wake"],
+                         "tick=applied_verified_offline; active=overlap; dispatch=apply:overlap")
+        self.assertEqual(rows["wake-during-overlap/overlap-end"],
+                         "tick=applied_verified_offline; active=night; dispatch=apply:night")
+        self.assertEqual(rows["wake-during-overlap/end"],
+                         "tick=restored_verified_offline; active=prior; dispatch=restore:prior")
+        self.assertEqual(rows["wake-after-all/wake"], "tick=unchanged; active=prior; dispatch=none")
+
+
 if __name__ == "__main__":
     unittest.main()

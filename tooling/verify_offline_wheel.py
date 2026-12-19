@@ -86,7 +86,7 @@ if (shell_result.get("simulation_only") is not True or shell_result.get("launch_
                for event in shell_events if event["window_visible"])):
     raise SystemExit("installed shell preview failed to gate desktop views by modeled lifecycle")
 exercise = local_command(["exercise", "all"])
-if (exercise.get("simulation_only") is not True or len(exercise["cases"]) != 7
+if (exercise.get("simulation_only") is not True or len(exercise["cases"]) != 8
         or not all(case.get("simulation_only") is True and case.get("rows") for case in exercise["cases"])):
     raise SystemExit("installed exercise did not produce labeled fixture results")
 saved_edid = Path.cwd() / "fixture-edid.bin"
@@ -104,6 +104,15 @@ if (edid_report != {"input": "saved_binary_edid", "edid_identifier": "XMI27B3",
                     "write_compatibility_verified": False}
         or saved_edid.read_bytes() != bytes(edid)):
     raise SystemExit("installed saved EDID classification misstated identity or changed the input")
+wake = dict(next(case for case in exercise["cases"] if case["case"] == "schedule-wake")["rows"])
+if (wake.get("wake-after-overlap/wake") != "tick=unchanged; active=night; dispatch=none"
+        or wake.get("wake-after-overlap/end-gate-closed") != "tick=unchanged; active=night; dispatch=none"
+        or wake.get("wake-after-overlap/end-gate-open")
+           != "tick=restored_verified_offline; active=prior; dispatch=restore:prior"
+        or wake.get("wake-during-overlap/wake")
+           != "tick=applied_verified_offline; active=overlap; dispatch=apply:overlap"
+        or wake.get("wake-after-all/wake") != "tick=unchanged; active=prior; dispatch=none"):
+    raise SystemExit("installed simulated schedule wake did not reconcile the current interval only")
 log_file = Path.cwd() / "runtime.log"
 log_bytes = b"[2026-12-19 07:00:00.000] [WARN] [fixture] a private value" + bytes([10])
 log_file.write_bytes(log_bytes)
@@ -398,13 +407,21 @@ if local_command(pref_header + ["set", "--theme", "dark"])["theme"] != "dark":
     raise SystemExit("failed saving an installed preference")
 if local_command(pref_header + ["show"])["theme"] != "dark":
     raise SystemExit("saved preference was not read back")
+picture_mismatch = local_command(["picture-wire-fixture", "mismatch"])
+if (picture_mismatch.get("simulation_only") is not True
+        or picture_mismatch.get("physical_effect_verified") is not False
+        or picture_mismatch.get("status") != "readback_mismatch"
+        or picture_mismatch.get("requested") != 46
+        or picture_mismatch.get("observed_fixture_setting") != 32
+        or [row["cmd"] for row in picture_mismatch["fixture_requests"]] != ["setting.set", "setting.get"]):
+    raise SystemExit("installed picture fixture treated the acknowledgement as readback")
 print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": True,
                   "installed_offline_check": evidence, "installed_local_profiles": True,
                   "installed_local_preferences": True, "installed_profile_backup_restore": True,
                   "installed_whole_day_preview": True, "installed_rule_day_comparison": True,
         "installed_schedule_transition_preview": True, "installed_profile_clone": True,
                   "installed_headless_demo": True, "installed_shell_lifecycle_preview": True, "installed_profile_compare": True,
-                  "installed_fixture_exercises": True, "installed_profile_export_import": True,
+                  "installed_fixture_exercises": True, "installed_schedule_wake_exercise": True, "installed_picture_wire_fixture": True, "installed_profile_export_import": True,
                   "installed_local_view": True, "installed_rule_priority": True,
                   "installed_profile_setting_edit": True,
                   "installed_profile_batch_edit": True, "installed_shortcut_draft": True,

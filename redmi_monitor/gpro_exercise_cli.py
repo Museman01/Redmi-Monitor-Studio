@@ -10,6 +10,8 @@ from .gpro_preview_exercises import (
     agent_exercise, audio_exercise, brightness_exercise, input_exercise, light_exercise,
 )
 
+from .gpro_schedule_exercise import schedule_wake_exercise
+
 
 _CASES = {
     "audio": audio_exercise,
@@ -19,6 +21,7 @@ _CASES = {
     "light-ack-only": lambda: light_exercise("ack-only"),
     "agent-upgrade": agent_exercise,
     "agent-wrong-version": lambda: agent_exercise(wrong_version=True),
+    "schedule-wake": schedule_wake_exercise,
 }
 
 

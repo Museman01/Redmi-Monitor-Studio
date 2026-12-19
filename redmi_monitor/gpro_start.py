@@ -74,6 +74,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if actual and actual[0] == "identify-edid":
         from .gpro_edid_cli import main as edid_main
         return edid_main(actual[1:])
+    if actual and actual[0] == "picture-wire-fixture":
+        from .gpro_picture_wire_fixture import main as fixture_main
+        return fixture_main(actual[1:])
     if actual and actual[0] == "inspect":
         from .gpro_inspect import main as inspect_main
         return inspect_main(actual[1:])
@@ -117,7 +120,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         from .gpro_preview import main as demo_main
         return demo_main(actual[1:])
     parser = argparse.ArgumentParser(
-        epilog="Commands: identify-edid, inspect, log-summary, compare-read, brightness-curve, update-check, profiles, profile-backup, rule-day, preferences, demo, exercise, local-view, shortcuts, profile-plan. Use COMMAND --help for options.",
+        epilog="Commands: picture-wire-fixture, identify-edid, inspect, log-summary, compare-read, brightness-curve, update-check, profiles, profile-backup, rule-day, preferences, demo, exercise, local-view, shortcuts, profile-plan. Use COMMAND --help for options.",
         description="Redmi Monitor Studio | portable Python GProCopilot checkpoint (no automatic discovery or writes).")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--demo", action="store_true", help="open the clearly labeled offline desktop demo")
