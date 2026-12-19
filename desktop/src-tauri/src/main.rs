@@ -397,6 +397,89 @@ fn show_window(app: &tauri::AppHandle) {
     }
 }
 
+fn hide_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+        webview_memory::sync(&window);
+    }
+}
+
+#[derive(Default)]
+struct TrayAvailable(std::sync::atomic::AtomicBool);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CloseAction {
+    HideToTray,
+    ShutdownAndClose,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToggleAction {
+    Hide,
+    Show,
+}
+
+fn decide_close_action(close_to_tray_pref: bool, tray_available: bool) -> CloseAction {
+    if close_to_tray_pref && tray_available {
+        CloseAction::HideToTray
+    } else {
+        CloseAction::ShutdownAndClose
+    }
+}
+
+fn decide_toggle_action(visible: bool, focused: bool) -> ToggleAction {
+    if visible && focused {
+        ToggleAction::Hide
+    } else {
+        ToggleAction::Show
+    }
+}
+
+fn toggle_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let visible = window.is_visible().unwrap_or(false);
+        let focused = window.is_focused().unwrap_or(false);
+        match decide_toggle_action(visible, focused) {
+            ToggleAction::Hide => hide_window(app),
+            ToggleAction::Show => show_window(app),
+        }
+    }
+}
+
+fn shutdown_runtime(app: &tauri::AppHandle) {
+    if let Some(lab) = app.try_state::<Arc<Mutex<LabStore>>>() {
+        if let Some(fg) = app.try_state::<ForegroundObserver>() {
+            if let Ok(mut guard) = fg.lock() {
+                let _ = guard.set_enabled(false, lab.inner().clone());
+            }
+        }
+        if let Some(clock) = app.try_state::<ClockObserver>() {
+            if let Ok(mut guard) = clock.lock() {
+                let _ = guard.set_enabled(false, lab.inner().clone());
+            }
+        }
+        if let Some(hdr) = app.try_state::<HdrObserver>() {
+            if let Ok(mut guard) = hdr.lock() {
+                let _ = guard.set_enabled(false, None, lab.inner().clone());
+            }
+        }
+    }
+    if let Some(worker) = app.try_state::<agent_worker::AgentWorker>() {
+        worker.notify_retire();
+    }
+    if let Some(shared) = app.try_state::<Shared>() {
+        if let Ok(mut session) = shared.lock() {
+            session.authorized = false;
+            session.device = None;
+        }
+    }
+    let shortcuts = app.global_shortcut();
+    let key = window_shortcut();
+    if shortcuts.is_registered(key) {
+        let _ = shortcuts.unregister(key);
+    }
+}
+
 #[tauri::command]
 fn sync_window_memory(window:tauri::WebviewWindow){
     if window.label()=="main"{webview_memory::sync(&window);}
@@ -478,15 +561,44 @@ fn main() {
         .manage(AgentSelectionOwner::default())
         .manage(agent_worker::AgentWorker::default())
         .manage(HdrObserver::default())
-        .on_window_event(|window,event|{
-            if window.label()=="main" && matches!(event,tauri::WindowEvent::Focused(_)){
-                if let Some(view)=window.app_handle().get_webview_window("main"){webview_memory::sync(&view);}
+        .manage(TrayAvailable::default())
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                tauri::WindowEvent::Focused(_) => {
+                    if let Some(view) = window.app_handle().get_webview_window("main") {
+                        webview_memory::sync(&view);
+                    }
+                }
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    let app = window.app_handle();
+                    let close_pref = app
+                        .path()
+                        .app_config_dir()
+                        .map(|dir| desktop_preferences::close_to_tray(&dir))
+                        .unwrap_or(false);
+                    let tray_ready = app
+                        .try_state::<TrayAvailable>()
+                        .is_some_and(|flag| flag.0.load(std::sync::atomic::Ordering::Acquire));
+                    match decide_close_action(close_pref, tray_ready) {
+                        CloseAction::HideToTray => {
+                            api.prevent_close();
+                            hide_window(app);
+                        }
+                        CloseAction::ShutdownAndClose => {
+                            shutdown_runtime(app);
+                        }
+                    }
+                }
+                _ => {}
             }
         })
         .plugin(tauri_plugin_global_shortcut::Builder::new()
             .with_handler(|app, shortcut, event| {
                 if shortcut == &window_shortcut() && event.state() == ShortcutState::Pressed {
-                    show_window(app);
+                    toggle_window(app);
                 }
             })
             .build())
@@ -503,19 +615,31 @@ fn main() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_window(app),
-                    "hide" => { if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); webview_memory::sync(&w); } }
-                    "quit" => app.exit(0),
+                    "hide" => hide_window(app),
+                    "quit" => {
+                        shutdown_runtime(app);
+                        app.exit(0);
+                    }
                     _ => (),
                 })
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-                        show_window(tray.app_handle());
+                        toggle_window(tray.app_handle());
                     }
                 });
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
             }
-            tray.build(app)?;
+            match tray.build(app) {
+                Ok(_) => {
+                    app.state::<TrayAvailable>()
+                        .0
+                        .store(true, std::sync::atomic::Ordering::Release);
+                }
+                Err(e) => {
+                    eprintln!("tray unavailable: {e}");
+                }
+            }
             if let Some(window)=app.get_webview_window("main"){
                 if let Err(e)=webview_memory::install(&window){eprintln!("{e}");}
             }
@@ -538,5 +662,31 @@ mod lifecycle_tests{
         assert!(!session.authorized);
         assert!(session.device.is_none());
         assert!(session.check_epoch_against(13).is_err());
+    }
+
+    #[test]
+    fn close_action_shuts_down_on_normal_exit_or_unavailable_tray() {
+        assert_eq!(decide_close_action(false, true), CloseAction::ShutdownAndClose);
+        assert_eq!(decide_close_action(true, true), CloseAction::HideToTray);
+        assert_eq!(decide_close_action(true, false), CloseAction::ShutdownAndClose);
+        assert_eq!(decide_close_action(false, false), CloseAction::ShutdownAndClose);
+    }
+
+    #[test]
+    fn toggle_action_covers_hide_restore_and_consecutive_switches() {
+        assert_eq!(decide_toggle_action(true, true), ToggleAction::Hide);
+        assert_eq!(decide_toggle_action(false, false), ToggleAction::Show);
+        assert_eq!(decide_toggle_action(true, false), ToggleAction::Show);
+        // Simulate consecutive hide -> restore -> hide -> restore transitions.
+        let mut visible = true;
+        let mut focused = true;
+        for expected in [ToggleAction::Hide, ToggleAction::Show, ToggleAction::Hide, ToggleAction::Show] {
+            let action = decide_toggle_action(visible, focused);
+            assert_eq!(action, expected);
+            match action {
+                ToggleAction::Hide => { visible = false; focused = false; }
+                ToggleAction::Show => { visible = true; focused = true; }
+            }
+        }
     }
 }
