@@ -37,6 +37,7 @@ pub enum Effect {
     Integer(i64),
     Boolean(bool),
     Text(String),
+    Rgb { red: i64, green: i64, blue: i64 },
 }
 
 pub type Effects = BTreeMap<String, Effect>;
@@ -203,17 +204,33 @@ impl<'a, T: Copy> SchedulePolicy<'a, T> {
         Ok(())
     }
 
+    fn winner(&self, minute: u16) -> Option<Rule<'a>> {
+        self.rules.iter().rev().copied().find(|rule| contains(*rule, minute))
+    }
+
+    pub(crate) fn winning_occurrence(&self, sample: &Sample<T>) -> Option<(&'a str, i64)> {
+        self.winner(sample.minute).map(|rule| occurrence(rule, sample))
+    }
+
     /// Reconcile only this sample. Never replay intervals skipped between samples.
     /// The caller must explicitly supply a gate result; pending intent
     /// also blocks reentrance until its completion is accounted for.
     pub fn evaluate(&mut self, sample: Sample<T>, write_gate_open: bool,
                     busy: bool) -> Result<Tick<'a>, PolicyError> {
+        self.evaluate_filtered(sample, write_gate_open, busy, |_, _| true)
+    }
+
+    /// Optional supervisor gate for the selected target, including no-write
+    /// tracking. A held winner does not fall back to a lower-priority rule.
+    pub(crate) fn evaluate_filtered(&mut self, sample: Sample<T>, write_gate_open: bool,
+                                    busy: bool, mut eligible: impl FnMut(Action, &'a str) -> bool)
+                                    -> Result<Tick<'a>, PolicyError> {
         let Some(endpoint) = self.endpoint.filter(|_| write_gate_open && !busy && self.pending.is_none()) else {
             return Ok(Tick::Unchanged);
         };
         Self::validate(&sample)?;
         self.blocked.retain(|&(_, day)| day >= i64::from(sample.day) - 1);
-        let wanted = self.rules.iter().rev().copied().find(|rule| contains(*rule, sample.minute));
+        let wanted = self.winner(sample.minute);
         let (action, target, next_session) = if let Some(rule) = wanted {
             if self.blocked.contains(&occurrence(rule, &sample)) {
                 // A suppressed winner does not fall back to another rule.
@@ -221,7 +238,7 @@ impl<'a, T: Copy> SchedulePolicy<'a, T> {
             }
             let target = rule.profile_id;
             if self.session.is_some_and(|s| s.rule_id == rule.id && s.applied_profile_id == target)
-                || !self.profiles.contains_key(target)
+                || !self.profiles.contains_key(target) || !eligible(Action::Apply, target)
             {
                 return Ok(Tick::Unchanged);
             }
@@ -243,6 +260,7 @@ impl<'a, T: Copy> SchedulePolicy<'a, T> {
                 self.session = None;
                 return Ok(Tick::Ended);
             };
+            if !eligible(Action::Restore, target) { return Ok(Tick::Unchanged); }
             (Action::Restore, target, None)
         };
         // An empty preset cannot stage a meaningful intent. No prior effect
@@ -254,6 +272,21 @@ impl<'a, T: Copy> SchedulePolicy<'a, T> {
         self.generation = generation;
         self.pending = Some((intent, next_session));
         Ok(Tick::Staged(intent))
+    }
+
+    pub(crate) fn forget_custody(&mut self, occurrence: Option<(&'a str, i64)>) {
+        self.blocked.extend(occurrence);
+        self.active = None;
+        self.session = None;
+        self.incomplete = true;
+    }
+
+    /// Withdraw a proposal known not to have run. Do not use for a failed or
+    /// uncertain attempt: such an attempt must still clear verified ownership.
+    pub(crate) fn withdraw(&mut self, intent: Intent<'a>) {
+        if self.pending.is_some_and(|(pending, _)| pending == intent) {
+            self.pending = None;
+        }
     }
 
     /// Consume the matching staged intent once. Authority changes invalidate
