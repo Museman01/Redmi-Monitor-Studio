@@ -507,6 +507,8 @@ fn desktop_worker_connects_then_reads_only_the_current_explicit_selection() {
     assert_eq!((observation.selected_id, observation.generation), (0, connected.generation));
     assert_eq!((observation.volume, observation.volume_max, observation.muted), (Some(0), Some(60), Some(false)));
     assert_eq!((observation.backlight, observation.signal_hdr), (Some(26), Some(false)));
+    assert_eq!(serde_json::to_value(&observation.sound_effects).unwrap(),
+        json!({"status":"observed","mode_id":"3","output_id":"4","dap":[5,6,7],"eq":[0,1,-1,2,-2]}));
     assert_eq!(rig.trace.requests.borrow().iter().map(|v| v["cmd"].as_str().unwrap()).collect::<Vec<_>>(),
         vec!["state", "video.info", "soundEffectGet"]);
 

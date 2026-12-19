@@ -111,6 +111,7 @@ impl Display {
             revision: 1, generation: 1, selected_id: 0, backlight: audio.backlight,
             volume: audio.volume, volume_max: audio.volume_max, muted: audio.muted, signal_hdr: Some(false),
             active_input: super::parse_external_port(settings.get().as_bytes()).map(ActiveInput::from),
+            sound_effects: super::worker::SoundEffects::NotRead,
         })
     }
 }
