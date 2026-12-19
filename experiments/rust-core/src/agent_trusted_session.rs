@@ -1,0 +1,296 @@
+//! Read-only client lifecycle above a mandatory trusted Agent v3 provider.
+//! This module neither implements authentication nor opens a connection.
+
+use crate::agent_identity::{DeviceScope, IdentityError, KnownDeviceStore, ProvisionedDevices};
+use crate::agent_read::{parse_hello, read_request, Capability, HelloCaps, Read, ReadError};
+use crate::agent_read_stream::{ReplyFrame, ReplyStream, StreamReadError};
+use serde_json::value::RawValue;
+use std::fmt;
+use std::io::BufRead;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const OPERATION_MS: u64 = 2_000;
+const MAX_UNMATCHED: usize = 16;
+static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
+
+/// Deliberately omits arbitrary setting keys, subscriptions, and write verbs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrdinaryRead {
+    Ping,
+    State { include_desktop: bool },
+    VideoInfo,
+    SoundEffect,
+}
+
+impl From<OrdinaryRead> for Read<'static> {
+    fn from(read: OrdinaryRead) -> Self {
+        match read {
+            OrdinaryRead::Ping => Self::Ping,
+            OrdinaryRead::State { include_desktop } => Self::State { include_desktop },
+            OrdinaryRead::VideoInfo => Self::VideoInfo,
+            OrdinaryRead::SoundEffect => Self::SoundEffect,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderError {
+    AuthenticationFailed,
+    Unavailable,
+    Deadline,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionError {
+    StaleSelection,
+    AlreadyAttempted,
+    NotReady,
+    Identity(IdentityError),
+    Provider(ProviderError),
+    WrongPeer,
+    Expired,
+    Deadline,
+    Clock,
+    Read(ReadError),
+    Frame,
+    NoMatchingReply,
+    Exhausted,
+}
+
+/// Trust boundary. Implementations must use an established trusted provider,
+/// authenticating this exact selected peer over the same returned channel,
+/// with fresh evidence and this operation's deadline. A parsed hello, allowlist
+/// entry or unauthenticated binary is never sufficient. The provider must not
+/// synthesize verification from the requested identity or merely a wire claim.
+/// The handle is an opaque capability from the caller's trusted local store.
+pub trait AuthenticatedProvider<H> {
+    type Channel: AuthenticatedChannel;
+
+    fn establish(
+        &mut self,
+        selected: &DeviceScope,
+        generation: u64,
+        handle: H,
+        deadline_ms: u64,
+    ) -> Result<Authenticated<Self::Channel>, ProviderError>;
+}
+
+/// Trusted provider's attestation, not a wire-deserializable structure.
+/// The hello bytes must be from the authenticated exchange on this channel;
+/// own exactly one transport session and never share/reuse another's buffer.
+/// All times in this API use the supplied monotonic clock's milliseconds.
+pub struct Authenticated<C> {
+    pub verified_scope: DeviceScope,
+    pub verified_generation: u64,
+    pub expires_at_ms: u64,
+    pub verified_hello: Vec<u8>,
+    pub channel: C,
+}
+
+/// The provider owns the actual authenticated, deadline-enforcing transport.
+/// The associated buffered reader must retain prefetch across calls. The
+/// deadline given to send applies to both sending and subsequent reading,
+/// including interruptions; the bridge cannot preempt a blocking adapter.
+/// Dropping this owned channel must retire it without reconnecting.
+pub trait AuthenticatedChannel {
+    type Input: BufRead;
+
+    fn send_line(&mut self, request: &[u8], deadline_ms: u64) -> Result<(), ProviderError>;
+    fn input(&mut self) -> &mut Self::Input;
+}
+
+struct Selected {
+    scope: DeviceScope,
+    attempted: bool,
+}
+
+struct Ready<C> {
+    channel: C,
+    caps: HelloCaps,
+    expires_at: u64,
+    next_id: i64,
+}
+
+/// A point-in-time ordinary reply. Its private origin cannot be forged from
+/// raw JSON; use the controller's scope check before carrying it downstream.
+pub struct ReadObservation {
+    instance: u64,
+    generation: u64,
+    scope: DeviceScope,
+    request_id: i64,
+    observed_at_ms: u64,
+    body: Box<RawValue>,
+}
+
+impl ReadObservation {
+    pub fn generation(&self) -> u64 { self.generation }
+    pub fn scope(&self) -> &DeviceScope { &self.scope }
+    pub fn request_id(&self) -> i64 { self.request_id }
+    pub fn observed_at_ms(&self) -> u64 { self.observed_at_ms }
+    pub fn body(&self) -> &RawValue { &self.body }
+}
+
+impl fmt::Debug for ReadObservation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ReadObservation([redacted])")
+    }
+}
+
+/// Serialized by its mutable API. The trusted owner must deliver each selection,
+/// revocation or provisioned-record change as a strictly newer generation and
+/// discard retired results downstream; this local epoch is not a wire proof.
+pub struct SessionBridge<C, Clock> {
+    instance: u64,
+    generation: u64,
+    selected: Option<Selected>,
+    ready: Option<Ready<C>>,
+    last_clock: Option<u64>,
+    clock: Clock,
+}
+
+impl<C: AuthenticatedChannel, Clock: FnMut() -> u64> SessionBridge<C, Clock> {
+    /// Use one trusted monotonic clock for this controller's entire lifetime.
+    pub fn new(clock: Clock) -> Result<Self, SessionError> {
+        let instance = NEXT_INSTANCE.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            current.checked_add(1)
+        }).map_err(|_| SessionError::Exhausted)?;
+        Ok(Self {
+            instance, generation: 0, selected: None, ready: None, last_clock: None, clock,
+        })
+    }
+
+    /// Ownership check only; this does not attest to present connection health,
+    /// remaining lifetime, or freshness of the reading relative to later data.
+    pub fn owns_current_observation(&self, observation: &ReadObservation) -> bool {
+        self.ready.is_some()
+            && self.instance == observation.instance
+            && self.generation == observation.generation
+            && self.selected.as_ref().is_some_and(|selected| selected.scope == observation.scope)
+    }
+
+    /// Newer selection, or None to revoke. Obsolete owner events do not alter
+    /// the current session. No implicit reconnect or credential fallback.
+    pub fn select(&mut self, generation: u64, scope: Option<DeviceScope>) -> Result<(), SessionError> {
+        if generation <= self.generation {
+            return Err(SessionError::StaleSelection);
+        }
+        self.ready = None;
+        self.generation = generation;
+        self.selected = scope.map(|scope| Selected { scope, attempted: false });
+        Ok(())
+    }
+
+    pub fn establish<S, P>(
+        &mut self,
+        generation: u64,
+        allowed: &ProvisionedDevices,
+        store: &mut S,
+        provider: &mut P,
+    ) -> Result<(), SessionError>
+    where
+        S: KnownDeviceStore,
+        P: AuthenticatedProvider<S::Handle, Channel = C>,
+    {
+        if generation != self.generation {
+            return Err(SessionError::StaleSelection);
+        }
+        let selected = self.selected.as_mut().ok_or(SessionError::NotReady)?;
+        if selected.attempted { return Err(SessionError::AlreadyAttempted); }
+        selected.attempted = true;
+        let scope = selected.scope.clone();
+        let started = self.now()?;
+        let deadline = started.checked_add(OPERATION_MS).ok_or(SessionError::Clock)?;
+        let handle = allowed.lookup(store, &scope)
+            .and_then(|credential| credential.into_handle_for(&scope))
+            .map_err(SessionError::Identity)?;
+        if self.now()? >= deadline { return Err(SessionError::Deadline); }
+        let proof = provider.establish(&scope, generation, handle, deadline)
+            .map_err(SessionError::Provider)?;
+        let now = self.now()?;
+        if now >= deadline { return Err(SessionError::Deadline); }
+        if proof.verified_scope != scope || proof.verified_generation != generation {
+            return Err(SessionError::WrongPeer);
+        }
+        if now >= proof.expires_at_ms { return Err(SessionError::Expired); }
+        let caps = parse_hello(Some(scope.device_id.as_str()), &proof.verified_hello, true)
+            .map_err(SessionError::Read)?;
+        Self::check_time(self.now()?, proof.expires_at_ms, deadline)?;
+        self.ready = Some(Ready {
+            channel: proof.channel, caps, expires_at: proof.expires_at_ms, next_id: 1,
+        });
+        Ok(())
+    }
+
+    /// Return the raw ordinary business object only for the current ready
+    /// session. Terminal failures drop the transport; no automatic retry.
+    /// Exactly matching negative replies are frame-local, not attestations.
+    pub fn read(
+        &mut self,
+        generation: u64,
+        operation: OrdinaryRead,
+    ) -> Result<ReadObservation, SessionError> {
+        if generation != self.generation { return Err(SessionError::StaleSelection); }
+        let scope = self.selected.as_ref().ok_or(SessionError::NotReady)?.scope.clone();
+        let mut ready = self.ready.take().ok_or(SessionError::NotReady)?;
+        let now = self.now()?;
+        if now >= ready.expires_at { return Err(SessionError::Expired); }
+        let deadline = now.checked_add(OPERATION_MS).ok_or(SessionError::Clock)?
+            .min(ready.expires_at);
+        // Legacy hello without capabilities allows baseline reads only.
+        let needed = match operation {
+            OrdinaryRead::VideoInfo => Some(Capability::VideoSignal),
+            OrdinaryRead::SoundEffect => Some(Capability::SoundEffect),
+            _ => None,
+        };
+        if needed.is_some_and(|cap| !ready.caps.advertises(cap)) {
+            self.ready = Some(ready);
+            return Err(SessionError::Read(ReadError::Unsupported));
+        }
+        let id = ready.next_id;
+        let envelope = read_request(operation.into(), id, &ready.caps)
+            .map_err(SessionError::Read)?;
+        let mut request = serde_json::to_vec(&envelope).map_err(|_| SessionError::Frame)?;
+        request.push(b'\n');
+        ready.channel.send_line(&request, deadline).map_err(SessionError::Provider)?;
+        ready.next_id += 1;
+        let mut input = ReplyStream::new(ready.channel.input());
+        for _ in 0..=MAX_UNMATCHED {
+            Self::check_time(self.now()?, ready.expires_at, deadline)?;
+            let observed = input.next_reply(id);
+            let observed_at_ms = self.now()?;
+            Self::check_time(observed_at_ms, ready.expires_at, deadline)?;
+            match observed {
+                Ok(ReplyFrame::Matched(body)) => {
+                    self.ready = Some(ready);
+                    return Ok(ReadObservation {
+                        instance: self.instance, generation, scope,
+                        request_id: id, observed_at_ms, body,
+                    });
+                }
+                Ok(ReplyFrame::Unmatched) => {}
+                Ok(ReplyFrame::End) => return Err(SessionError::NoMatchingReply),
+                Err(StreamReadError::Envelope(error @ (ReadError::Rejected | ReadError::NotExecuted))) => {
+                    self.ready = Some(ready);
+                    return Err(SessionError::Read(error));
+                }
+                Err(_) => return Err(SessionError::Frame),
+            }
+        }
+        Err(SessionError::NoMatchingReply)
+    }
+
+    fn now(&mut self) -> Result<u64, SessionError> {
+        let time = (self.clock)();
+        if self.last_clock.is_some_and(|previous| time < previous) {
+            return Err(SessionError::Clock);
+        }
+        self.last_clock = Some(time);
+        Ok(time)
+    }
+
+    fn check_time(now: u64, expires: u64, deadline: u64) -> Result<(), SessionError> {
+        if now >= expires { return Err(SessionError::Expired); }
+        if now >= deadline { return Err(SessionError::Deadline); }
+        Ok(())
+    }
+}

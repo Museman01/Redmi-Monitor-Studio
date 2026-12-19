@@ -176,6 +176,64 @@ impl Read<'_> {
     }
 }
 
+/// Shared envelope validation, not proof that a peer is authenticated.
+pub(crate) struct HelloCaps(Option<BTreeMap<String, bool>>);
+
+impl HelloCaps {
+    pub(crate) fn supports(&self, cap: Capability) -> bool {
+        let Some(caps) = &self.0 else { return true; };
+        let (name, default) = cap.wire();
+        caps.get(name).copied().unwrap_or(default)
+    }
+
+    pub(crate) fn advertises(&self, cap: Capability) -> bool {
+        self.0.as_ref().and_then(|caps| caps.get(cap.wire().0)).copied() == Some(true)
+    }
+}
+
+pub(crate) fn parse_hello(
+    expected_device: Option<&str>, wire: &[u8], require_caps_shape: bool,
+) -> Result<HelloCaps, ReadError> {
+    let hello = line(wire)?;
+    if string(hello.get("error")).as_deref() == Some("unpaired") {
+        return Err(ReadError::Unpaired);
+    }
+    if integer(hello.get("v")) != Some(3)
+        || expected_device.is_none()
+        || hex_width(hello.get("deviceId"), 32).as_deref() != expected_device
+    {
+        return Err(ReadError::WrongVersionOrDevice);
+    }
+    if hex_width(hello.get("nonce"), 64).is_none() {
+        return Err(ReadError::Malformed);
+    }
+    let caps = hello.get("caps").and_then(|raw| object(raw));
+    if require_caps_shape && hello.contains_key("caps") && caps.is_none() {
+        return Err(ReadError::Malformed);
+    }
+    let caps = caps.map(|caps| {
+        caps.into_iter().map(|(name, raw)| {
+            (name, matches!(raw.get(), "true" | "1"))
+        }).collect()
+    });
+    Ok(HelloCaps(caps))
+}
+
+pub(crate) fn read_request(
+    read: Read<'_>, id: i64, caps: &HelloCaps,
+) -> Result<Value, ReadError> {
+    let (cmd, params, required) = read.parts();
+    if required.is_some_and(|cap| !caps.supports(cap)) {
+        return Err(ReadError::Unsupported);
+    }
+    if id <= 0 || id == MAX_ID { return Err(ReadError::Exhausted); }
+    let request = json!({"t":"req","id":id,"cmd":cmd,"p":params});
+    if serde_json::to_vec(&request).map_err(|_| ReadError::Malformed)?.len() > MAX_LINE {
+        return Err(ReadError::Malformed);
+    }
+    Ok(request)
+}
+
 /// An expected outgoing request and explicitly tagged incoming lines. The tags
 /// are local fixture metadata and are never parsed from the wire.
 pub struct ScriptStep {
@@ -191,7 +249,7 @@ pub struct ScriptLine {
 pub struct FixtureSession {
     generation: u64,
     next_id: i64,
-    caps: Option<BTreeMap<String, bool>>,
+    caps: Option<HelloCaps>,
     open: bool,
     script: VecDeque<ScriptStep>,
 }
@@ -203,31 +261,12 @@ impl FixtureSession {
         wire: &[u8],
         script: Vec<ScriptStep>,
     ) -> Result<Self, ReadError> {
-        let hello = line(wire)?;
-        if string(hello.get("error")).as_deref() == Some("unpaired") {
-            return Err(ReadError::Unpaired);
-        }
-        if generation == 0 || integer(hello.get("v")) != Some(3)
-            || hex_width(hello.get("deviceId"), 32).as_deref() != Some(expected_fixture_device)
-        {
-            return Err(ReadError::WrongVersionOrDevice);
-        }
-        if hex_width(hello.get("nonce"), 64).is_none() {
-            return Err(ReadError::Malformed);
-        }
-        let caps = hello.get("caps").and_then(|raw| object(raw)).map(|caps| {
-            caps.into_iter().map(|(name, raw)| {
-                (name, matches!(raw.get(), "true" | "1"))
-            }).collect()
-        });
-        Ok(Self { generation, next_id: 1, caps, open: true, script: script.into() })
+        let caps = parse_hello((generation != 0).then_some(expected_fixture_device), wire, false)?;
+        Ok(Self { generation, next_id: 1, caps: Some(caps), open: true, script: script.into() })
     }
 
     pub fn capability(&self, cap: Capability) -> bool {
-        if !self.open { return false; }
-        let Some(caps) = &self.caps else { return true; };
-        let (name, default) = cap.wire();
-        caps.get(name).copied().unwrap_or(default)
+        self.open && self.caps.as_ref().is_some_and(|caps| caps.supports(cap))
     }
 
     pub fn remaining_steps(&self) -> usize { self.script.len() }
@@ -246,16 +285,8 @@ impl FixtureSession {
             Read::Settings { keys: [], .. } | Read::JniSettings { keys: [] } => return Ok(empty_body()),
             _ => {}
         }
-        let (cmd, params, required) = read.parts();
-        if required.is_some_and(|cap| !self.capability(cap)) {
-            return Err(ReadError::Unsupported);
-        }
-        if self.next_id == MAX_ID { return Err(ReadError::Exhausted); }
         let id = self.next_id;
-        let request = json!({"t":"req","id":id,"cmd":cmd,"p":params});
-        if serde_json::to_vec(&request).map_err(|_| ReadError::Malformed)?.len() > MAX_LINE {
-            return Err(ReadError::Malformed);
-        }
+        let request = read_request(read, id, self.caps.as_ref().ok_or(ReadError::Closed)?)?;
         let Some(step) = self.script.pop_front() else { return Err(ReadError::NoMatchingReply); };
         if step.expected_request != request {
             self.close();

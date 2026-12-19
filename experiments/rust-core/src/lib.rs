@@ -205,3 +205,4 @@ pub mod connection_controller;
 pub mod preferences_policy;
 pub mod offline_control;
 pub mod audio_workflow;
+pub mod agent_trusted_session;

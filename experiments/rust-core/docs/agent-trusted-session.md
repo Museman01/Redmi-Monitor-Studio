@@ -1,0 +1,54 @@
+# Trusted Agent v3 session bridge
+
+This library binds the selected provisioned endpoint and Agent ID to an exact
+local credential lookup. It then passes the opaque handle to a **mandatory
+trusted provider**. The provider must attest to the peer and ownership of the
+same returned channel before the bridge validates the negotiated hello. No
+actual provider, cryptographic implementation, socket, credential backend or
+CLI path is included. In particular, a plain Agent hello or the server's
+acceptance of client credentials alone is **not** trusted peer attestation.
+Production cannot wire this bridge until it has a separately trusted way to
+establish that property; it must not weaken the contract for compatibility.
+
+Selected generations must strictly increase. The owner must retire selections
+and re-authorize on routing, record or authorization changes. This bridge does
+not observe platform storage or send itself revocation notices. Only the exact
+current selection can attempt establishment, once. Timeout, expiration, a
+regressed clock, malformed input, EOF, or unmatched-frame exhaustion fails
+closed with no automatic reconnect or fallback. Transport I/O must itself
+enforce the supplied absolute deadline across send and read; the bridge checks
+one injected monotonic clock throughout but cannot interrupt a blocking
+provider.
+
+Only ordinary ping, state, video information and sound effects reads are
+available. There are no writes, arbitrary keys or subscriptions. Advanced
+reads require explicit advertised capability; the absence of a legacy caps
+object grants only ping/state. A supplied non-object caps value is rejected.
+The bounded inbound decoder handles LF/CRLF and propagates matched payloads
+without changing their number spellings. At most 16 unmatched frames may be
+passed before the matching response; terminal errors retire the channel.
+Returned observations carry controller instance, selection generation, scope,
+request ID and observation tick. The ownership check helps prevent stale or
+sibling data from painting the current UI; it is not proof of current peer
+health, hardware effects, or ordering relative to newer captures.
+
+## Pinned references and intentional differences
+
+- GProCopilot v1.0.6, MIT, commit `6786a876f9ee5fbd31fbb037bb026ab93da6ca9d`,
+  copyright (c) 2026 silenceLee; see `third_party/gprocopilot/LICENSE`.
+  `AgentClient.swift` (Git blob `3a6918531ba169c96895af9752f6c05276eda468`)
+  and `AgentTransport.swift` (`123e904c2220f1e1f6041ad721e466a64c0a5fd1`)
+  corroborate the v3 hello, authenticated-before-request barrier, request IDs,
+  two-second request default and ordinary response framing.
+- Python commit `46e01939865c12c9ce733152e87494bf2f5403b5` persisted wheel
+  `redmi_monitor/gprocopilot.py` Git blob `d1a14e6a33778e9b669ea9703a87521e7db94362`
+  corroborates strict identity/hello shape and bounded newline parsing. The
+  existing fixture client keeps its legacy defaults; this bridge intentionally
+  requires explicit capability advertisement for optional reads. It is
+  synchronous and single-flight, not the asynchronous Swift/Python client.
+  No event delivery, discovery, provisioning, pairing, fallback or platform
+  integration is ported by this module.
+
+Only fictional, in-memory Rust fixtures exercise the provider boundary; they
+do not establish interoperability with a physical device or verify any
+native transport, credentials, system clock, or deployed updater.
