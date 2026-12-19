@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Sequence
 
 from .gpro_codec import InputSource
+from .gpro_lighting_plan import COLOR_LABELS, MODE_LABELS, TEMPERATURE_K
 from .gpro_live_read_bridge import LiveReadBridge, Reply
 from .gpro_read_controller import Connection
 from .gpro_read_evidence import Scope, from_reply
@@ -98,6 +99,15 @@ def display_observation(field: str, value: object) -> tuple[str, str]:
         return "动态清晰度", {0: "关", 1: "低", 2: "中", 3: "高"}.get(value, "未知")
     if field == "response_time" and type(value) is int:
         return "灰阶响应时间（设备设置）", {1: "普通", 2: "快速", 3: "高速"}.get(value, "未知")
+    if field == "light_mode" and type(value) is int:
+        return "氛围灯模式", MODE_LABELS[value] if 0 <= value < len(MODE_LABELS) else f"未知模式（{value}）"
+    if field == "light_illumination" and type(value) is int and 0 <= value <= 14:
+        # AmbientLightView presents firmware 0–14 as operator levels 1–15.
+        return "氛围灯亮度挡位", f"{value + 1}/15"
+    if field == "light_color_temp" and type(value) is int and 0 <= value < len(TEMPERATURE_K):
+        return "氛围灯照明色温", f"{TEMPERATURE_K[value]} K"
+    if field == "light_color_value" and type(value) is int and 0 <= value < len(COLOR_LABELS):
+        return "氛围灯纯色", COLOR_LABELS[value]
     if field == "signal_is_hdr" and type(value) is bool:
         return "输入信号（Agent 回读）", "HDR" if value else "SDR"
     if field == "mode320hz" and type(value) is bool:
@@ -145,10 +155,15 @@ def run_tk(*, bridge_factory=LiveReadBridge, smoke: bool = False, fixture_smoke:
     page = tk.StringVar(value=PAGES["overview"])
     status = tk.StringVar(value="未连接。配对令牌仅在本会话使用，不写入磁盘。")
     ttk.Label(root, textvariable=status, padding=12).pack(fill="x")
-    table = ttk.Treeview(root, columns=("value",), show="tree headings", selectmode="none")
+    readback = ttk.Frame(root, padding=(12, 0, 12, 12))
+    readback.pack(fill="both", expand=True)
+    table = ttk.Treeview(readback, columns=("value",), show="tree headings", selectmode="none")
     table.heading("#0", text="只读字段")
     table.heading("value", text="本次回读")
-    table.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+    scrollbar = ttk.Scrollbar(readback, orient="vertical", command=table.yview)
+    table.configure(yscrollcommand=scrollbar.set)
+    scrollbar.pack(side="right", fill="y")
+    table.pack(side="left", fill="both", expand=True)
 
     def wipe_table() -> None:
         nonlocal evidence

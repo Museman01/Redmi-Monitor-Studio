@@ -401,14 +401,61 @@ def run_tk(scenario: str, page: Page, *, smoke: bool = False) -> None:
     print("Tk smoke passed: 7 pages × 3 offline scenarios, plus profile reject/recover and 6 workflow panels; preferences and volume panels mounted")
 
 
+def shell_preview(launch: str, close: str, scenario: str, page: Page) -> dict[str, object]:
+    """Exercise the portable shell policy, never native lifecycle hooks."""
+    from . import gpro_shell_policy as shell
+
+    mode = shell.launch_mode((shell.LOGIN_ARGUMENT,) if launch == "login" else ())
+    plan = shell.plan_launch(mode)
+    visible = plan.show_main_window
+    running = True
+    events: list[dict[str, object]] = []
+
+    def record(event: str, decision: str) -> None:
+        events.append({"event": event, "decision": decision, "window_visible": visible,
+                       "running_in_model": running,
+                       "dock_visible_in_model": shell.dock_visible((shell.WindowVisibility(visible),)),
+                       "desktop_preview": asdict(preview_model(scenario, page)) if visible else None})
+
+    def reopen() -> None:
+        nonlocal visible
+        if not running:
+            record("reopen", "process_exited")
+            return
+        decision = shell.plan_reopen(has_visible_window=visible)
+        visible |= decision.show_main_window
+        record("reopen", "show_window" if decision.show_main_window else "defer_to_os")
+
+    record("launch", "show_window" if visible else "start_hidden")
+    reopen()
+    action = shell.close_action("quitApp" if close == "quit" else "closeWindow")
+    visible = False
+    running = action is not shell.CloseAction.QUIT
+    record("close", action.value)
+    reopen()
+    return {"simulation_only": True, "launch_mode": mode.value,
+            "status_menu_planned": plan.install_status_bar, "close_preference": close, "events": events}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="GPro Copilot offline desktop fixture preview")
     display = parser.add_mutually_exclusive_group()
     display.add_argument("--headless", action="store_true", help="print the read-only model as JSON, without Tk")
     display.add_argument("--smoke", action="store_true", help="exercise Tk widgets without a visible window")
+    display.add_argument("--shell-preview", action="store_true",
+                         help="print the offline launch, close, and reopen sequence without Tk")
+    parser.add_argument("--shell-launch", choices=("manual", "login"), help="simulated launch mode")
+    parser.add_argument("--shell-close", choices=("hide", "quit"), help="simulated window-close preference")
     parser.add_argument("--scenario", choices=tuple(SCENARIOS), default="offline")
     parser.add_argument("--page", choices=tuple(_PAGE_LABELS), default="overview")
     options = parser.parse_args(argv)
+    if options.shell_preview:
+        result = shell_preview(options.shell_launch or "manual", options.shell_close or "hide",
+                               options.scenario, options.page)
+        print(json.dumps(result, ensure_ascii=True, indent=2))
+        return 0
+    if options.shell_launch is not None or options.shell_close is not None:
+        parser.error("--shell-launch and --shell-close require --shell-preview")
     if options.headless:
         result = asdict(preview_model(options.scenario, options.page))
         result["simulation_only"] = True

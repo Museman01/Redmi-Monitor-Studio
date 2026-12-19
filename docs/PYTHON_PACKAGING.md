@@ -302,3 +302,15 @@ The report lists only nominal local-time spans whose winning rule or target
 profile ID changes, including spans that gain or lose a winner. It compares
 IDs, not preset settings or runtime session state. Neither library is changed
 and nothing is scheduled or applied.
+
+Exercise the portable launch, close, and reopen policies without Tk:
+
+```sh
+gpro-copilot demo --shell-preview --shell-launch login --shell-close hide --scenario paired --page light
+```
+
+The preview starts hidden for a simulated login launch, and a simulated
+reopen displays the selected fixture page. A hide-close keeps the modeled
+application running; use `--shell-close quit` to preview a terminated
+application that cannot reopen without a new launch. This does not start a
+real login item, install an OS menu, or change any preferences.
