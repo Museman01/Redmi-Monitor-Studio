@@ -104,3 +104,23 @@ spellings. Name uniqueness uses full Unicode 15.0 case folding (as in
 CPython 3.12); earlier or later Python versions may fold some names differently.
 See [Unicode license](../../third_party/unicode-casefold/LICENSE).
 No error includes selected file paths or library content.
+
+### Show saved application preferences (offline)
+
+    cargo run --manifest-path experiments/rust-core/Cargo.toml -- preferences --path prefs-fixture.json show
+
+Use an explicitly selected synthetic file in a known local directory. This ports
+only Python's `preferences` CLI `show` action. It displays theme, close behavior,
+restore-on-connect preference, and autostart **intent**, not OS login-item status.
+An initially missing path displays defaults without creating anything. An existing
+file must pass the bounded regular-file reader (64 KiB max). Unknown fields are
+not shown; missing or individually invalid recognized values default as in Python.
+Failures do not include the path or file contents. No `set`, implicit path,
+settings mutation, login-item action, or device operation is implemented.
+
+Use UTF-8 JSON without a BOM. The Rust parser is stricter than Python for, e.g.,
+UTF-16/32, unpaired surrogate escapes, excess nesting, and numbers outside its
+finite representable range; errors are generic. This does not implement Python's
+argument abbreviations. The shared path guard rejects URL/UNC-style paths and
+final symlinks/special files; it does not detect network mounts or reject symlinked
+ancestor directories. Select a known local fixture directory.

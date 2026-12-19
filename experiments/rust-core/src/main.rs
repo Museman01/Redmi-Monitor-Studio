@@ -3,6 +3,7 @@ use redmi_wire_core::{edid, local_file};
 mod agent_apk_cli;
 mod brightness_curve_cli;
 mod compare_read_cli;
+mod preferences_cli;
 mod profile_backup_cli;
 mod profile_plan_cli;
 mod profiles_cli;
@@ -65,6 +66,7 @@ fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), String> {
         if arg == "--help" || arg == "-h" {
             println!("redmi-wire-core ADDRESS[:PORT] [--adb PATH]\nRead-only device diagnostics.\nredmi-wire-core identify-edid --file PATH\nOffline saved EDID classification.\nredmi-wire-core compare-read --report PATH --expected PATH\nOffline saved report comparison.\nredmi-wire-core brightness-curve --file PATH --display ID --bucket sdr|hdr ACTION\nOffline brightness curve review or new local copy.\nredmi-wire-core verify-agent-apk --file PATH\nOffline Agent release-pin check.\nredmi-wire-core rule-day --file PATH --day YYYY-MM-DD [--compare PATH | --assume-starting-profile ID]\nOffline saved profile schedule preview.\nredmi-wire-core profile-plan --file PATH --profile ID --source INPUT --signal sdr|hdr\nOffline saved settings explanation.\nredmi-wire-core profiles --file LIB list\nredmi-wire-core profiles --file LIB rule-at HH:MM [--profile PROFILE_ID]\nredmi-wire-core profiles --file LIB export PROFILE_ID NEW_FILE\nOffline settings-only export to a new file.");
             println!("{}\nOffline backup, read-only inspection or restore to a new local file.", profile_backup_cli::USAGE);
+            println!("{}\nOffline read-only preference display.", preferences_cli::USAGE);
             return Ok(());
         } else if arg == "--adb" {
             executable = args.next().ok_or("--adb requires a path")?.into();
@@ -114,6 +116,10 @@ fn main() -> ExitCode {
     if args.peek().is_some_and(|arg| arg == "profile-plan") {
         args.next();
         return profile_plan_cli::run(args);
+    }
+    if args.peek().is_some_and(|arg| arg == "preferences") {
+        args.next();
+        return preferences_cli::run(args);
     }
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
