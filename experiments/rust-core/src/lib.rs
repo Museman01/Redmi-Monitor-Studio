@@ -2,14 +2,27 @@
 //! Python remains the reference implementation.
 pub mod control;
 pub mod response;
+pub mod saved_rule_day;
+pub mod schedule_policy;
+pub mod saved_profile_library;
+pub mod saved_profile_capture;
+pub mod saved_profile_plan;
 pub mod session;
 pub mod adb;
+pub mod agent_apk;
+pub mod agent_install_plan;
+pub mod brightness_curve;
+pub mod brightness_sync;
+pub mod compare_read;
+pub mod edid;
+pub mod local_file;
 pub mod live;
 pub mod simulation;
 pub mod lab;
 pub mod lab_store;
 pub mod event_gate;
 pub mod gatt;
+pub mod hdr_policy;
 pub mod picture;
 pub const MAX_COMMAND: usize = 119;
 pub const MAX_RESPONSE: usize = 512;
@@ -173,3 +186,45 @@ mod tests {
 }
 
 pub mod lan_remote;
+
+pub mod agent_audio;
+pub mod agent_read;
+#[cfg(feature = "agent-client-proof")]
+pub mod agent_client_proof;
+#[cfg(feature = "agent-client-proof")]
+pub mod agent_provider;
+pub mod display_catalog;
+pub mod source_switch;
+pub mod shell_state;
+pub mod agent_identity;
+#[cfg(feature = "windows-agent-credential-source")]
+pub mod windows_agent_credential_source;
+pub mod ambient_light;
+pub mod automation_supervisor;
+pub mod agent_provision_lifecycle;
+pub mod offline_overview;
+pub mod agent_read_stream;
+pub mod gaming;
+pub mod shortcuts;
+pub mod offline_update_policy;
+pub mod media_key_policy;
+pub mod connection_controller;
+pub mod desktop_agent_dashboard;
+pub mod preferences_policy;
+pub mod preferences_store;
+pub mod offline_control;
+pub mod audio_workflow;
+pub mod agent_trusted_session;
+#[cfg(feature = "windows-display-inventory")]
+pub mod windows_display_inventory;
+pub mod fixture_session;
+pub mod agent_control_request;
+#[cfg(feature = "offline-agent-replay")]
+pub mod offline_agent_replay;
+#[cfg(feature = "fixture-command-roundtrip")]
+pub mod fixture_command_roundtrip;
+pub mod agent_deadline_channel;
+pub mod windows_builtin_brightness;
+
+#[cfg(any(test, feature = "windows-action-hotkeys"))]
+pub mod windows_action_hotkeys;

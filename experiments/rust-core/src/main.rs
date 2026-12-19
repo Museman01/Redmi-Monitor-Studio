@@ -1,13 +1,76 @@
 use redmi_wire_core::adb::Adb;
-use std::{env, path::PathBuf, process::ExitCode, time::Duration};
+use redmi_wire_core::{edid, local_file};
+mod agent_apk_cli;
+mod brightness_curve_cli;
+mod compare_read_cli;
+mod fixture_session_cli;
+mod log_summary_cli;
+mod preferences_cli;
+mod profile_backup_cli;
+mod profile_plan_cli;
+mod profiles_cli;
+mod rule_day_cli;
+use std::{env, ffi::OsString, path::PathBuf, process::ExitCode, time::Duration};
 
-fn run() -> Result<(), String> {
-    let mut args = env::args_os().skip(1);
+fn identify_edid(mut args: impl Iterator<Item = OsString>) -> ExitCode {
+    const HELP: &str = "redmi-wire-core identify-edid --file PATH\nClassify one explicitly selected saved binary EDID without accessing a monitor.";
+    let mut file = None;
+    while let Some(arg) = args.next() {
+        if arg == "--help" || arg == "-h" {
+            println!("{HELP}");
+            return ExitCode::SUCCESS;
+        }
+        if arg == "--file" && file.is_none() {
+            let Some(value) = args
+                .next()
+                .filter(|value| value == "-" || !value.as_encoded_bytes().starts_with(b"-"))
+            else {
+                eprintln!("{HELP}");
+                return ExitCode::from(2);
+            };
+            file = Some(value);
+        } else if let Some(value) = arg.as_encoded_bytes().strip_prefix(b"--file=") {
+            // Strip an ASCII prefix at an ASCII boundary, preserving native path encoding.
+            if file.is_none() {
+                file = Some(unsafe { OsString::from_encoded_bytes_unchecked(value.to_vec()) });
+            } else {
+                eprintln!("{HELP}");
+                return ExitCode::from(2);
+            }
+        } else {
+            eprintln!("{HELP}");
+            return ExitCode::from(2);
+        }
+    }
+    let Some(file) = file.filter(|p| local_file::is_explicit_local_path(p)) else {
+        eprintln!("{HELP}");
+        return ExitCode::from(2);
+    };
+    match edid::read_saved(std::path::Path::new(&file))
+        .ok()
+        .and_then(|raw| edid::classify(&raw).ok())
+    {
+        Some(result) => {
+            println!("{}", result.to_json());
+            ExitCode::SUCCESS
+        }
+        None => {
+            eprintln!("{}", edid::CLASSIFICATION_FAILURE);
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), String> {
     let mut address = None;
     let mut executable = PathBuf::from("adb");
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
-            println!("redmi-wire-core ADDRESS[:PORT] [--adb PATH]\nRead-only device diagnostics.");
+            println!("redmi-wire-core ADDRESS[:PORT] [--adb PATH]\nRead-only device diagnostics.\nredmi-wire-core identify-edid --file PATH\nOffline saved EDID classification.\nredmi-wire-core compare-read --report PATH --expected PATH\nOffline saved report comparison.\nredmi-wire-core brightness-curve --file PATH --display ID --bucket sdr|hdr ACTION\nOffline brightness curve review or new local copy.\nredmi-wire-core verify-agent-apk --file PATH\nOffline Agent release-pin check.\nredmi-wire-core rule-day --file PATH --day YYYY-MM-DD [--compare PATH | --assume-starting-profile ID]\nOffline saved profile schedule preview.\nredmi-wire-core profile-plan --file PATH --profile ID --source INPUT --signal sdr|hdr\nOffline saved settings explanation.\nredmi-wire-core profiles --file LIB list\nredmi-wire-core profiles --file LIB rule-at HH:MM [--profile PROFILE_ID]\nredmi-wire-core profiles --file LIB export PROFILE_ID NEW_FILE\nOffline settings-only export to a new file.");
+            println!("{}\nOffline portable library backup, inspection, restore, or merge.", profile_backup_cli::USAGE);
+            println!("{}\nOffline read-only preference display.", preferences_cli::USAGE);
+            println!("{}\nOffline runtime log counts only.", log_summary_cli::USAGE);
+            println!("{}", fixture_session_cli::USAGE);
             return Ok(());
         } else if arg == "--adb" {
             executable = args.next().ok_or("--adb requires a path")?.into();
@@ -25,7 +88,52 @@ fn run() -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    match run() {
+    let mut args = env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "identify-edid") {
+        args.next();
+        return identify_edid(args);
+    }
+    if args.peek().is_some_and(|arg| arg == "compare-read") {
+        args.next();
+        return compare_read_cli::run(args);
+    }
+    if args.peek().is_some_and(|arg| arg == "brightness-curve") {
+        args.next();
+        return brightness_curve_cli::run(args);
+    }
+    if args.peek().is_some_and(|arg| arg == "verify-agent-apk") {
+        args.next();
+        return agent_apk_cli::run(args);
+    }
+    if args.peek().is_some_and(|arg| arg == "rule-day") {
+        args.next();
+        return rule_day_cli::run(args);
+    }
+    if args.peek().is_some_and(|arg| arg == "profiles") {
+        args.next();
+        return profiles_cli::run(args);
+    }
+    if args.peek().is_some_and(|arg| arg == "profile-backup") {
+        args.next();
+        return profile_backup_cli::run(args);
+    }
+    if args.peek().is_some_and(|arg| arg == "profile-plan") {
+        args.next();
+        return profile_plan_cli::run(args);
+    }
+    if args.peek().is_some_and(|arg| arg == "preferences") {
+        args.next();
+        return preferences_cli::run(args);
+    }
+    if args.peek().is_some_and(|arg| arg == "log-summary") {
+        args.next();
+        return log_summary_cli::run(args);
+    }
+    if args.peek().is_some_and(|arg| arg == "fixture-session") {
+        args.next();
+        return fixture_session_cli::run(args);
+    }
+    match run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => { eprintln!("ADB: {error}"); ExitCode::FAILURE }
     }

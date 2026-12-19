@@ -85,3 +85,36 @@ Optional automation, Windows display and BLE views are imported on demand. Confi
 Native runtime measurements: see [performance notes](../docs/PERFORMANCE.md) for the Windows process-tree sampler and metric definitions. Hidden documents disable transient visual effects and restore them on visibility change. Windows ADB uses process-handle waits instead of fixed 10 ms polling, retaining bounded output checks and timeout cleanup.
 
 BLE backlight and volume sliders stage values locally and apply changes in one bounded authenticated transaction. Both parameters are preflighted and read back; partial failure stops the batch and requires a new state read. No slider-driven radio traffic or persistent connection.
+
+### Offline native preview on Windows
+
+Start the Windows application executable with `--offline-ui-preview` to
+preview the layout using fictional data. This opens a separate native window,
+uses session-only preferences, and does not initialize the normal device
+backend, OS display/settings integrations, transport discovery, or global
+shortcuts. The connection toggle is unavailable in this mode. Closing the
+window ends the preview.
+
+The private migration packaging workflow uses `--offline-ui-smoke` on its
+hosted Windows runner. The isolated process returns exit code 65 only once its
+bundled renderer mounts and acknowledges readiness. This is an executable
+startup check, not installation, a hardware test, or a functional-parity claim.
+
+### Explicit Agent read-only window
+
+On Windows, the application accepts `--agent-read-only-config <local-json-file>`
+for a separately provisioned deployment. This is **not** discovery or pairing.
+The file is version 1 and contains only these fields:
+
+- `agentHost`, `agentPort`, and `deviceId`: the exact approved Agent identity.
+- `socket`: a fixed IP literal with port for the verified endpoint or dedicated relay.
+- `tlsName`: the exact expected certificate DNS name.
+- `privateCaDerHex`: the dedicated CA certificate bytes, in lowercase hexadecimal.
+
+No credential belongs in the file. The selected Agent credential is stored
+separately in Windows Credential Manager by approved provisioning. Missing
+routes or malformed data yield an inert read-only window. Starting this mode
+does not look up credentials or open connections; only an explicit connection
+action for the selected target can do that. This mode does not offer installation,
+discovery, firmware actions or monitor writes, and does not load the normal
+desktop device backend.

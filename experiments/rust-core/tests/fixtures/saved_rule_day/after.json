@@ -1,0 +1,72 @@
+{
+  "profiles": [
+    {
+      "id": "p-day",
+      "name": "Renamed \u65e5 \u2600"
+    },
+    {
+      "id": "p-night",
+      "name": "Renamed \ud83c\udf19 Night\u007f"
+    },
+    {
+      "id": "p-late",
+      "name": "Renamed With \"quotes\" and \\slashes"
+    }
+  ],
+  "rules": [
+    {
+      "id": "wrap\ud83c\udf19",
+      "profileID": "p-night",
+      "window": {
+        "startMinute": 1320,
+        "endMinute": 120
+      },
+      "enabled": true
+    },
+    {
+      "id": "z same target",
+      "profileID": "p-day",
+      "window": {
+        "startMinute": 480,
+        "endMinute": 540
+      },
+      "enabled": true
+    },
+    {
+      "id": "hidden",
+      "profileID": "p-late",
+      "window": {
+        "startMinute": 490,
+        "endMinute": 510
+      },
+      "enabled": true
+    },
+    {
+      "id": "a same target",
+      "profileID": "p-day",
+      "window": {
+        "startMinute": 480,
+        "endMinute": 720
+      },
+      "enabled": true
+    },
+    {
+      "id": "ends-at-zero",
+      "profileID": "p-night",
+      "window": {
+        "startMinute": 1410,
+        "endMinute": 0
+      },
+      "enabled": true
+    },
+    {
+      "id": "edge",
+      "profileID": "p-day",
+      "window": {
+        "startMinute": 720,
+        "endMinute": 721
+      },
+      "enabled": true
+    }
+  ]
+}

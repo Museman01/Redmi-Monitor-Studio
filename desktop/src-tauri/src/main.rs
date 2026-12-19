@@ -1,11 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod agent_worker;
+mod offline_startup;
+mod agent_read_only_startup;
 mod foreground;
 mod time_observer;
 mod hdr_observer;
 mod display_query;
+#[allow(dead_code)] // Pure adapter; not wired to any command or observer.
+mod windows_color_evidence;
 mod ble;
 mod webview_memory;
 mod lifecycle;
+mod fixture_preview;
+mod desktop_preferences;
 use foreground::Observer;
 use redmi_wire_core::{live::LiveDevice, lab::Request, lab_store::LabStore};
 use serde_json::{json, Value};
@@ -172,6 +179,35 @@ async fn switch_source(session_id: u32, source: u8, state: tauri::State<'_, Shar
     }).await.map_err(|e| e.to_string())?
 }
 
+// Closed, built-in fixture replay; no managed state or native observer is passed in.
+#[tauri::command]
+fn preview_fixture_session(scenario: String) -> Result<Value, String> {
+    fixture_preview::replay(&scenario)
+}
+
+// Opt-in closed drill: no managed state, dispatch, or native observer.
+#[tauri::command]
+fn preview_fixture_brightness(scenario: String) -> Result<Value, String> {
+    fixture_preview::brightness(&scenario)
+}
+
+#[tauri::command]
+fn preview_fixture_volume(scenario: String) -> Result<Value, String> {
+    fixture_preview::volume(&scenario)
+}
+
+// Deliberately has no application state, provider, device or endpoint argument.
+#[tauri::command]
+fn replay_agent_controls(
+    window: tauri::WebviewWindow,
+    target: redmi_wire_core::desktop_agent_dashboard::control::Control,
+    scenario: redmi_wire_core::desktop_agent_dashboard::control_replay::Scenario,
+) -> Result<redmi_wire_core::desktop_agent_dashboard::control_replay::Report, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
+    redmi_wire_core::desktop_agent_dashboard::control_replay::run(target, scenario)
+        .map_err(|_| "离线演练条件不满足".into())
+}
+
 // This state is distinct from the actual ADB session. No transport is reachable here.
 #[tauri::command]
 async fn offline_lab(request: Value, state: tauri::State<'_, Arc<Mutex<LabStore>>>) -> Result<Value, String> {
@@ -188,6 +224,72 @@ async fn offline_lab(request: Value, state: tauri::State<'_, Arc<Mutex<LabStore>
 fn plan_current_rule_event(target: String, lab: tauri::State<'_, Arc<Mutex<LabStore>>>) -> Result<Value, String> {
     lab.try_lock().map_err(|_| "规则数据正在更新，请重试。")?.host_actions(&target)
 }
+
+// Explicit rule preview from supplied civil-time facts; never a host event.
+#[tauri::command]
+fn preview_civil_rule_event(request: Value, lab: tauri::State<'_, Arc<Mutex<LabStore>>>) -> Result<Value, String> {
+    lab.try_lock().map_err(|_| "规则数据正在更新，请重试。")?.preview_civil_rules(request)
+}
+
+type AgentSelectionOwner = redmi_wire_core::desktop_agent_dashboard::owner::SelectionOwner;
+type AgentSelectionStatus = redmi_wire_core::desktop_agent_dashboard::owner::Status;
+
+#[tauri::command]
+fn agent_selection_status(window: tauri::WebviewWindow, owner: tauri::State<'_, AgentSelectionOwner>) -> Result<AgentSelectionStatus, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
+    owner.status().map_err(|error| format!("{error:?}"))
+}
+
+#[tauri::command]
+async fn select_agent_candidate(window: tauri::WebviewWindow, revision: u64, generation: u64, id: usize,
+    owner: tauri::State<'_, AgentSelectionOwner>, worker: tauri::State<'_, agent_worker::AgentWorker>,
+) -> Result<AgentSelectionStatus, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
+    let status = owner.select(revision, generation, id).map_err(|error| format!("{error:?}"))?;
+    worker.notify_retire();
+    Ok(status)
+}
+
+#[tauri::command]
+async fn cancel_agent_selection(window: tauri::WebviewWindow, revision: u64, generation: u64,
+    owner: tauri::State<'_, AgentSelectionOwner>, worker: tauri::State<'_, agent_worker::AgentWorker>,
+) -> Result<AgentSelectionStatus, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
+    let status = owner.cancel(revision, generation).map_err(|error| format!("{error:?}"))?;
+    worker.notify_retire();
+    Ok(status)
+}
+
+#[tauri::command]
+async fn connect_selected_agent(window: tauri::WebviewWindow, revision: u64, generation: u64,
+    worker: tauri::State<'_, agent_worker::AgentWorker>,
+) -> Result<AgentSelectionStatus, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
+    let worker = worker.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || worker.connect(revision, generation))
+        .await.map_err(|_| "Agent 工作进程不可用")?
+}
+
+#[tauri::command]
+async fn refresh_agent_dashboard(window: tauri::WebviewWindow, revision: u64, generation: u64,
+    worker: tauri::State<'_, agent_worker::AgentWorker>,
+) -> Result<redmi_wire_core::desktop_agent_dashboard::worker::ReadSnapshot, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
+    let worker = worker.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || worker.read(revision, generation))
+        .await.map_err(|_| "Agent 工作进程不可用")?
+}
+
+#[tauri::command]
+async fn read_agent_picture(window: tauri::WebviewWindow, revision: u64, generation: u64,
+    worker: tauri::State<'_, agent_worker::AgentWorker>,
+) -> Result<redmi_wire_core::desktop_agent_dashboard::worker::PictureSnapshot, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
+    let worker = worker.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || worker.read_picture(revision, generation))
+        .await.map_err(|_| "Agent 工作进程不可用")?
+}
+
 
 type ForegroundObserver = Arc<Mutex<Observer>>;
 
@@ -328,12 +430,53 @@ fn set_window_shortcut(app: tauri::AppHandle, enabled: bool) -> Result<bool, Str
     Ok(shortcuts.is_registered(key))
 }
 
+// These settings commands have no filesystem path argument and no startup caller.
+#[tauri::command]
+async fn load_desktop_preferences(
+    window: tauri::WebviewWindow,
+    settings: tauri::State<'_, desktop_preferences::Managed>,
+) -> Result<Value, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
+    let directory = window.app_handle().path().app_config_dir().map_err(|_| "unavailable")?;
+    let owner = Arc::clone(settings.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        owner.lock().map_err(|_| "unavailable")?.load(&directory)
+    }).await.map_err(|_| "unavailable")?.map_err(str::to_owned)
+}
+
+#[tauri::command]
+async fn save_desktop_preferences(
+    window: tauri::WebviewWindow,
+    settings: tauri::State<'_, desktop_preferences::Managed>,
+    token: String,
+    draft: Value,
+) -> Result<Value, String> {
+    if window.label() != "main" { return Err("unavailable".into()); }
+    let directory = window.app_handle().path().app_config_dir().map_err(|_| "unavailable")?;
+    let owner = Arc::clone(settings.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        owner.lock().map_err(|_| "unavailable")?.save(&directory, &token, &draft)
+    }).await.map_err(|_| "unavailable")?.map_err(str::to_owned)
+}
+
 fn main() {
+    if let Some(mode) = offline_startup::command_line() {
+        offline_startup::run(mode);
+        return;
+    }
+    match agent_read_only_startup::command_line() {
+        agent_read_only_startup::Intent::ReadOnly(path) => return agent_read_only_startup::run(Some(path)),
+        agent_read_only_startup::Intent::Invalid => return agent_read_only_startup::run(None),
+        agent_read_only_startup::Intent::Default => {}
+    }
     tauri::Builder::default()
         .manage(Shared::default())
+        .manage(desktop_preferences::Managed::default())
         .manage(DeviceBusy::default())
         .manage(ForegroundObserver::default())
         .manage(ClockObserver::default())
+        .manage(AgentSelectionOwner::default())
+        .manage(agent_worker::AgentWorker::default())
         .manage(HdrObserver::default())
         .on_window_event(|window,event|{
             if window.label()=="main" && matches!(event,tauri::WindowEvent::Focused(_)){
@@ -378,7 +521,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, target_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, offline_lab, plan_current_rule_event, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
+        .invoke_handler(tauri::generate_handler![diagnose, inspect_lan_remote, step_lan_volume, target_lan_volume, discover_adb, close_session, authorize_source, vendor_probe, picture_evidence, switch_source, shortcut_enabled, set_window_shortcut, preview_fixture_session, preview_fixture_brightness, preview_fixture_volume, load_desktop_preferences, save_desktop_preferences, offline_lab, plan_current_rule_event, preview_civil_rule_event, agent_selection_status, select_agent_candidate, cancel_agent_selection, connect_selected_agent, refresh_agent_dashboard, read_agent_picture, replay_agent_controls, foreground_status, set_foreground_observer, windows_displays, change_windows_hdr, scan_ble, probe_ble, apply_ble, time_status, set_time_observer, hdr_status, set_hdr_observer, sync_window_memory, report_ui_ready, connection_epoch])
         .run(tauri::generate_context!())
         .expect("could not run Monitor Studio");
 }

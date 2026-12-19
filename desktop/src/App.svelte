@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { native, diagnose, sourceName, initial, previewInputs, displayName, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession, authorizeSource, vendorProbe, syncWindowMemory, connectionEpoch, pictureEvidence } from './device'
+  import AgentConnection from "./AgentConnection.svelte"
+  import { offlinePreview, native, diagnose, sourceName, initial, previewInputs, displayName, shortcutEnabled, setWindowShortcut, discoverAdb, closeSession, authorizeSource, vendorProbe, syncWindowMemory, connectionEpoch, pictureEvidence } from './device'
   import { applyControl, canControlSource } from './control'
   import type { LiveConnection, Input, Discovery, VendorProbe, PictureEvidence, CacheValue } from './device'
   import { builtins, picture, presetName, loadPreferences, savePreferences, parsePreferences } from './preferences'
@@ -13,7 +14,8 @@
     ['audio', '音频', 'M3 9h4l5-4v14l-5-4H3z M16 9a4 4 0 0 1 0 6 M19 6a8 8 0 0 1 0 12'],
     ['system', '系统', 'M5 4h14v16H5z M8 8h8 M8 12h8 M8 16h4'],
     ['automation', '自动化', 'M13 2 4 13h7l-1 9 10-12h-8z'],
-    ['settings', '设置', 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2']
+    ['settings', '设置', 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2'],
+    ['fixture', '虚构回放', 'M4 4h16v16H4z M10 8l6 4-6 4z']
   ] as const
   type Page = typeof pages[number][0]
   let page = $state<Page>('overview')
@@ -119,7 +121,7 @@
   let message = $state('')
   let requestedSource = $state<Input>('DP')
   let error = $state('')
-  const activeTitle = $derived(demo || page === 'settings' ? (pages.find(p => p[0] === page)?.[1] ?? '概览') : '显示器')
+  const activeTitle = $derived(demo || page === 'settings' || page === 'fixture' ? (pages.find(p => p[0] === page)?.[1] ?? '概览') : '显示器')
   const labels: Record<string, string> = {
     model: '设备型号', fingerprint: '固件标识', android: 'Android 版本', kernel: '内核',
     size: '逻辑分辨率', density: '显示密度', graphics_4kui: '4K UI 属性',
@@ -285,8 +287,9 @@
           </button>
         {/each}
       {:else}
-        <button class:active={page!=='settings'} aria-label="显示器" aria-current={page!=='settings'?'page':undefined} onclick={()=>page='overview'}>{@render icon(pages[1][2])}<span>显示器</span></button>
+        <button class:active={page!=='settings' && page!=='fixture'} aria-label="显示器" aria-current={page!=='settings' && page!=='fixture'?'page':undefined} onclick={()=>page='overview'}>{@render icon(pages[1][2])}<span>显示器</span></button>
         <button class:active={page==='settings'} aria-label="设置" aria-current={page==='settings'?'page':undefined} onclick={()=>page='settings'}>{@render icon(pages[6][2])}<span>设置</span></button>
+        <button class:active={page==='fixture'} aria-label="虚构回放" aria-current={page==='fixture'?'page':undefined} onclick={()=>page='fixture'}>{@render icon(pages[7][2])}<span>虚构回放</span></button>
       {/if}
     </nav>
     <div class="rail-footer"><span class="dot" class:live={!demo && report !== null}></span>{demo ? '模拟模式' : report ? '已连接' : '未连接'}<small>v0.1.0</small></div>
@@ -299,14 +302,26 @@
         <button class="quiet" onclick={() => theme = theme === 'dark' ? 'light' : 'dark'} aria-label="切换深浅色">
           {@render icon('M12 3a9 9 0 1 0 9 9A7 7 0 0 1 12 3z')}
         </button>
-        <label class="mode-switch"><input class="toggle" type="checkbox" bind:checked={demo} onchange={()=>{invalidate();page='overview';lanOpened=false}} disabled={busy}/> 模拟模式</label>
+        {#if offlinePreview}
+          <span role="status">离线预览 · 不连接设备</span>
+        {:else}
+          <label class="mode-switch"><input class="toggle" type="checkbox" bind:checked={demo} onchange={()=>{invalidate();page='overview';lanOpened=false}} disabled={busy}/> 模拟模式</label>
+        {/if}
       </div>
     </header>
 
     <section class="content">
       <div class="page-heading"><h1>{activeTitle}</h1></div>
 
-      {#if !demo && page !== 'settings'}
+      {#if page === 'fixture'}
+        {#await import('./FixturePreview.svelte')}
+          <p class="hint">正在加载…</p>
+        {:then module}
+          <module.default {native}/>
+        {:catch}
+          <p class="error" role="alert">无法加载虚构回放。</p>
+        {/await}
+      {:else if !demo && page !== 'settings'}
         {#await import('./DisplayStatus.svelte')}
           <p class="hint">正在读取显示器…</p>
         {:then module}
@@ -327,6 +342,7 @@
             <label for="address">显示器 IP 地址</label>
             <div class="connect-row"><input id="address" placeholder="192.168.2.100:5555" bind:value={address} oninput={invalidate} disabled={busy}/><button class="primary" type="submit" disabled={!native || busy || !address.trim()}>{busy ? '正在连接…' : connection?'重新连接':'连接'}</button></div>
           </form>
+          <AgentConnection supported={native}/>
           <details class="extra"><summary>连接选项</summary><label class="mode-switch"><input type="checkbox" class="toggle" bind:checked={retryConnection} disabled={busy||!native}/> 连接失败时重试</label></details>
           {#if connection}<button style="margin-top:12px" disabled={busy} onclick={disconnectDevice}>断开连接</button>{/if}
           {#if !native}<p class="hint">连接设备需要桌面程序。</p>{/if}
@@ -484,6 +500,13 @@
           {#if localWarning}<p class="hint" role="status">{localWarning}</p>{/if}
           {#if backupMessage}<p class="hint" role="status">{backupMessage}</p>{/if}
         </section>
+        {#await import('./DesktopPreferences.svelte')}
+          <p class="hint">正在加载应用偏好存档…</p>
+        {:then module}
+          <module.default {native}/>
+        {:catch}
+          <p class="error" role="alert">无法加载应用偏好存档。</p>
+        {/await}
         <section class="panel">
           <div class="panel-heading"><div><h2>托盘与快捷键</h2></div></div>
           <div class="control-row"><span>Ctrl + Shift + M 打开窗口</span><button disabled={!native || shortcutBusy} onclick={toggleShortcut}>{shortcut ? '关闭快捷键' : '启用快捷键'}</button></div>

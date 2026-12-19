@@ -1,0 +1,93 @@
+name: Build private Windows migration preview
+on:
+  push:
+    branches:
+      - feature/gprocopilot-python-parity
+    paths:
+      - '.github/workflows/migration-private-windows-package.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: migration-private-windows-package-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.event.repository.private == true && github.ref == 'refs/heads/feature/gprocopilot-python-parity'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24.24.0'
+          architecture: x64
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build the unsigned Windows x64 installer without running it
+        shell: pwsh
+        env:
+          CI: 'true'
+        run: |
+          rustup toolchain install 1.92.0 --profile minimal
+          $env:RUSTUP_TOOLCHAIN = '1.92.0'
+          $hostLine = rustc -vV | Select-String '^host: '
+          if ("$hostLine" -ne 'host: x86_64-pc-windows-msvc') { throw "Unexpected compiler: $hostLine" }
+          npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git diff --exit-code -- package-lock.json src-tauri/Cargo.lock ../experiments/rust-core/Cargo.lock
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify PE architecture and record the source revision
+        shell: pwsh
+        run: |
+          function Assert-X64Executable([string]$path) {
+            $bytes = [IO.File]::ReadAllBytes((Resolve-Path $path).Path)
+            if ($bytes.Length -lt 64 -or [BitConverter]::ToUInt16($bytes, 0) -ne 0x5A4D) { throw 'Missing DOS header' }
+            $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+            if ($pe -lt 64 -or $pe -gt $bytes.Length - 6) { throw 'Invalid PE offset' }
+            if ([BitConverter]::ToUInt32($bytes, $pe) -ne 0x4550) { throw 'Missing PE signature' }
+            if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) { throw 'Application is not x64' }
+          }
+          $output = 'src-tauri/target/x86_64-pc-windows-msvc/release'
+          Assert-X64Executable (Join-Path $output 'redmi-monitor-studio.exe')
+          $installer = @(Get-ChildItem (Join-Path $output 'bundle/nsis') -Filter '*-setup.exe' -File)
+          if ($installer.Count -ne 1) { throw 'Expected exactly one NSIS installer' }
+          $bytes = [IO.File]::ReadAllBytes($installer[0].FullName)
+          if ($bytes.Length -lt 64 -or [BitConverter]::ToUInt16($bytes, 0) -ne 0x5A4D) { throw 'Installer is not an executable' }
+          New-Item -ItemType Directory -Path 'private-windows-preview' | Out-Null
+          $file = 'Redmi-Monitor-Studio-x64-preview-setup.exe'
+          Copy-Item $installer[0].FullName "private-windows-preview/$file"
+          $hash = (Get-FileHash "private-windows-preview/$file" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $file" | Set-Content 'private-windows-preview/SHA256SUMS.txt' -Encoding ascii
+          @(
+            'Private unsigned migration preview.'
+            "Source commit: $env:GITHUB_SHA"
+            'Windows x64 application, NSIS installer.'
+            'Installer not executed; isolated native renderer smoke required before upload.'
+            'No real monitor access or control; not a functional parity release.'
+          ) | Set-Content 'private-windows-preview/BUILD.txt' -Encoding utf8
+      - name: Start only the isolated offline renderer
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'src-tauri/target/x86_64-pc-windows-msvc/release/redmi-monitor-studio.exe').Path
+          $process = Start-Process -FilePath $exe -ArgumentList '--offline-ui-smoke' -PassThru
+          try {
+            if (-not $process.WaitForExit(60000)) { throw 'Isolated renderer did not report readiness' }
+            if ($process.ExitCode -ne 65) { throw "Isolated renderer did not confirm readiness (exit $($process.ExitCode))" }
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: redmi-monitor-studio-private-x64-${{ github.sha }}
+          path: desktop/private-windows-preview/
+          if-no-files-found: error
+          retention-days: 7
