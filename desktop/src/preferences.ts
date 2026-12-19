@@ -1,4 +1,4 @@
-import { initial, previewInputs } from './device'
+import { initial, offlinePreview, previewInputs } from './device'
 import type { Input } from './device'
 
 export type Theme = 'system' | 'light' | 'dark'
@@ -79,6 +79,7 @@ export function parsePreferences(text: string): Preferences {
   }
 }
 export function loadPreferences(): { value: Preferences; warning: string } {
+  if (offlinePreview) return { value: defaults(), warning: '' }
   try {
     const raw = localStorage.getItem(storageKey)
     return { value: raw === null ? defaults() : parsePreferences(raw), warning: '' }
@@ -91,6 +92,7 @@ export function loadPreferences(): { value: Preferences; warning: string } {
   }
 }
 export function savePreferences(serialized: string): void {
+  if (offlinePreview) return
   const previous=localStorage.getItem(storageKey)
   if(previous===serialized)return
   if(previous!==null){

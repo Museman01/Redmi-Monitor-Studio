@@ -1,5 +1,5 @@
 import { mount, tick } from 'svelte'
-import { native, reportUiReady } from './device'
+import { offlinePreview, native, reportUiReady, signalOfflinePreviewReady } from './device'
 import App from './App.svelte'
 import './app.css'
 import './glass.css'
@@ -12,6 +12,7 @@ void tick().then(()=>{
   requestAnimationFrame(()=>requestAnimationFrame(()=>{
     const ready=performance.now()
     performance.mark('rms-ui-ready')
-    if(native)void reportUiReady(ready).catch(()=>{})
+    if(offlinePreview) void signalOfflinePreviewReady().catch(()=>{})
+    else if(native)void reportUiReady(ready).catch(()=>{})
   }))
 })
