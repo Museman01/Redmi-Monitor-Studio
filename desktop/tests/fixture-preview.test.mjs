@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { brightnessScenarios, formatReading, replayFixture, scenarios, simulateBrightness } from '../src/fixturePreview.ts'
+import { brightnessScenarios, formatReading, formatSwitchReading, replayFixture, scenarios, simulateBrightness } from '../src/fixturePreview.ts'
 
 test('all choices invoke only the closed mock fixture command', async () => {
   const calls = []
@@ -100,4 +100,16 @@ test('brightness drill is manually triggered and has no live-control handoff', a
   assert.match(component, /brightnessReport\.current \?\? '未知'/)
   assert.match(native, /fn preview_fixture_brightness\(scenario: String\) -> Result<Value, String> \{\s+fixture_preview::brightness\(&scenario\)\s+\}/)
   assert.match(native, /generate_handler!\[[^\]]*\bpreview_fixture_brightness\b/)
+})
+
+test('renders independent simulated audio values without converting false or missing to each other', async () => {
+  assert.equal(formatSwitchReading({ status: 'observed', value: false }), '关（观测）')
+  assert.equal(formatSwitchReading({ status: 'observed', value: true }), '开（观测）')
+  assert.equal(formatSwitchReading({ status: 'read-failed', value: null }), '读取失败')
+  assert.equal(formatSwitchReading({ status: 'unsupported', value: null }), '不支持')
+  const component = await readFile(new URL('../src/FixturePreview.svelte', import.meta.url), 'utf8')
+  assert.match(component, /formatReading\(frame\.current\.volumeNative\)/)
+  assert.match(component, /formatReading\(frame\.current\.volumeMax\)/)
+  assert.match(component, /formatSwitchReading\(frame\.current\.muted\)/)
+  assert.match(component, /frame\.current\.gameMode === null/)
 })
