@@ -69,3 +69,16 @@ IPC for this operation.
 Only fictional, in-memory Rust fixtures exercise the provider boundary; they
 do not establish interoperability with a physical device or verify any
 native transport, credentials, system clock, or deployed updater.
+
+### Native client phase composition
+
+The opt-in Agent provider runs the existing documented Agent client proof on the
+same independently verified transport as hello, ACK and ordinary protocol
+requests. One deadline covers the opening exchange and client authentication;
+frames are bounded and never dispatched to an alias or retry connection.
+The Windows worker can compose this with its exact-scope Credential Manager
+lookup. Only an explicitly tagged `AGV3KEY1` payload of exactly 32 key bytes can
+be consumed as client credentials; existing opaque payloads are not reinterpreted.
+The account-owned handle will not yield the material to a different endpoint or
+selection. The product still needs a trusted transport implementation and an
+authorized enrollment path before this can connect to any real device.

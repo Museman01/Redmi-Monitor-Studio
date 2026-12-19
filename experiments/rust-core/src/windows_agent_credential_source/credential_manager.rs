@@ -78,7 +78,34 @@ mod native {
 
     /// An opaque native allocation scoped to the current owner thread. Its
     /// contents do not implement formatting, serialization, or byte access.
-    pub struct WindowsNamedCredential(NonNull<CREDENTIALW>);
+    pub struct WindowsNamedCredential {
+        raw: NonNull<CREDENTIALW>,
+        #[cfg(feature = "agent-client-proof")]
+        scope: DeviceScope,
+    }
+
+    #[cfg(feature = "agent-client-proof")]
+    impl crate::agent_provider::ScopedClientCredential for WindowsNamedCredential {
+        fn release(
+            self, scope: &DeviceScope, generation: u64,
+        ) -> Result<crate::agent_client_proof::ClientToken, crate::agent_trusted_session::ProviderError> {
+            use crate::agent_trusted_session::ProviderError;
+            let denied = ProviderError::AuthenticationFailed;
+            if self.scope != *scope || generation == 0 { return Err(denied); }
+            // SAFETY: this owned CredReadW row and its blob remain allocated.
+            // Its shape and routing metadata were checked before it left the store.
+            let row = unsafe { self.raw.as_ref() };
+            let size = row.CredentialBlobSize as usize;
+            if row.CredentialBlob.is_null() || size > MAX_RECORD_LEN { return Err(denied); }
+            // SAFETY: the row owns the blob until the consuming handle drops.
+            let blob = unsafe { std::slice::from_raw_parts(row.CredentialBlob, size) };
+            let host_size = usize::from(*blob.get(8).ok_or(denied)?);
+            let payload = blob.get(super::HEADER_LEN + host_size..).ok_or(denied)?;
+            let key: [u8; 32] = payload.strip_prefix(b"AGV3KEY1").ok_or(denied)?
+                .try_into().map_err(|_| denied)?;
+            Ok(crate::agent_client_proof::ClientToken::from_owned_bytes(scope.clone(), generation, key))
+        }
+    }
 
     impl fmt::Debug for WindowsNamedCredential {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -89,7 +116,7 @@ mod native {
     impl Drop for WindowsNamedCredential {
         fn drop(&mut self) {
             // SAFETY: exactly one successful CredReadW transferred ownership.
-            unsafe { CredFree(self.0.as_ptr().cast()) }
+            unsafe { CredFree(self.raw.as_ptr().cast()) }
         }
     }
 
@@ -126,10 +153,14 @@ mod native {
                     _ => Err(StoreError::Unavailable),
                 };
             }
-            let owner = WindowsNamedCredential(NonNull::new(raw).ok_or(StoreError::InvalidRecord)?);
+            let owner = WindowsNamedCredential {
+                raw: NonNull::new(raw).ok_or(StoreError::InvalidRecord)?,
+                #[cfg(feature = "agent-client-proof")]
+                scope: key.scope().clone(),
+            };
             let invalid = StoreError::InvalidRecord;
             // SAFETY: the owner retains the successful CredReadW allocation.
-            let row = unsafe { owner.0.as_ref() };
+            let row = unsafe { owner.raw.as_ref() };
             if row.Type != CRED_TYPE_GENERIC
                 || row.Persist != CRED_PERSIST_LOCAL_MACHINE
                 || row.Flags != 0

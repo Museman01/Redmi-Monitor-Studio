@@ -191,6 +191,8 @@ pub mod agent_audio;
 pub mod agent_read;
 #[cfg(feature = "agent-client-proof")]
 pub mod agent_client_proof;
+#[cfg(feature = "agent-client-proof")]
+pub mod agent_provider;
 pub mod display_catalog;
 pub mod source_switch;
 pub mod shell_state;

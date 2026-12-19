@@ -71,7 +71,12 @@ impl ExactDeadlineClock {
         }
     }
 
-    /// Construct the read-only bridge in this exact clock domain.
+    #[cfg(feature = "agent-client-proof")]
+    pub(crate) fn budget(&self, deadline_ms: u64) -> OperationBudget<'_> {
+        OperationBudget { clock: self, deadline_ms }
+    }
+
+    /// Construct the session bridge in this exact clock domain.
     pub fn bridge<D: ExactDeadlineDriver>(
         &self,
     ) -> Result<SessionBridge<ExactDeadlineChannel<D>, impl FnMut() -> u64>, SessionError> {
