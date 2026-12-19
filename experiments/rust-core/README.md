@@ -7,11 +7,11 @@ Rust implementation of BLE wire encoding, bounded framing, strict JSON response 
     cargo test --manifest-path experiments/rust-core/Cargo.toml
     cargo run --manifest-path experiments/rust-core/Cargo.toml -- 192.168.2.100
 
-Classify a previously saved binary EDID without ADB, display enumeration, or a network connection:
+Classify a previously saved binary EDID without ADB, display enumeration, or an explicit device connection:
 
     cargo run --manifest-path experiments/rust-core/Cargo.toml -- identify-edid --file saved-edid.bin
 
-This offline subcommand reports a registry candidate only. It rejects malformed blocks and non-regular files and never reports the source path, descriptor text, serial, or raw bytes. It cannot verify current attachment, firmware, or write compatibility. Python's installed `gpro-copilot identify-edid` remains the reference; this is the separate experimental Rust CLI.
+Choose a file from a known local directory. The path checks do not identify network mounts or promise isolation from concurrent file replacement. This offline subcommand reports a registry candidate only. It rejects malformed blocks and non-regular files and never reports the source path, descriptor text, serial, or raw bytes. It cannot verify current attachment, firmware, or write compatibility. Python's installed `gpro-copilot identify-edid` remains the reference; this is the separate experimental Rust CLI.
 
 The positional address diagnostics command is read-only. It requires an authorized ADB connection; a custom executable can be selected with --adb. The source backend checks the independently known 2025 Android model before writing. Last-source readback does not establish visual success.
 
