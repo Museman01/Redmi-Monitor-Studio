@@ -2,14 +2,13 @@
   import { invoke } from '@tauri-apps/api/core'
   import { onDestroy } from 'svelte'
 
-  type Candidate = {id: number; host: string; port: number}
-  type Status = {
-    revision: number; generation: number; providerConfigured: boolean
-    selectedId: number | null; phase: 'disconnected' | 'pending' | 'provider_verified' | 'failed'
-    candidates: Candidate[]
-  }
+  import { acceptsAgentSelectionStatus, parseAgentSelectionStatus,
+    type AgentSelectionAction, type AgentSelectionStatus } from './agentSelectionStatus'
+
   let { supported }: { supported: boolean } = $props()
-  let selection = $state<Status | null>(null)
+  let selection = $state<AgentSelectionStatus | null>(null)
+  // Keep the last accepted snapshot even if a failed refresh hides it.
+  let watermark: AgentSelectionStatus | null = null
   let chosen = $state('')
   let busy = $state(false)
   let error = $state('')
@@ -20,7 +19,7 @@
     : selection?.phase === 'failed' ? '验证失败，未建立连接' : '未连接')
 
   onDestroy(() => { ++ticket })
-  async function act(action: 'status' | 'select' | 'cancel') {
+  async function act(action: AgentSelectionAction) {
     if (!supported || busy) return
     const request = ++ticket
     const snapshot = selection
@@ -29,16 +28,16 @@
     busy = true
     error = ''
     try {
-      const returned = action === 'status' ? await invoke<Status>('agent_selection_status') :
-        await invoke<Status>(action === 'select' ? 'select_agent_candidate' : 'cancel_agent_selection', {
+      const raw = action === 'status' ? await invoke<unknown>('agent_selection_status') :
+        await invoke<unknown>(action === 'select' ? 'select_agent_candidate' : 'cancel_agent_selection', {
           revision: snapshot!.revision, generation: snapshot!.generation, ...(action === 'select' ? { id } : {})
         })
       if (request !== ticket) return
-      if (snapshot && (returned.revision < snapshot.revision || returned.generation < snapshot.generation ||
-          (action !== 'status' && (returned.revision !== snapshot.revision || returned.generation <= snapshot.generation || (action === 'select' && returned.selectedId !== id) ||
-            (action === 'cancel' && returned.selectedId !== null))))) {
-        selection = null; chosen = ''; error = '选择已变更，请重新查看。'; return
+      const returned = parseAgentSelectionStatus(raw)
+      if (!returned || !acceptsAgentSelectionStatus(action, watermark, returned, id)) {
+        selection = null; chosen = ''; error = '选择已变更或状态无效，请重新查看。'; return
       }
+      watermark = returned
       selection = returned
       chosen = returned.selectedId === null ? '' : String(returned.selectedId)
     } catch {
