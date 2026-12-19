@@ -88,14 +88,14 @@
     if (!readNumber(brightness, 0) || !readNumber(contrast, 0) || !readNumber(saturation, 0) || !readNumber(sharpness, 0)) return null
     return {brightness, contrast, saturation, sharpness}
   }
-  async function operate(kind: 'connect' | 'read' | 'picture') {
+  async function operate(kind: 'connect' | 'read' | 'picture' | 'all') {
     const snapshot = selection
     if (!supported || busy || !snapshot || snapshot.selectedId === null
       || snapshot.phase !== (kind === 'connect' ? 'pending' : 'provider_verified')) return
     const request = ++ticket
     busy = true
-    if (kind === 'connect' || kind === 'read') observation = null
-    if (kind === 'connect' || kind === 'picture') picture = null
+    if (kind !== 'picture') observation = null
+    if (kind !== 'read') picture = null
     error = ''
     const stamp = {revision: snapshot.revision, generation: snapshot.generation}
     try {
@@ -110,18 +110,27 @@
         watermark = updated
         selection = updated
       } else {
-        const raw = await invoke<unknown>(kind === 'picture' ? 'read_agent_picture' : 'refresh_agent_dashboard', stamp)
-        if (request !== ticket) return
-        const levels = kind === 'picture' ? decodePicture(raw, snapshot) : null
-        const value = kind === 'read' ? decodeRead(raw, snapshot) : null
-        if (!value && !levels) throw Error('invalid observation')
+        let value: AgentObservation | null = null
+        let levels: PictureLevels | null = null
+        if (kind !== 'picture') {
+          value = decodeRead(await invoke<unknown>('refresh_agent_dashboard', stamp), snapshot)
+          if (request !== ticket) return
+          if (!value) throw Error('invalid observation')
+        }
+        if (kind !== 'read') {
+          levels = decodePicture(await invoke<unknown>('read_agent_picture', stamp), snapshot)
+          if (request !== ticket) return
+          if (!levels) throw Error('invalid picture')
+        }
         const current = parseAgentSelectionStatus(await invoke<unknown>('agent_selection_status'))
         if (request !== ticket) return
         if (!current || !acceptsAgentSelectionStatus('status', snapshot, current)
           || current.revision !== snapshot.revision || current.generation !== snapshot.generation
           || current.phase !== 'provider_verified' || current.selectedId !== snapshot.selectedId) throw Error('selection changed')
-        if (kind === 'picture') picture = levels
-        else observation = value
+        // Publish the grouped read only after both replies and the final
+        // ownership check agree. The reads themselves are sequential.
+        if (kind !== 'picture') observation = value
+        if (kind !== 'read') picture = levels
       }
     } catch {
       if (request !== ticket) return
@@ -155,6 +164,7 @@
         <button disabled={busy || chosen === ''} onclick={() => act('select')}>选择 Agent 目标</button>
         {#if selection.phase === 'pending'}<button disabled={busy} onclick={() => operate('connect')}>连接所选 Agent</button>{/if}
         {#if selection.phase === 'provider_verified'}
+          <button disabled={busy} onclick={() => operate('all')}>读取概览和图像参数</button>
           <button disabled={busy} onclick={() => operate('read')}>读取 Agent 状态</button>
           <button disabled={busy} onclick={() => operate('picture')}>读取图像参数</button>
         {/if}
