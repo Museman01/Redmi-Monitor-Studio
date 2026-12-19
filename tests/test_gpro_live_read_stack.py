@@ -93,15 +93,25 @@ class LiveReadStackTests(unittest.TestCase):
         self.assertEqual(peers[0].frames, [])
 
     def test_missing_optional_caps_and_disabled_jni_never_read_gated_domains(self):
+        from redmi_monitor.gpro_live_read import reply_view
+
         peers = []
         bridge = self.bridge(**{A: self.peer_factory(peers, caps={"jniExec": False})})
         bridge.connect(A, 39876, PAIR)
         self.assertEqual(self.reply(bridge).state.connection, Connection.CONNECTED)
         for page in ("picture", "audio", "game"):
             bridge.request(page)
-            state = self.reply(bridge).state
+            reply = self.reply(bridge)
+            state = reply.state
             self.assertEqual(state.selected, page)
             self.assertNotIn("signal_is_hdr", state.page.values)
+            if page == "audio":
+                self.assertIn("sound_effect_not_advertised", state.page.unavailable)
+                self.assertNotIn("sound_effect", state.page.unavailable)
+                self.assertEqual(state.page.values["volume"], 42)
+                self.assertIn("当前 Agent 未声明音效读取能力", reply_view(reply)[3])
+            else:
+                self.assertNotIn("sound_effect_not_advertised", state.page.unavailable)
         actual = peers[0].frames
         self.assertIn(("auth", None, None), actual)
         self.assertIn(("req", "state", None), actual)
@@ -259,6 +269,7 @@ class LiveReadStackTests(unittest.TestCase):
         self.assertEqual([page.values[key] for key in ("eq_band500", "eq_band1500", "eq_band4500")],
                          [-10, 0, 10])
         self.assertIn("sound_effect", page.unavailable)
+        self.assertNotIn("sound_effect_not_advertised", page.unavailable)
         bridge.request("audio")
         recovered = self.reply(bridge).state.page
         self.assertEqual(recovered.values["dap_dialogue_enhance"], 1)
