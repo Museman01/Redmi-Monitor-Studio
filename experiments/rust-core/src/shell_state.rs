@@ -5,6 +5,7 @@
 //! AppLaunchMode/AppLifecycleDelegate/MainWindowController and AppMenuBarPanel/StatusBarController.
 
 use crate::Source;
+pub mod tray_panel;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -352,6 +353,8 @@ pub struct ShellState {
     selection: Option<Page>,
     window: Window,
     tray_open: bool,
+    tray_epoch: Option<std::sync::Arc<()>>,
+    tray_full_observation: Option<std::sync::Arc<()>>,
     preferences: ShellPreferences,
     observed_startup: StartupObservation,
     reconciled: bool,
@@ -370,6 +373,8 @@ impl ShellState {
             selection: Some(Page::Overview),
             window: match mode { LaunchMode::Manual => Window::Visible, LaunchMode::Login => Window::Hidden },
             tray_open: false,
+            tray_epoch: None,
+            tray_full_observation: None,
             preferences,
             observed_startup: StartupObservation::Unknown,
             reconciled: false,
@@ -502,6 +507,9 @@ impl ShellState {
                     }
                 }
                 self.snapshot = snapshot;
+                self.tray_full_observation = (self.connected() && snapshot.source_generation.is_some()
+                    && self.pending_source.is_none())
+                    .then(|| std::sync::Arc::new(()));
                 if !self.connected() {
                     self.select(self.selection, &mut intents);
                 } else {
@@ -522,6 +530,7 @@ impl ShellState {
                 }) && self.snapshot.source_generation == Some(request.generation)
                 {
                     self.pending_source = None;
+                    self.tray_full_observation = None;
                     if self.source_revision.is_none_or(|floor| revision > floor) {
                         self.source_revision = Some(revision);
                         self.confirmed_source = observed;
@@ -543,6 +552,7 @@ impl ShellState {
             OpenMain | OpenSettings => {
                 let was_hidden = self.window == Window::Hidden;
                 self.tray_open = false;
+                self.tray_epoch = None;
                 if event == OpenSettings {
                     self.select(Some(Page::Settings), &mut intents);
                 }
@@ -560,16 +570,18 @@ impl ShellState {
             CloseMain | Quit => {
                 self.window = Window::Quitting;
                 self.tray_open = false;
+                self.tray_epoch = None;
                 intents.push(Intent::Quit);
             }
             OpenTray if !self.tray_open => {
                 self.tray_open = true;
+                self.tray_epoch = Some(std::sync::Arc::new(()));
                 if self.connected() {
                     intents.push(Intent::RefreshTrayOverviewAndVolume);
                 }
             }
             OpenTray => {}
-            DismissTray => self.tray_open = false,
+            DismissTray => { self.tray_open = false; self.tray_epoch = None; },
             SetCloseBehavior(behavior) if self.preferences.close_behavior != behavior => {
                 self.preferences.close_behavior = behavior;
                 intents.push(Intent::SavePreferences(self.preferences));
@@ -632,6 +644,7 @@ impl ShellState {
                             self.source_serial = serial;
                             let request = SourceRequest { generation, serial };
                             self.pending_source = Some((request, start_floor));
+                            self.tray_full_observation = None;
                             intents.push(Intent::RequestSource { request, source });
                         }
                     } else {
