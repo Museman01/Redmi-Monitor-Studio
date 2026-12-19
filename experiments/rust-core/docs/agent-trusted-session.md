@@ -82,3 +82,14 @@ be consumed as client credentials; existing opaque payloads are not reinterprete
 The account-owned handle will not yield the material to a different endpoint or
 selection. The product still needs a trusted transport implementation and an
 authorized enrollment path before this can connect to any real device.
+
+The optional TLS connector uses rustls with a privately provisioned trust
+anchor, an exact expected DNS name and a fixed socket address. The named
+dedicated Agent endpoint or relay must already be owner provisioned and
+restricted to the exact target; it establishes no trust in a separate,
+unverified downstream leg. There is no platform-root or cleartext fallback.
+The standard TLS handshake is checked before the client material is released,
+and each network step uses the same absolute budget. This connector is
+read-only above the client handshake, and the default build does not auto-load
+any route, trust anchor or credential. Loopback tests use throwaway certificates
+and do not touch monitors.

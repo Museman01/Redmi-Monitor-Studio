@@ -36,6 +36,9 @@ pub struct ExactDeadlineClock {
 }
 
 impl ExactDeadlineClock {
+    #[cfg(feature = "agent-verified-tls")]
+    pub(crate) fn same_instance(&self, other: &Self) -> bool { self.domain.same(&other.domain) }
+
     /// Start a process-local clock for the Agent worker. Create it inside
     /// that worker and share this same instance with its trusted provider.
     pub fn monotonic() -> Self {
@@ -129,6 +132,9 @@ pub struct OperationBudget<'a> {
 }
 
 impl OperationBudget<'_> {
+    #[cfg(feature = "agent-verified-tls")]
+    pub(crate) fn clock(&self) -> &ExactDeadlineClock { self.clock }
+
     pub fn deadline_ms(&self) -> u64 {
         self.deadline_ms
     }
