@@ -17,6 +17,7 @@ fn preparation_ack_and_confirmation_are_separate_steps() {
     );
     for report in [&ack_only, &confirmed] {
         assert_eq!(report.baseline, 26);
+        assert_eq!(report.requested, 48);
         assert_eq!(report.observed_after_ack, Some(26));
     }
     assert_eq!(ack_only.outcome, Outcome::Ack(Progress::AwaitingObservation));

@@ -9,7 +9,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "~2.13.1", features = ["tray-icon"] }
 serde_json = "1"
-redmi-wire-core = { path = "../../experiments/rust-core" }
+redmi-wire-core = { path = "../../experiments/rust-core", features = ["fixture-command-roundtrip"] }
 tauri-plugin-global-shortcut = "2"
 
 [target.'cfg(windows)'.dependencies]
