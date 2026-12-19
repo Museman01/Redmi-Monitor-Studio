@@ -25,7 +25,7 @@ fn fixture() -> OverviewFixture {
     OverviewFixture {
         before: hdmi(),
         after: hdmi(),
-        picture: Read::Observed(Picture { mode: Some(7), contrast: Some(0), color_temperature: Some(3),
+        picture: Read::Observed(Picture { backlight_mirror: None, mode: Some(7), contrast: Some(0), color_temperature: Some(3),
             gamut: Some(1), local_dimming: Some(2), sharpness: Some(63),
             dynamic_definition: Some(1), response_time: Some(3) }),
         signal_hdr: Read::Observed(false),
@@ -198,4 +198,66 @@ fn invalid_scalar_and_mirror_missing_are_not_defaulted() {
     assert_eq!(report.brightness_volume.volume_max, Reading::Unknown);
     assert_eq!(report.image_enhancement.sharpness, Reading::Unknown);
     assert_eq!(report.image_enhancement.response_time, Reading::Unknown);
+}
+
+fn mirror_only(after: Read<SourceSample>, mirror: u8) -> OverviewFixture {
+    OverviewFixture {
+        before: Read::Observed(SourceSample { desktop: None, external: Some(Source::Hdmi1) }),
+        after,
+        picture: Read::Observed(Picture { backlight_mirror: Some(mirror), mode: Some(7), ..Default::default() }),
+        device_state: Read::Failed,
+        ..fixture()
+    }
+}
+
+#[test]
+fn python_overview_settings_fallback_is_a_hint_not_agent_state() {
+    let mut model = connected();
+    let stable = Read::Observed(SourceSample { desktop: None, external: Some(Source::Hdmi1) });
+    publish(&mut model, stamp(1, 2), mirror_only(stable, 42));
+    let current = report(&model);
+    let backlight = &current.brightness_volume;
+    assert_eq!(backlight.backlight, Reading::Hint { value: 42, evidence: Evidence::FixtureBacklightMirror });
+    assert_eq!(backlight.backlight.display_value(), Some(42));
+    assert_eq!(backlight.backlight.value(), None);
+    assert_eq!(backlight.state_backlight, Reading::ReadFailed);
+    assert_eq!(backlight.xiaomi_backlight, Reading::ReadFailed);
+    assert_eq!(backlight.mirror_status, Reading::ReadFailed);
+    assert_eq!(current.input_source.last_external.value(), Some(Source::Hdmi1));
+    assert_eq!(current.input_source.active.value(), None);
+    assert_eq!(current.display_mode.mode, Reading::SourceUnconfirmed);
+    assert_eq!(current.display_mode.signal_hdr, Reading::SourceUnconfirmed);
+
+    publish(&mut model, stamp(1, 3), OverviewFixture {
+        device_state: fixture().device_state, ..mirror_only(stable, 42)
+    });
+    let backlight = &report(&model).brightness_volume;
+    assert_eq!(backlight.backlight.value(), Some(71));
+    assert_eq!(backlight.settings_backlight.display_value(), Some(42));
+    assert_eq!(backlight.state_backlight.value(), Some(71));
+    assert_eq!(backlight.mirror_status.value(), Some(MirrorStatus::Mismatch));
+}
+
+#[test]
+fn backlight_fallback_is_bounded_current_and_scope_local() {
+    let mut model = connected();
+    let stable = Read::Observed(SourceSample { desktop: None, external: Some(Source::Hdmi1) });
+    let shifted = Read::Observed(SourceSample { desktop: None, external: Some(Source::Hdmi2) });
+    for (revision, batch) in [
+        (2, mirror_only(shifted, 42)),
+        (3, mirror_only(stable, 0)),
+        (4, mirror_only(stable, 101)),
+        (5, OverviewFixture { capabilities: Capabilities { settings: Fact::Known(false), ..Default::default() },
+            ..mirror_only(stable, 42) }),
+    ] {
+        publish(&mut model, stamp(1, revision), batch);
+        assert_eq!(report(&model).brightness_volume.backlight.display_value(), None);
+    }
+    let old = model.begin_refresh(stamp(1, 6), Scope::Overview).unwrap();
+    let wrong = model.begin_refresh(stamp(1, 7), Scope::Audio).unwrap();
+    assert_eq!(model.publish_overview(old, mirror_only(stable, 42)), Err(Rejected::Obsolete));
+    assert_eq!(model.publish_overview(wrong, mirror_only(stable, 42)), Err(Rejected::WrongScope));
+    assert!(matches!(model.view().snapshot, Snapshot::Stale { .. }));
+    publish(&mut model, stamp(1, 8), OverviewFixture::default());
+    assert_eq!(report(&model).brightness_volume.backlight.display_value(), None);
 }

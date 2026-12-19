@@ -26,6 +26,11 @@ or a Windows view.
   signal values. Signal HDR outranks an explicitly labeled picture-mode
   inference. Backlight mirror comparison uses only the two members of one
   supplied state body; native volume is not converted to a percentage.
+  When state backlight is missing, the same overview refresh may display a
+  bounded global settings backlight as a hint, even with only a stable last
+  external connector. It never fills the state backlight or diagnostic pair.
+  Unlike the Python overview, Rust does not project other picture or HDR
+  observations from connector stability alone when desktop status is unknown.
 - Every report and its connection/capability context is synthetic. Automation
   and version are section markers only. This does not bind shell controls,
   device setup, source switching, host attachment, OS HDR, builtin brightness,
