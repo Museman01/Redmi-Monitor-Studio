@@ -131,4 +131,16 @@ fn argument_errors_cannot_fall_through_to_adb() {
         assert!(!error.contains("ADB:"));
         assert!(!error.contains("private-edid"));
     }
+
+    let dir = tempfile::tempdir().unwrap();
+    let valid = dir.path().join("saved.bin");
+    fs::write(&valid, fixture_edid(*b"XMI", 0x3009, 0)).unwrap();
+    let malformed = cmd()
+        .args(["--file", "--bogus", "--file"])
+        .arg(valid)
+        .output()
+        .unwrap();
+    assert_eq!(malformed.status.code(), Some(2));
+    assert!(malformed.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&malformed.stderr).contains("redmi-wire-core identify-edid"));
 }

@@ -11,7 +11,14 @@ fn identify_edid(mut args: impl Iterator<Item = OsString>) -> ExitCode {
             return ExitCode::SUCCESS;
         }
         if arg == "--file" && file.is_none() {
-            file = args.next().filter(|value| value == "-" || !value.as_encoded_bytes().starts_with(b"-"));
+            let Some(value) = args
+                .next()
+                .filter(|value| value == "-" || !value.as_encoded_bytes().starts_with(b"-"))
+            else {
+                eprintln!("{HELP}");
+                return ExitCode::from(2);
+            };
+            file = Some(value);
         } else if let Some(value) = arg.as_encoded_bytes().strip_prefix(b"--file=") {
             // Strip an ASCII prefix at an ASCII boundary, preserving native path encoding.
             if file.is_none() {
