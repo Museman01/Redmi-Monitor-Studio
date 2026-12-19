@@ -30,6 +30,16 @@ _FIELDS = {
 }
 
 
+# DisplayView and ControlOptionCatalog.Picture at upstream v1.0.6.
+# These are the supported readings of the existing scoped refresh, not defaults.
+_PICTURE_DETAIL_RANGES = {
+    "hue": (0, 100),
+    "sharpness": (0, 100),
+    "dynamic_definition": (0, 3),
+    "response_time": (1, 3),
+}
+
+
 @dataclass(frozen=True)
 class ReadOnlyPage:
     view: PageView
@@ -59,6 +69,9 @@ def project_page(
     if source_scope and desktop is not False:
         fields = tuple(field for field in fields if field not in {"input_source", "mode320hz", "freesync"})
     if resolved == "picture":
+        details = tuple(field for field, (low, high) in _PICTURE_DETAIL_RANGES.items()
+                        if type(value := getattr(result.snapshot, field)) is int and low <= value <= high)
+        fields = (*fields, *details)
         # DisplayView uses snapshot.isHDR (independent signal before preset),
         # and shows gain readbacks only for the custom color temperature.
         if not result.snapshot.is_hdr:

@@ -50,3 +50,7 @@ means the comparison ran, not that values agreed; exit 2 means invalid input. Ag
 the command accepts saved files and cannot establish their origin, physical
 identity, or that the operator observed the values on the display. Use files
 on a local drive. No connection, discovery, or write is made to a monitor.
+
+The Display page shows hue, sharpness, dynamic definition and the configured
+gray-to-gray response-time mode when the Agent returns values in the original
+option ranges. A response-time mode is not a measured response latency.

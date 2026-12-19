@@ -54,8 +54,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         phase = "creating the target directory"
         target = options.target.absolute()
-        target.mkdir(exist_ok=False)
-        created = True
+        if os.path.lexists(target):
+            raise FileExistsError("expected a new target directory")
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PYTHON", "PIP_"))}
         env.update(PIP_NO_INDEX="1", PIP_CONFIG_FILE=os.devnull, PIP_DISABLE_PIP_VERSION_CHECK="1")
 
@@ -63,6 +63,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             return subprocess.run(args, cwd=target, env=env, check=True, capture_output=True,
                                   text=True, encoding="utf-8", timeout=120).stdout
 
+        phase = "checking for Python venv and ensurepip"
+        subprocess.run(
+            (sys.executable, "-I", "-c", "import venv; import ensurepip; ensurepip.version()"),
+            env=env, check=True, capture_output=True, timeout=30,
+        )
+        phase = "creating the target directory"
+        target.mkdir(exist_ok=False)
+        created = True
         phase = "creating the Python virtual environment"
         run(sys.executable, "-I", "-m", "venv", str(target))
         bin_dir = target / ("Scripts" if os.name == "nt" else "bin")
@@ -83,6 +91,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         suffix = (" The new directory may contain a partial install; choose a different new target for a retry."
                   if created else " No target directory was created.")
+        if phase == "checking for Python venv and ensurepip":
+            suffix += " Use a Python installation with venv and ensurepip available."
         print(f"Preview setup failed while {phase} ({type(exc).__name__}).{suffix}", file=sys.stderr)
         return 2
     print(json.dumps({"installed": True, "executable": str(executable), "self_check": check},

@@ -90,6 +90,14 @@ def display_observation(field: str, value: object) -> tuple[str, str]:
     if field == "usb_power_supply" and type(value) is int:
         choice = dict(PowerOptions).get(value)
         return "USB-C 供电档位（设备设置，非实测功率）", choice or f"未知设置（{value}）"
+    if field == "hue" and type(value) is int:
+        return "色调", str(value)
+    if field == "sharpness" and type(value) is int:
+        return "锐度", str(value)
+    if field == "dynamic_definition" and type(value) is int:
+        return "动态清晰度", {0: "关", 1: "低", 2: "中", 3: "高"}.get(value, "未知")
+    if field == "response_time" and type(value) is int:
+        return "灰阶响应时间（设备设置）", {1: "普通", 2: "快速", 3: "高速"}.get(value, "未知")
     if field == "signal_is_hdr" and type(value) is bool:
         return "输入信号（Agent 回读）", "HDR" if value else "SDR"
     if field == "mode320hz" and type(value) is bool:

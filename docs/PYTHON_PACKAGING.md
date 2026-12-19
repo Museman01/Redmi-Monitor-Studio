@@ -110,6 +110,9 @@ The target must be a new directory. The installer verifies the included wheel
 against the bundle's checksum, installs with no index or dependencies into that
 directory, and runs the offline fixture check. The checksum checks integrity,
 not publisher authenticity. Use the Python installer only with a trusted bundle.
+Installation needs Python's `venv` and `ensurepip`. If the prerequisite check
+fails, the requested target is not created. The check does not guarantee that
+the virtual environment can be created at the chosen path.
 Before installing, run `python install_offline_preview.py --verify-only` to check
 the wheel bytes against the bundled checksum without creating a directory or
 running the wheel. If setup fails after creating the requested directory, the
@@ -288,3 +291,14 @@ opening a display or scanning the system, use
 format and checksums and prints a vendor/product ID and registry role only,
 not the serial, descriptor text or raw data. A match is not proof about the
 current device, firmware or write compatibility.
+
+To compare two saved rule libraries before keeping a merge or priority edit:
+
+```sh
+gpro-copilot rule-day --file before.json --compare candidate.json --day 2026-12-19
+```
+
+The report lists only nominal local-time spans whose winning rule or target
+profile ID changes, including spans that gain or lose a winner. It compares
+IDs, not preset settings or runtime session state. Neither library is changed
+and nothing is scheduled or applied.

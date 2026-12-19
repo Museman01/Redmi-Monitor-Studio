@@ -313,6 +313,14 @@ if (merge_rule_result.get("added_profiles") != 0 or merge_rule_result.get("added
            != {"matched": True, "rule_id": "merged-rule", "profile_id": "p2"}
         or restored.read_bytes() != before_merge or merge_archive.read_bytes() != archive_before):
     raise SystemExit("installed rule transfer did not rebind profile or preserve inputs")
+after_rule_transfer = merge_rule_copy.read_bytes()
+rule_diff = local_command(["rule-day", "--file", str(restored), "--compare", str(merge_rule_copy),
+                           "--day", "2026-12-19"])
+if (rule_diff.get("changed_minutes") != 180 or rule_diff.get("segments") != [
+        {"start": "01:00", "end": "04:00", "before": {"rule_id": "r1", "profile_id": "p1"},
+         "after": {"rule_id": "merged-rule", "profile_id": "p2"}}
+        ] or restored.read_bytes() != before_merge or merge_rule_copy.read_bytes() != after_rule_transfer):
+    raise SystemExit("installed rule-day comparison did not identify exact transferred-rule impact")
 from datetime import datetime, timezone
 from redmi_monitor.gpro_read_evidence import Scope, capture
 recorded = Path.cwd() / "fixture-read-evidence.json"
@@ -383,7 +391,7 @@ if local_command(pref_header + ["show"])["theme"] != "dark":
 print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": True,
                   "installed_offline_check": evidence, "installed_local_profiles": True,
                   "installed_local_preferences": True, "installed_profile_backup_restore": True,
-                  "installed_whole_day_preview": True,
+                  "installed_whole_day_preview": True, "installed_rule_day_comparison": True,
         "installed_schedule_transition_preview": True, "installed_profile_clone": True,
                   "installed_headless_demo": True, "installed_profile_compare": True,
                   "installed_fixture_exercises": True, "installed_profile_export_import": True,
