@@ -1,0 +1,282 @@
+use serde_json::{json, Value};
+use std::{fs, path::Path, process::{Command, Output}};
+
+const FORMAT: &str = "redmi-monitor-studio.profile-library";
+
+fn settings() -> Value {
+    json!({
+        "pictureMode":0,"lightSensor":true,"backlight":null,"brightness":0,"contrast":30,
+        "saturation":40,"hue":50,"sharpness":100,"colorTemp":0,"localDimming":0,
+        "dynamicDefinition":3,"responseTime":1,"colorSpace":7,
+        "rgbGains":{"red":123,"green":456,"blue":789,"secret":"rgb_secret"},
+        "hdrToneMapping":null,"unapproved":"settings_secret"
+    })
+}
+
+fn source() -> Value {
+    json!({
+        "profiles":[
+            {"id":"p2","name":"  夜 🌖\u{001c}","updatedAt":-0.0,"settings":settings(),"extension":"row_secret"},
+            {"id":"p1","name":"Day","updatedAt":1,"settings":settings()}
+        ],
+        "rules":[
+            {"id":"r2","profileID":"p2","enabled":false,"window":{"startMinute":1439,"endMinute":0,"extra":"window_secret"}},
+            {"id":"r1","profileID":"p1","enabled":true,"window":{"startMinute":0,"endMinute":1439},"extra":"rule_secret"}
+        ],
+        "applicationIncomplete":true,
+        "activeProfileID":"p1",
+        "activeDeviceIdentity":"device_secret",
+        "baseline":{"capturedAt":1,"deviceIdentity":"baseline_secret","settings":settings()},
+        "session":{"ruleID":"r1","appliedTargetID":"p1","previousProfileID":null,"startedAt":0},
+        "extra":"library_secret"
+    })
+}
+
+fn cli() -> Command {
+    let mut run = Command::new(env!("CARGO_BIN_EXE_redmi-wire-core"));
+    run.arg("profile-backup");
+    run
+}
+
+fn backup(source: &Path, dest: &Path) -> Output {
+    cli().arg("backup").arg(source).arg(dest).output().unwrap()
+}
+
+fn inspect(source: &Path) -> Output {
+    cli().arg("inspect").arg(source).output().unwrap()
+}
+
+fn report(action: &str) -> Value {
+    json!({"action":action,"profiles":2,"rules":2,"device_state_transferred":false})
+}
+
+#[test]
+fn backup_and_inspect_are_local_order_preserving_and_allowlisted() {
+    let dir = tempfile::tempdir().unwrap();
+    let source_path = dir.path().join("source.json");
+    let archive_path = dir.path().join("archive.json");
+    let source = source();
+    let source_bytes = serde_json::to_vec(&source).unwrap();
+    fs::write(&source_path, &source_bytes).unwrap();
+
+    let result = backup(&source_path, &archive_path);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(serde_json::from_slice::<Value>(&result.stdout).unwrap(), report("backup"));
+    let archived = fs::read(&archive_path).unwrap();
+    assert_eq!(archived.last(), Some(&b'\n'));
+    assert!(!String::from_utf8_lossy(&archived).contains("secret"));
+
+    let mut expected = source;
+    let lib = expected.as_object_mut().unwrap();
+    lib.retain(|key, _| ["profiles", "rules", "applicationIncomplete"].contains(&key.as_str()));
+    lib.insert("applicationIncomplete".into(), json!(false));
+    let profiles = lib.get_mut("profiles").unwrap().as_array_mut().unwrap();
+    profiles[0]["name"] = json!("夜 🌖");
+    profiles[0].as_object_mut().unwrap().remove("extension");
+    for p in profiles {
+        p["settings"].as_object_mut().unwrap().remove("unapproved");
+        p["settings"]["rgbGains"].as_object_mut().unwrap().remove("secret");
+    }
+    let rules = lib.get_mut("rules").unwrap().as_array_mut().unwrap();
+    rules[0]["window"].as_object_mut().unwrap().remove("extra");
+    rules[1].as_object_mut().unwrap().remove("extra");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&archived).unwrap(),
+        json!({"format":FORMAT,"version":1,"library":expected})
+    );
+    let result = inspect(&archive_path);
+    assert!(result.status.success());
+    assert_eq!(serde_json::from_slice::<Value>(&result.stdout).unwrap(), report("inspect"));
+    assert_eq!(fs::read(&source_path).unwrap(), source_bytes);
+    assert_eq!(fs::read(&archive_path).unwrap(), archived);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn backup_rejects_nonportable_ids_names_targets_and_invalid_runtime_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let source_path = dir.path().join("source.json");
+    let dest = dir.path().join("archive.json");
+    for (field, replacement) in [
+        ("/profiles/0/id", json!("\u{1f}p2")),
+        ("/profiles/1/id", json!("p2")),
+        ("/profiles/1/name", json!("夜 🌖")),
+        ("/rules/0/id", json!("r2\u{1c}")),
+        ("/rules/1/id", json!("r2")),
+        ("/rules/0/profileID", json!("unknown")),
+        ("/baseline/settings", json!({})),
+        ("/session/startedAt", json!(false)),
+    ] {
+        let mut data = source();
+        *data.pointer_mut(field).unwrap() = replacement;
+        fs::write(&source_path, serde_json::to_vec(&data).unwrap()).unwrap();
+        let result = backup(&source_path, &dest);
+        assert_eq!(result.status.code(), Some(2), "{field}");
+        assert!(result.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&result.stderr).contains("secret"));
+        assert!(!dest.exists());
+    }
+    for (a, b) in [("Straße", "STRASSE"), ("\u{fb03}", "ffi"), ("Σ", "ς"), ("ꭰ", "Ꭰ")] {
+        let mut data = source();
+        data["profiles"][0]["name"] = json!(a);
+        data["profiles"][1]["name"] = json!(b);
+        fs::write(&source_path, serde_json::to_vec(&data).unwrap()).unwrap();
+        assert_eq!(backup(&source_path, &dest).status.code(), Some(2), "{a} {b}");
+        assert!(!dest.exists());
+    }
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn inspect_requires_the_exact_portable_shape_and_integer_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let source_path = dir.path().join("source.json");
+    let archive_path = dir.path().join("archive.json");
+    fs::write(&source_path, serde_json::to_vec(&source()).unwrap()).unwrap();
+    assert!(backup(&source_path, &archive_path).status.success());
+    let good = serde_json::from_slice::<Value>(&fs::read(&archive_path).unwrap()).unwrap();
+
+    for (parent, key, value) in [
+        ("", "version", json!(1.0)),
+        ("", "version", json!(true)),
+        ("", "version", json!(2)),
+        ("", "format", json!("wrong")),
+        ("", "unknown", json!(null)),
+        ("/library", "applicationIncomplete", json!(true)),
+        ("/library", "activeDeviceIdentity", json!(null)),
+        ("/library/profiles/0", "name", json!("  夜 🌖")),
+        ("/library/profiles/0", "unknown", json!(null)),
+        ("/library/profiles/0/settings", "unknown", json!(null)),
+        ("/library/profiles/0/settings/rgbGains", "unknown", json!(null)),
+        ("/library/rules/0", "unknown", json!(null)),
+        ("/library/rules/0/window", "unknown", json!(null)),
+    ] {
+        let mut data = good.clone();
+        data.pointer_mut(parent).unwrap()[key] = value;
+        fs::write(&archive_path, serde_json::to_vec(&data).unwrap()).unwrap();
+        let result = inspect(&archive_path);
+        assert_eq!(result.status.code(), Some(2), "{parent} {key}");
+        assert!(result.stdout.is_empty());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+}
+
+#[test]
+fn bounded_decoding_preserves_big_integers_and_drops_unknown_float_overflow() {
+    let dir = tempfile::tempdir().unwrap();
+    let source_path = dir.path().join("source.json");
+    let archive_path = dir.path().join("archive.json");
+    let digits = "9".repeat(4000);
+    let data = serde_json::to_string(&source()).unwrap()
+        .replace(r#""red":123"#, &format!(r#""red":{digits}"#))
+        .replace(r#""library_secret""#, "1e999");
+    let utf16: Vec<_> = [0xff, 0xfe].into_iter()
+        .chain(data.encode_utf16().flat_map(u16::to_le_bytes)).collect();
+    fs::write(&source_path, utf16).unwrap();
+    assert!(backup(&source_path, &archive_path).status.success());
+    let archive = fs::read_to_string(&archive_path).unwrap();
+    assert!(archive.contains(&digits));
+    assert!(!archive.contains("1e999"));
+    assert!(inspect(&archive_path).status.success());
+
+    fs::remove_file(&archive_path).unwrap();
+    let duplicate = data.replace(r#""red":"#, r#""red":0,"\u0072ed":"#);
+    let deeply_nested = data.replace("1e999", &format!("{}0{}", "[".repeat(140), "]".repeat(140)));
+    let long_integer = data.replace(&digits, &"8".repeat(4301));
+    let overflow_date = data.replace(r#""updatedAt":1"#, r#""updatedAt":1e999"#);
+    for input in [duplicate, deeply_nested, long_integer, overflow_date, data.replace("1e999", "Infinity"), " ".repeat(1024 * 1024 + 1)] {
+        fs::write(&source_path, input).unwrap();
+        assert_eq!(backup(&source_path, &archive_path).status.code(), Some(2));
+        assert!(!archive_path.exists());
+    }
+}
+
+#[test]
+fn refuses_existing_destinations_and_unapproved_subcommands() {
+    let dir = tempfile::tempdir().unwrap();
+    let source_path = dir.path().join("source.json");
+    let archive_path = dir.path().join("archive.json");
+    let original = serde_json::to_vec(&source()).unwrap();
+    fs::write(&source_path, &original).unwrap();
+    fs::write(&archive_path, b"existing").unwrap();
+    assert_eq!(backup(&source_path, &archive_path).status.code(), Some(2));
+    assert_eq!(backup(&source_path, &source_path).status.code(), Some(2));
+    assert_eq!(fs::read(&source_path).unwrap(), original);
+    assert_eq!(fs::read(&archive_path).unwrap(), b"existing");
+    for verb in ["verify", "restore", "import-config", "merge-profile", "merge-rule"] {
+        assert_eq!(cli().arg(verb).arg(&source_path).arg(&archive_path).output().unwrap().status.code(), Some(2));
+    }
+    for path in ["https://example.invalid/input", r"\\server\share\input"] {
+        assert_eq!(backup(Path::new(path), &archive_path).status.code(), Some(2));
+    }
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_leaf_symlinks_and_fifo_without_writing() {
+    use std::{ffi::CString, os::unix::{ffi::OsStrExt, fs::symlink}};
+    let dir = tempfile::tempdir().unwrap();
+    let source_path = dir.path().join("source.json");
+    let symlink_path = dir.path().join("link.json");
+    let dangling = dir.path().join("dangling.json");
+    let archive_path = dir.path().join("archive.json");
+    let fifo = dir.path().join("fifo");
+    fs::write(&source_path, serde_json::to_vec(&source()).unwrap()).unwrap();
+    symlink(&source_path, &symlink_path).unwrap();
+    symlink(&archive_path, &dangling).unwrap();
+    let raw = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(raw.as_ptr(), 0o600) }, 0);
+    for input in [&symlink_path, &dangling, &fifo] {
+        assert_eq!(backup(input, &archive_path).status.code(), Some(2));
+        assert_eq!(inspect(input).status.code(), Some(2));
+    }
+    for dest in [&symlink_path, &dangling, &fifo] {
+        assert_eq!(backup(&source_path, dest).status.code(), Some(2));
+    }
+    assert!(!archive_path.exists());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 4);
+}
+
+#[test]
+fn output_is_bounded_even_when_input_fits() {
+    let dir = tempfile::tempdir().unwrap();
+    let source_path = dir.path().join("source.json");
+    let archive_path = dir.path().join("archive.json");
+    let rules = (0..11200).map(|i| json!({
+        "id": format!("r{i}"),
+        "profileID": "p",
+        "enabled": true,
+        "window": {"startMinute": 0, "endMinute": 1}
+    })).collect::<Vec<_>>();
+    let data = json!({
+        "applicationIncomplete":false,
+        "profiles":[{"id":"p","name":"D","updatedAt":0,"settings":settings()}],
+        "rules":rules,
+    });
+    let raw = serde_json::to_vec(&data).unwrap();
+    assert!(raw.len() < 1024 * 1024);
+    fs::write(&source_path, &raw).unwrap();
+    assert_eq!(backup(&source_path, &archive_path).status.code(), Some(2));
+    assert!(!archive_path.exists());
+    assert_eq!(fs::read(&source_path).unwrap(), raw);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn simultaneous_backups_only_publish_one_complete_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    let source_path = dir.path().join("-source.json");
+    let archive_path = dir.path().join("-archive.json");
+    fs::write(&source_path, serde_json::to_vec(&source()).unwrap()).unwrap();
+    let mut cmd = cli();
+    cmd.current_dir(dir.path()).args(["backup", "--", "-source.json", "-archive.json"])
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    let mut a = cmd.spawn().unwrap();
+    let mut b = cmd.spawn().unwrap();
+    let mut codes = [a.wait().unwrap().code(), b.wait().unwrap().code()];
+    codes.sort_unstable();
+    assert_eq!(codes, [Some(0), Some(2)]);
+    assert!(inspect(&archive_path).status.success());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+}
