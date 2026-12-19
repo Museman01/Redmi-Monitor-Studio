@@ -407,6 +407,16 @@ if local_command(pref_header + ["set", "--theme", "dark"])["theme"] != "dark":
     raise SystemExit("failed saving an installed preference")
 if local_command(pref_header + ["show"])["theme"] != "dark":
     raise SystemExit("saved preference was not read back")
+from contextlib import redirect_stderr
+apk_fixture = Path.cwd() / "not-agent.apk"
+wrong_apk_bytes = bytes(65963)
+apk_fixture.write_bytes(wrong_apk_bytes)
+apk_error, apk_stdout = StringIO(), StringIO()
+with redirect_stdout(apk_stdout), redirect_stderr(apk_error):
+    apk_status = launcher(["verify-agent-apk", "--file", str(apk_fixture)])
+if (apk_status != 2 or apk_stdout.getvalue() or str(apk_fixture) in apk_error.getvalue()
+        or "SHA-256" not in apk_error.getvalue() or apk_fixture.read_bytes() != wrong_apk_bytes):
+    raise SystemExit("installed Agent pin verifier did not reject changed bytes without exposing the file path")
 picture_mismatch = local_command(["picture-wire-fixture", "mismatch"])
 if (picture_mismatch.get("simulation_only") is not True
         or picture_mismatch.get("physical_effect_verified") is not False
@@ -421,7 +431,7 @@ print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": 
                   "installed_whole_day_preview": True, "installed_rule_day_comparison": True,
         "installed_schedule_transition_preview": True, "installed_profile_clone": True,
                   "installed_headless_demo": True, "installed_shell_lifecycle_preview": True, "installed_profile_compare": True,
-                  "installed_fixture_exercises": True, "installed_schedule_wake_exercise": True, "installed_picture_wire_fixture": True, "installed_profile_export_import": True,
+                  "installed_fixture_exercises": True, "installed_schedule_wake_exercise": True, "installed_picture_wire_fixture": True, "installed_agent_pin_rejection": True, "installed_profile_export_import": True,
                   "installed_local_view": True, "installed_rule_priority": True,
                   "installed_profile_setting_edit": True,
                   "installed_profile_batch_edit": True, "installed_shortcut_draft": True,

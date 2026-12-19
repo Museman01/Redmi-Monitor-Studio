@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from enum import Enum
 import hashlib
 from hmac import compare_digest
+import os
 from pathlib import Path
+import stat
 
 @dataclass(frozen=True)
 class AgentRelease:
@@ -15,23 +17,59 @@ class AgentRelease:
     tag: str
     version_code: int
     sha256: str
+    size_bytes: int | None = None
 
 PINNED_AGENT = AgentRelease(
     "silence1422/GProCopilotAgent", "v2.0", 12,
     "2cbb9583207e5d4beb1592322fa42d1a5ae097c711769a847cf4ed05f58d3dcc",
+    65_963,  # GProCopilotAgent.apk asset size in the pinned release metadata.
 )
 AGENT_PACKAGE = "com.silencelee.agent"
 AGENT_TCP_PORT = 39876
+_MAX_APK_BYTES = 16 * 1024 * 1024
 
 def verify_local_apk(path: Path, release: AgentRelease = PINNED_AGENT) -> None:
-    """Check a local APK against the trusted digest before later deployment."""
-    digest = hashlib.sha256()
-    with path.open("rb") as fh:
-        # Keep the streaming check available on the supported Python 3.10.
-        for chunk in iter(lambda: fh.read(128 * 1024), b""):
+    """Check one stable, size-bounded regular file against a specified pin."""
+    pin_size = release.size_bytes
+    if pin_size is not None and (type(pin_size) is not int or not 0 < pin_size <= _MAX_APK_BYTES):
+        raise ValueError("Invalid Agent release file size")
+    expected = path.lstat()
+    if not stat.S_ISREG(expected.st_mode) or not 0 < expected.st_size <= _MAX_APK_BYTES:
+        raise ValueError("Agent APK must be a bounded regular file")
+    if pin_size is not None and expected.st_size != pin_size:
+        raise ValueError("Agent APK size does not match the pinned release")
+
+    def identity(info: os.stat_result) -> tuple[int, int, int, int, int]:
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    # If the path changes to a FIFO between lstat and open on POSIX, do
+    # not wait for a writer; the fstat must still prove a regular file.
+    flags |= getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    try:
+        initial = os.fstat(fd)
+        if not stat.S_ISREG(initial.st_mode) or identity(initial) != identity(expected):
+            raise ValueError("Agent APK changed before hashing")
+        digest = hashlib.sha256()
+        remaining = initial.st_size
+        while remaining:
+            chunk = os.read(fd, min(remaining, 128 * 1024))
+            if not chunk:
+                raise ValueError("Agent APK ended before its expected size")
             digest.update(chunk)
-    if not compare_digest(digest.hexdigest(), release.sha256):
-        raise ValueError("Agent APK SHA-256 does not match the pinned release")
+            remaining -= len(chunk)
+        # Never read beyond the already verified byte count. Catch growth or
+        # replacement without following the potentially changed final entry.
+        last = path.lstat()
+        if (identity(os.fstat(fd)) != identity(initial) or not stat.S_ISREG(last.st_mode)
+                or identity(last) != identity(initial)):
+            raise ValueError("Agent APK changed while hashing")
+        if not compare_digest(digest.hexdigest(), release.sha256):
+            raise ValueError("Agent APK SHA-256 does not match the pinned release")
+    finally:
+        os.close(fd)
+
 
 class ProvisionAction(Enum):
     NONE = "no_change"
