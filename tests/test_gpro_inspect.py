@@ -1,4 +1,5 @@
 import argparse
+import asyncio
 import contextlib
 import io
 import json
@@ -7,6 +8,7 @@ from unittest.mock import patch
 from redmi_monitor.gpro_codec import MonitorSnapshot
 from redmi_monitor.gpro_inspect import main, paired_lan_address
 from redmi_monitor.gpro_refresh import RefreshResult
+from redmi_monitor.gprocopilot import AgentAuthenticationError, AgentError, AgentProtocolError
 
 DID,TOKEN="ab"*16,"de"*32
 
@@ -58,6 +60,31 @@ class InspectTests(unittest.TestCase):
         self.assertEqual(r.calls,["connect","close"])
         self.assertEqual(out,"")
         self.assertNotIn(TOKEN,err)
+
+    def test_distinct_failures_use_fixed_messages_and_close(self):
+        cases = (
+            (asyncio.TimeoutError, "timed out"),
+            (AgentAuthenticationError, "could not verify the selected Agent or pairing"),
+            (AgentProtocolError, "invalid or unsupported Agent reply"),
+            (OSError, "could not use the selected connection"),
+            (AgentError, "did not complete for the selected scope"),
+        )
+        for error, expected in cases:
+            for stage in ("connect", "refresh"):
+                with self.subTest(error=error.__name__, stage=stage):
+                    r = FakeRefresher()
+
+                    async def fail(*_):
+                        raise error("untrusted text " + TOKEN + " " + DID)
+
+                    setattr(r, stage, fail)
+                    code, out, err, _ = self.run_cli(r, ("--evidence", "audio"))
+                    self.assertEqual((code, out), (2, ""))
+                    self.assertIn(expected, err)
+                    self.assertNotIn(TOKEN, err)
+                    self.assertNotIn(DID, err)
+                    self.assertNotIn("untrusted text", err)
+                    self.assertEqual(r.calls[-1], "close")
 
     def test_rejects_no_literal_private_target(self):
         for h in ("example.com","8.8.8.8","127.0.0.1","198.51.100.20","https://192.168.2.10"):
