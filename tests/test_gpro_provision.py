@@ -38,7 +38,7 @@ class ProvisionTests(unittest.TestCase):
     def test_release_digest_is_pinned_and_file_mismatch_rejected(self):
         self.assertEqual((PINNED_AGENT.tag,PINNED_AGENT.version_code),("v2.0",12))
         data = b"test fixture only"
-        fixture = replace(PINNED_AGENT, sha256=hashlib.sha256(data).hexdigest())
+        fixture = replace(PINNED_AGENT, sha256=hashlib.sha256(data).hexdigest(), size_bytes=len(data))
         with TemporaryDirectory() as d:
             path = Path(d)/"fixture.apk"
             path.write_bytes(data)

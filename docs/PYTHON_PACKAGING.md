@@ -328,3 +328,11 @@ settings read with a fixed in-memory peer. It has no endpoint, credential or
 arbitrary setting arguments. It shows why the write reply's echo does not
 confirm the subsequent read. A matching fixture value is not a measured picture
 effect and does not authorize a write adapter.
+
+To compare an APK you already have on a local drive with the embedded
+GProCopilot Agent v2.0 release pin, run
+`gpro-copilot verify-agent-apk --file PATH_TO_APK`. It requires the release
+asset's exact 65,963-byte size and SHA-256. It only compares bytes; it does not
+parse the APK, verify an Android signing certificate, download or install it,
+run ADB, or connect to the monitor. The tag and version code in the output
+identify the expected release, not metadata parsed from the APK.
