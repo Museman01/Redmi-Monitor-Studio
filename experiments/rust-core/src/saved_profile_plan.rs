@@ -179,10 +179,10 @@ fn family(hdr: bool) -> &'static str {
     if hdr { "hdr" } else { "sdr" }
 }
 
-struct Fields {
-    ordered: Vec<(&'static str, Value)>,
+pub(crate) struct Fields {
+    pub(crate) ordered: Vec<(&'static str, Value)>,
     skipped: Vec<&'static str>,
-    hdr: bool,
+    pub(crate) hdr: bool,
 }
 
 fn bounded<T: Ord>(
@@ -198,7 +198,7 @@ fn bounded<T: Ord>(
     }
 }
 
-fn fields(s: &Settings, include_backlight: bool) -> Result<Fields, PlanError> {
+pub(crate) fn fields(s: &Settings, include_backlight: bool) -> Result<Fields, PlanError> {
     // Settings also has public fields, so do not assume an in-memory
     // value has passed the saved-library decoder.
     bounded("pictureMode", s.picture_mode, 0, 100)?;

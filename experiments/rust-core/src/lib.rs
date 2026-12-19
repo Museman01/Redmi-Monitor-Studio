@@ -193,3 +193,4 @@ pub mod source_switch;
 pub mod shell_state;
 pub mod agent_identity;
 pub mod ambient_light;
+pub mod automation_supervisor;
