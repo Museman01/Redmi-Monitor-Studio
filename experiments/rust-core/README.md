@@ -86,6 +86,7 @@ apply, or monitor access.
     cargo run --manifest-path experiments/rust-core/Cargo.toml -- profile-backup inspect new-backup.json
     cargo run --manifest-path experiments/rust-core/Cargo.toml -- profile-backup restore new-backup.json new-profiles.json
     cargo run --manifest-path experiments/rust-core/Cargo.toml -- profile-backup merge-profile base.json new-backup.json PROFILE_ID merged.json --priority higher
+    cargo run --manifest-path experiments/rust-core/Cargo.toml -- profile-backup merge-rule base.json new-backup.json RULE_ID merged-rule.json --target-profile BASE_PROFILE_ID --priority lower
 
 The version-1 archive keeps named profiles, approved settings and rules in
 their original order. It excludes device identity, active bindings, baseline,
@@ -99,8 +100,11 @@ rules (last matching rule wins); `--priority lower` puts them before. Both input
 stay unchanged. Output strips documented runtime state and resets
 `applicationIncomplete`; unsupported saved data in the base is rejected
 rather than silently dropped. ID or case-folded profile-name collisions are
-rejected. No command applies settings or runs a schedule. `import-config`
-and `merge-rule` are not implemented here.
+rejected. Merge-rule copies one exact archived rule, preserving its ID, enabled
+flag and window while replacing its target with the explicit existing base
+profile. It imports no profiles or settings. A rule ID collision is rejected.
+No command applies settings or runs a schedule. `import-config` is not
+implemented here.
 
 Use explicit regular local inputs and an unused destination in an existing
 directory on a filesystem that supports hard links. Input and output each

@@ -1,5 +1,5 @@
-//! Offline portable library archives. Implements `backup`, `inspect`, `restore`, and `merge-profile` from
-//! redmi_monitor/gpro_profile_backup.py at 46e01939865c12c9ce733152e87494bf2f5403b5.
+//! Offline portable library archives: `backup`, `inspect`, `restore`, `merge-profile`, and `merge-rule`.
+//! Python reference: redmi_monitor/gpro_profile_backup.py at 46e01939865c12c9ce733152e87494bf2f5403b5.
 //! Never edits a saved library or applies a profile, device state, or schedule.
 mod casefold;
 
@@ -86,6 +86,32 @@ pub fn merge_profile(
     profile_id: &str,
     priority: RulePriority,
 ) -> Result<(Vec<u8>, Counts, usize), MergeError> {
+    merge(base_data, load_archive, Selection::Profile(profile_id), priority)
+}
+
+/// Copy one exact archived rule, retargeting it to an existing base profile.
+/// The source profile and its settings are not part of the transfer.
+pub fn merge_rule(
+    base_data: &[u8],
+    load_archive: impl FnOnce() -> Option<Vec<u8>>,
+    rule_id: &str,
+    target_profile_id: &str,
+    priority: RulePriority,
+) -> Result<(Vec<u8>, Counts, usize), MergeError> {
+    merge(base_data, load_archive, Selection::Rule { rule_id, target_profile_id }, priority)
+}
+
+enum Selection<'a> {
+    Profile(&'a str),
+    Rule { rule_id: &'a str, target_profile_id: &'a str },
+}
+
+fn merge(
+    base_data: &[u8],
+    load_archive: impl FnOnce() -> Option<Vec<u8>>,
+    selection: Selection<'_>,
+    priority: RulePriority,
+) -> Result<(Vec<u8>, Counts, usize), MergeError> {
     let base_text = bounded_text(base_data)?;
     let mut base = parse_with_float_policy(&base_text, false)?;
     // Validate all fields whose shape is known, including runtime state that is
@@ -109,17 +135,30 @@ pub fn merge_profile(
     portable(incoming, true, None)?;
     let Json::Object(library) = &mut base else { unreachable!("validated base") };
     let incoming = incoming.object("portable library")?;
-    let selected = required(incoming, "profiles")?.array("profiles")?.iter()
-        .find(|row| row_matches(row, "id", profile_id))
-        .ok_or(DecodeError::InvalidField("selected profile not found in archive"))?
-        .clone();
-    let added: Vec<_> = required(incoming, "rules")?.array("rules")?.iter()
-        .filter(|row| row_matches(row, "profileID", profile_id))
-        .cloned()
-        .collect();
-    let added_count = added.len();
+    let incoming_rules = required(incoming, "rules")?.array("rules")?;
     let Some(Json::Array(profiles)) = library.get_mut("profiles") else { unreachable!("validated base") };
-    profiles.push(selected);
+    let added: Vec<_> = match selection {
+        Selection::Profile(profile_id) => {
+            let selected = required(incoming, "profiles")?.array("profiles")?.iter()
+                .find(|row| row_matches(row, "id", profile_id))
+                .ok_or(DecodeError::InvalidField("selected profile not found in archive"))?;
+            profiles.push(selected.clone());
+            incoming_rules.iter().filter(|row| row_matches(row, "profileID", profile_id))
+                .cloned().collect()
+        }
+        Selection::Rule { rule_id, target_profile_id } => {
+            let error = DecodeError::InvalidField("select an archived rule and an existing base profile");
+            let selected = incoming_rules.iter().find(|row| row_matches(row, "id", rule_id))
+                .ok_or_else(|| error.clone())?;
+            if !profiles.iter().any(|row| row_matches(row, "id", target_profile_id)) {
+                return Err(error.into());
+            }
+            let Json::Object(mut rule) = selected.clone() else { unreachable!("validated archive") };
+            rule.insert("profileID".into(), Json::Text(target_profile_id.into()));
+            vec![Json::Object(rule)]
+        }
+    };
+    let added_count = added.len();
     let Some(Json::Array(rules)) = library.get_mut("rules") else { unreachable!("validated base") };
     // Last matching rule wins. Imported rows keep their relative order.
     match priority {
