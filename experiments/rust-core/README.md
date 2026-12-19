@@ -276,3 +276,22 @@ Sources: GProCopilot v1.0.6 (`6786a876`, MIT), specifically
 `AgentUpgradeCoordinator.swift`, and `ConnectionCoordinator.swift`; the
 stricter observation-only restoration rules follow Python `gpro_provision.py`
 and `gpro_agent_upgrade.py` at `46e0193`. No shell fallback is ported.
+
+### Replay a built-in offline session
+
+    cargo run --offline --locked --manifest-path experiments/rust-core/Cargo.toml -- fixture-session normal
+    cargo run --offline --locked --manifest-path experiments/rust-core/Cargo.toml -- fixture-session partial
+    cargo run --offline --locked --manifest-path experiments/rust-core/Cargo.toml -- fixture-session disconnected
+
+Opening the model tray requests a synthetic refresh. The accepted overview
+feeds the shell/tray, display and gaming projections; the audio page uses
+the same batch's synthetic reply bodies. Each run prints a JSON trace.
+`partial` first shows the healthy frame, then loses the Agent read and source
+confirmation; the settings backlight is only a hint. `disconnected` shows the
+healthy frame, disconnects while a refresh is pending and rejects that
+retired result. Only the three scenario names are accepted. No files,
+addresses, live devices, real tray, or OS integration are involved.
+This is a validation entry for offline models, not evidence of runtime or
+hardware readiness.
+
+    cargo test --offline --locked --manifest-path experiments/rust-core/Cargo.toml --test fixture_session_cli
