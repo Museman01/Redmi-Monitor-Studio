@@ -7,8 +7,10 @@
 //! This is an offline, typed projection, not a round-trip editor. It validates
 //! extension JSON but drops unknown fields. It does not validate references or
 //! ID uniqueness (a separate requirement for computing a rule-day projection).
+//! See `management` for explicit in-memory edits retaining the original JSON.
 
 pub mod archive;
+pub mod management;
 
 use std::{borrow::Cow, collections::HashMap, fmt};
 
