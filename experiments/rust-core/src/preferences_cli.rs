@@ -1,5 +1,6 @@
 //! Offline display of four app preference values. No persistence or OS actions.
 use redmi_wire_core::local_file::{is_explicit_local_path, read_regular};
+use redmi_wire_core::preferences_policy::AppPreferences;
 use serde_json::Value;
 use std::{
     ffi::OsString,
@@ -24,20 +25,11 @@ fn display(bytes: Option<&[u8]>) -> Option<String> {
         },
         Some(_) => return None,
     };
-    let theme = match values.get("gpro.ui.appearance").and_then(Value::as_str) {
-        Some("light") => "light",
-        Some("dark") => "dark",
-        _ => "system",
-    };
-    let close = match values.get("gpro.ui.closeBehavior").and_then(Value::as_str) {
-        Some("quitApp") => "quitApp",
-        _ => "closeWindow",
-    };
-    let restore = values
-        .get("gpro.monitor.restoreOnConnect")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let autostart = match values.get("gpro.autostart.desired").and_then(Value::as_bool) {
+    let preferences = AppPreferences::from_values(&values);
+    let theme = preferences.appearance.as_str();
+    let close = preferences.close_behavior.as_str();
+    let restore = preferences.restore_on_connect;
+    let autostart = match preferences.autostart_desired {
         Some(true) => "true",
         Some(false) => "false",
         None => "null",
