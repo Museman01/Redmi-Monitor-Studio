@@ -159,3 +159,55 @@ class InspectTests(unittest.TestCase):
         self.assertEqual((code, out), (2, ""))
         self.assertNotIn(TOKEN, err)
         self.assertEqual(r.calls, ["connect", "light", "close"])
+
+    def test_launcher_prompts_locally_for_device_id_before_token(self):
+        from functools import partial
+        from redmi_monitor import gpro_inspect
+        from redmi_monitor.gpro_start import main as launch
+
+        reader = FakeRefresher()
+        out, err = io.StringIO(), io.StringIO()
+        seen = []
+
+        def make(host, port, credentials):
+            seen.append((credentials.device_id, credentials.token))
+            return reader
+
+        with patch.object(gpro_inspect, "main", partial(main, make_refresher=make)), patch.object(
+            gpro_inspect.getpass, "getpass", side_effect=[DID, TOKEN],
+        ) as hidden, patch("asyncio.open_connection", side_effect=AssertionError("no live network")), (
+            contextlib.redirect_stdout(out)
+        ), contextlib.redirect_stderr(err):
+            code = launch(["inspect", "--host", "192.168.2.15", "--evidence", "audio"])
+        self.assertEqual((code, err.getvalue()), (0, ""))
+        self.assertEqual([call.args for call in hidden.call_args_list],
+                         [("Paired Agent device ID: ",), ("Paired Agent token: ",)])
+        self.assertEqual(seen, [(DID, TOKEN)])
+        self.assertEqual(reader.calls, ["connect", "audio", "close"])
+        self.assertNotIn(DID, out.getvalue())
+        self.assertNotIn(TOKEN, out.getvalue())
+
+    def test_invalid_or_echoed_id_does_not_prompt_for_token_or_begin_read(self):
+        import getpass
+        import warnings
+        from redmi_monitor import gpro_inspect
+
+        def insecure(prompt):
+            warnings.warn("input would be echoed", getpass.GetPassWarning)
+            self.fail("must reject echoing before reading input")
+
+        for result in ("invalid-id", insecure):
+            with self.subTest(result=result):
+                prompt = {"side_effect": result} if callable(result) else {"return_value": result}
+                with patch.object(gpro_inspect.getpass, "getpass", **prompt) as hidden, patch(
+                    "asyncio.open_connection", side_effect=AssertionError("no live network")
+                ), contextlib.redirect_stdout(out := io.StringIO()), (
+                    contextlib.redirect_stderr(err := io.StringIO())
+                ):
+                    rc = main(["--host", "192.168.2.15", "--evidence", "audio"],
+                              make_refresher=lambda *_: self.fail("must not begin read"))
+                self.assertEqual(rc, 2)
+                self.assertEqual(out.getvalue(), "")
+                self.assertNotIn("invalid-id", err.getvalue())
+                self.assertEqual([call.args for call in hidden.call_args_list],
+                                 [("Paired Agent device ID: ",)])

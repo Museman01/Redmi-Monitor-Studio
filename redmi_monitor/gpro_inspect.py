@@ -1,7 +1,8 @@
 """One explicitly selected paired LAN device; read-only preview CLI.
 
 No discovery, provisioning, persistence, background polling, or device writes.
-The paired credential is entered interactively and is not present in argv.
+The token is entered interactively and never present in argv. The device ID
+is also prompted locally by default.
 """
 from __future__ import annotations
 import argparse
@@ -11,6 +12,7 @@ from datetime import datetime, timezone
 import getpass
 import ipaddress
 import json
+import re
 import sys
 import warnings
 from typing import Callable
@@ -78,10 +80,11 @@ def hidden_token(prompt: str) -> str:
 
 def main(argv: list[str] | None = None, *,
          prompt_token: Callable[[str],str] = hidden_token,
+         prompt_device_id: Callable[[str],str] = hidden_token,
          make_refresher=MonitorRefresher.for_target) -> int:
     parser=argparse.ArgumentParser(description="Read one deliberately selected, already paired GProCopilot LAN device.")
     parser.add_argument("--host",required=True,type=paired_lan_address,help="paired monitor's private IPv4 address")
-    parser.add_argument("--device-id",required=True,help="the saved non-secret pairing device ID")
+    parser.add_argument("--device-id", help="optional pairing ID; omit to enter it in a hidden local prompt")
     parser.add_argument("--port",type=port_number,default=39876)
     select = parser.add_mutually_exclusive_group()
     select.add_argument("--scope", choices=[s.value for s in RefreshScope])
@@ -95,7 +98,10 @@ def main(argv: list[str] | None = None, *,
     if scope is None:
         parser.error("page has no monitor read scope")
     try:
-        credentials=Credentials(args.device_id,prompt_token("Paired Agent token: "))
+        device_id = args.device_id if args.device_id is not None else prompt_device_id("Paired Agent device ID: ")
+        if not isinstance(device_id, str) or re.fullmatch(r"[0-9a-f]{32}", device_id) is None:
+            raise ValueError("invalid pairing ID format")
+        credentials = Credentials(device_id, prompt_token("Paired Agent token: "))
         result=asyncio.run(inspect_once(args.host,args.port,credentials,scope,
                                        make_refresher=make_refresher,page=args.page,
                                        evidence=Scope(args.evidence) if args.evidence else None))

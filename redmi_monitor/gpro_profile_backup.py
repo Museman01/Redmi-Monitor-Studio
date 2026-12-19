@@ -170,31 +170,58 @@ def _read_merge_input(path: Path) -> object:
                       parse_constant=_invalid_constant)
 
 
-def merge_profile(base_path: Path, archive_path: Path, destination: Path,
-                  profile_id: str, *, priority: str) -> dict[str, object]:
-    """Copy one archived profile and its rules into a new portable library."""
-    _shape(destination)
-    if priority not in ("higher", "lower"):
-        raise ProfileStoreError("expected higher or lower rule priority")
-    raw = validate_config(_read_merge_input(base_path))
+def _merge_base(path: Path) -> dict[str, object]:
+    raw = validate_config(_read_merge_input(path))
     base = _portable(raw, strict=False)
     runtime_fields = {"activeProfileID", "activeDeviceIdentity", "baseline", "session"}
     expected_base = {key: value for key, value in raw.items() if key not in runtime_fields}
     expected_base["applicationIncomplete"] = False
     if base != expected_base:
         raise _NonportableMergeBase("merge base contains nonportable saved data")
+    return base
+
+
+def _ordered_rules(saved: list, added: list, priority: str) -> list:
+    if priority == "higher":
+        return [*saved, *added]
+    if priority == "lower":
+        return [*added, *saved]
+    raise ProfileStoreError("expected higher or lower rule priority")
+
+
+def merge_profile(base_path: Path, archive_path: Path, destination: Path,
+                  profile_id: str, *, priority: str) -> dict[str, object]:
+    """Copy one archived profile and its rules into a new portable library."""
+    _shape(destination)
+    base = _merge_base(base_path)
     incoming = _unpack(_read_merge_input(archive_path))
     selected = [row for row in incoming["profiles"] if row["id"] == profile_id]
     if len(selected) != 1:
         raise ProfileStoreError("selected profile not found in archive")
     added = [rule for rule in incoming["rules"] if rule["profileID"] == profile_id]
-    saved = base["rules"]
-    rules = [*saved, *added] if priority == "higher" else [*added, *saved]
+    rules = _ordered_rules(base["rules"], added, priority)
     combined = _portable({"profiles": [*base["profiles"], *selected], "rules": rules,
                           "applicationIncomplete": False}, strict=True)
     _write_new(destination, combined)
     result = _result("merge-profile", combined)
     result.update(added_profiles=1, added_rules=len(added), imported_rule_priority=priority)
+    return result
+
+
+def merge_rule(base_path: Path, archive_path: Path, destination: Path,
+               rule_id: str, target_id: str, *, priority: str) -> dict[str, object]:
+    """Copy one archived rule to an existing target profile, never its settings."""
+    _shape(destination)
+    base = _merge_base(base_path)
+    incoming = _unpack(_read_merge_input(archive_path))
+    selected = [rule for rule in incoming["rules"] if rule["id"] == rule_id]
+    if len(selected) != 1 or not any(row["id"] == target_id for row in base["profiles"]):
+        raise ProfileStoreError("select an archived rule and an existing base profile")
+    added = [{**selected[0], "profileID": target_id}]
+    combined = _portable({**base, "rules": _ordered_rules(base["rules"], added, priority)}, strict=True)
+    _write_new(destination, combined)
+    result = _result("merge-rule", combined)
+    result.update(added_profiles=0, added_rules=1, imported_rule_priority=priority)
     return result
 
 
@@ -215,6 +242,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     merge.add_argument("destination", type=local_path, help="explicit new output file (never overwrite)")
     merge.add_argument("--priority", required=True, choices=("higher", "lower"),
                        help="place imported rules after or before all base rules")
+    rule = commands.add_parser("merge-rule", help="copy one archived schedule to an existing base profile")
+    rule.add_argument("base", type=local_path, help="existing saved base library")
+    rule.add_argument("archive", type=local_path, help="an existing portable archive")
+    rule.add_argument("rule_id", help="exact rule ID in archive")
+    rule.add_argument("destination", type=local_path, help="explicit new output file (never overwrite)")
+    rule.add_argument("--target-profile", required=True, help="exact existing profile ID in base")
+    rule.add_argument("--priority", required=True, choices=("higher", "lower"),
+                      help="place the imported rule after or before all base rules")
     args = parser.parse_args(argv)
     try:
         if args.action == "inspect":
@@ -222,6 +257,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.action == "merge-profile":
             result = merge_profile(args.base, args.archive, args.destination, args.profile_id,
                                    priority=args.priority)
+        elif args.action == "merge-rule":
+            result = merge_rule(args.base, args.archive, args.destination, args.rule_id,
+                                args.target_profile, priority=args.priority)
         else:
             result = actions[args.action](args.source, args.destination)
     except _NonportableMergeBase:

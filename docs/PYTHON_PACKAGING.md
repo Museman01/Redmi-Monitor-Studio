@@ -246,12 +246,12 @@ using the included installer after extraction.
 
 An already paired monitor can produce the same allowlisted report in a terminal
 without Tk. On an authorized private LAN endpoint only, use
-`gpro-copilot inspect --host PRIVATE_IPV4 --device-id PAIRED_ID --evidence audio`.
-It prompts for the paired token without echoing it, completes one scoped
-refresh, closes the session, and prints only the v1 JSON report. No report
-is produced if the page has no allowlisted observation. Save the output as
-UTF-8 to use with `compare-read`; the system’s default redirection encoding is not
-assumed. This command does not find or pair a monitor, change settings, or
+`gpro-copilot inspect --host PRIVATE_IPV4 --evidence audio`.
+It prompts for the paired device ID and token without echoing either, completes
+one scoped refresh, closes the session, and prints only the v1 JSON report. No
+report is produced if the page has no allowlisted observation. Save the output as
+UTF-8 to use with `compare-read`; the default terminal redirection encoding can
+vary. This command does not find or pair a monitor, change settings, or
 independently verify the device's physical behavior.
 
 Edit part of an existing saved rule without changing its enabled state or
@@ -270,3 +270,21 @@ unchanged, or unavailable in the baseline. Add `--include-backlight` to
 include backlight when saved. The target signal-family guard still applies.
 This is a comparison of saved values, not of current monitor state or a
 list of writes that can safely be skipped when applying a preset.
+
+Copy one archived schedule to an existing preset in a different saved library:
+
+```sh
+gpro-copilot profile-backup merge-rule base.json archive.json RULE_ID new.json --target-profile BASE_PROFILE_ID --priority higher
+```
+
+This copies the selected rule's saved window and enabled state, not the
+archive's preset or device/session bindings. Select `lower` to place it
+before existing rules, or `higher` to place it after them. Duplicate rule
+IDs are not renamed or overwritten. Both inputs remain unchanged.
+
+To identify the model indicated by an **already saved binary EDID** without
+opening a display or scanning the system, use
+`gpro-copilot identify-edid --file saved-edid.bin`. This checks block
+format and checksums and prints a vendor/product ID and registry role only,
+not the serial, descriptor text or raw data. A match is not proof about the
+current device, firmware or write compatibility.

@@ -197,3 +197,53 @@ class ProfileBackupTests(TestCase):
                     merge_profile(base, self.archive, self.destination, "late", priority="higher")
                 self.assertFalse(self.destination.exists())
                 self.assertEqual(base.read_bytes(), before)
+
+    def test_merge_one_rule_rebinds_to_existing_preset_and_keeps_inputs(self):
+        import subprocess
+        import sys
+        backup(self.original, self.archive)
+        config = json.loads(self.original.read_bytes())
+        config["profiles"] = config["profiles"][:1]
+        config["rules"] = config["rules"][:1]
+        base_path = self.root / "base.json"
+        base_data = json.dumps(config).encode()
+        base_path.write_bytes(base_data)
+        archive_data = self.archive.read_bytes()
+        argv = [sys.executable, "-m", "redmi_monitor.gpro_start", "profile-backup",
+                "merge-rule", str(base_path), str(self.archive)]
+        for priority, expected in (("higher", "night"), ("lower", "day")):
+            path = self.root / f"{priority}.json"
+            result = subprocess.run([*argv, "night", str(path), "--target-profile", "screen",
+                                     "--priority", priority], capture_output=True, check=True)
+            self.assertEqual(json.loads(result.stdout), {
+                "action": "merge-rule", "device_state_transferred": False, "profiles": 1,
+                "rules": 2, "added_profiles": 0, "added_rules": 1, "imported_rule_priority": priority,
+            })
+            store = ProfileStore(path)
+            self.assertEqual(store.config["profiles"], config["profiles"])
+            self.assertEqual(set(store.config), {"profiles", "rules", "applicationIncomplete"})
+            self.assertFalse(store.config["applicationIncomplete"])
+            imported = next(row for row in store.config["rules"] if row["id"] == "night")
+            self.assertEqual(imported, {"id": "night", "profileID": "screen", "enabled": True,
+                                        "window": {"startMinute": 1350, "endMinute": 90}})
+            self.assertEqual(AutomationPreferencesModel(store).winning_rule(1370).id, expected)
+        self.assertEqual(base_path.read_bytes(), base_data)
+        self.assertEqual(self.archive.read_bytes(), archive_data)
+
+    def test_merge_rule_rejects_collisions_missing_target_and_clobber(self):
+        import subprocess
+        import sys
+        backup(self.original, self.archive)
+        argv = [sys.executable, "-m", "redmi_monitor.gpro_start", "profile-backup",
+                "merge-rule", str(self.original), str(self.archive)]
+        data = self.original.read_bytes()
+        for rule, profile, output in (("night", "screen", self.destination),
+                                      ("day", "absent", self.destination),
+                                      ("absent", "screen", self.destination),
+                                      ("night", "screen", self.original)):
+            with self.subTest(rule=rule, profile=profile, output=output.name):
+                result = subprocess.run([*argv, rule, str(output), "--target-profile", profile,
+                                         "--priority", "higher"], capture_output=True)
+                self.assertEqual((result.returncode, result.stdout), (2, b""))
+                self.assertFalse(self.destination.exists())
+                self.assertEqual(self.original.read_bytes(), data)

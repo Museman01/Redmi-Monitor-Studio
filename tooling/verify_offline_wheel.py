@@ -79,6 +79,21 @@ exercise = local_command(["exercise", "all"])
 if (exercise.get("simulation_only") is not True or len(exercise["cases"]) != 7
         or not all(case.get("simulation_only") is True and case.get("rows") for case in exercise["cases"])):
     raise SystemExit("installed exercise did not produce labeled fixture results")
+saved_edid = Path.cwd() / "fixture-edid.bin"
+edid = bytearray(128)
+edid[:8] = bytes.fromhex("00 ff ff ff ff ff ff 00")
+edid[8:10] = ((24 << 10) | (13 << 5) | 9).to_bytes(2, "big")
+edid[10:12] = bytes.fromhex("b3 27")
+edid[12:16] = b"KEEP"
+edid[127] = -sum(edid) % 256
+saved_edid.write_bytes(edid)
+edid_report = local_command(["identify-edid", "--file", str(saved_edid)])
+if (edid_report != {"input": "saved_binary_edid", "edid_identifier": "XMI27B3",
+                    "registry_model": "G Pro 27U", "qualification": "older_model_read_only",
+                    "live_identity_verified": False, "firmware_verified": False,
+                    "write_compatibility_verified": False}
+        or saved_edid.read_bytes() != bytes(edid)):
+    raise SystemExit("installed saved EDID classification misstated identity or changed the input")
 log_file = Path.cwd() / "runtime.log"
 log_bytes = b"[2026-12-19 07:00:00.000] [WARN] [fixture] a private value" + bytes([10])
 log_file.write_bytes(log_bytes)
@@ -289,6 +304,15 @@ if (merged_result.get("added_profiles") != 1 or merged_result.get("added_rules")
         or local_command(merged_header + ["rule-at", "03:00"])["rule_id"] != "r1"
         or restored.read_bytes() != before_merge or merge_archive.read_bytes() != archive_before):
     raise SystemExit("installed profile merge did not preserve priority or source")
+merge_rule_copy = Path.cwd() / "merged-one-rule.json"
+merge_rule_result = local_command(["profile-backup", "merge-rule", str(restored), str(merge_archive),
+                                   "merged-rule", str(merge_rule_copy), "--target-profile", "p2",
+                                   "--priority", "higher"])
+if (merge_rule_result.get("added_profiles") != 0 or merge_rule_result.get("added_rules") != 1
+        or local_command(["profiles", "--file", str(merge_rule_copy), "rule-at", "03:00"])
+           != {"matched": True, "rule_id": "merged-rule", "profile_id": "p2"}
+        or restored.read_bytes() != before_merge or merge_archive.read_bytes() != archive_before):
+    raise SystemExit("installed rule transfer did not rebind profile or preserve inputs")
 from datetime import datetime, timezone
 from redmi_monitor.gpro_read_evidence import Scope, capture
 recorded = Path.cwd() / "fixture-read-evidence.json"
@@ -370,9 +394,9 @@ print(json.dumps({"entry_points": sorted(entry_points), "imports_from_install": 
                   "installed_remove_preview": True,
                   "installed_rule_explanation": True, "installed_local_update_check": True,
                   "installed_local_curve_reset": True, "installed_local_curve_sample": True,
-                  "installed_local_profile_merge": True, "installed_evidence_comparison": True,
+                  "installed_local_profile_merge": True, "installed_local_rule_merge": True, "installed_evidence_comparison": True,
                   "installed_log_summary": True, "installed_edit_rule": True,
-                  "installed_inspector_fixture_report": True}))
+                  "installed_saved_edid": True, "installed_inspector_fixture_report": True}))
 """
 
 

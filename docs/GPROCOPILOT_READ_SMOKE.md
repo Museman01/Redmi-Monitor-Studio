@@ -17,6 +17,21 @@ The read screen offers **导出脱敏读数** after a successful scoped read. Cl
 
 The fuller project gates are in [acceptance criteria](GPROCOPILOT_ACCEPTANCE.md).
 
+## Use the terminal if Tk is unavailable
+
+On the authorized monitor's LAN, run
+`gpro-copilot inspect --host PRIVATE_IPV4 --evidence audio`.
+Enter the already paired 32-character lowercase hexadecimal device ID, then
+the token, at the hidden local prompts. The ID and token do not go into the
+command line or report. If hidden input is unavailable, use an interactive
+terminal or the desktop window; the inspector will not accept echoed input.
+The legacy `--device-id` option still works, but puts the ID into the command
+line. The terminal command still takes the private address as an argument; use
+the desktop window if you also want to keep that address out of command history.
+This does one scoped read and prints an allowlisted v1 report for the comparison
+below; it does not discover, pair, change settings, or verify the physical
+device independently. Save only the report as a UTF-8 JSON file if needed.
+
 ## Compare a saved snapshot offline
 
 When an operator has already saved the read-only report and independently
