@@ -3,6 +3,8 @@ mod foreground;
 mod time_observer;
 mod hdr_observer;
 mod display_query;
+#[allow(dead_code)] // Pure adapter; not wired to any command or observer.
+mod windows_color_evidence;
 mod ble;
 mod webview_memory;
 mod lifecycle;
