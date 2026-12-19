@@ -72,3 +72,25 @@ class ProfileStoreTests(unittest.TestCase):
                 self.assertEqual(self.path.read_bytes(), competing)
                 self.assertEqual(writer.config, before)
                 self.assertEqual(list(self.path.parent.glob(".gpro-profile-*")), [])
+
+    def test_actual_launcher_rejects_ambiguous_rule_keys_and_nonfinite_extensions(self):
+        import json
+        import subprocess
+        import sys
+
+        clean = json.dumps({"profiles": [PROFILE], "rules": [RULE], "applicationIncomplete": False})
+        payloads = (
+            clean.replace('"enabled": true', '"enabled": false, "enabled": true'),
+            clean[:-1] + ', "extension": {"user": 1e999}}',
+            clean[:-1] + ', "extension": [NaN]}',
+        )
+        for payload in payloads:
+            raw = payload.encode("utf-8")
+            self.path.write_bytes(raw)
+            for command in (["rule-day", "--file", str(self.path), "--day", "2026-12-18"],
+                            ["profiles", "--file", str(self.path), "edit-rule", "r", "--end", "08:00"]):
+                with self.subTest(payload=payload, command=command):
+                    result = subprocess.run([sys.executable, "-m", "redmi_monitor.gpro_start", *command],
+                                            capture_output=True)
+                    self.assertEqual((result.returncode, result.stdout), (2, b""))
+                    self.assertEqual(self.path.read_bytes(), raw)
