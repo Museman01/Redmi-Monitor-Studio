@@ -80,17 +80,20 @@ limit; malformed Unicode (including lone JSON surrogates) is rejected, even in
 excluded fields. Output is UTF-8 JSON, at most 1 MiB. This is not backup, import,
 apply, or monitor access.
 
-### Back up or inspect a portable profile library (offline)
+### Back up, inspect, or restore a portable profile library (offline)
 
     cargo run --manifest-path experiments/rust-core/Cargo.toml -- profile-backup backup profiles.json new-backup.json
     cargo run --manifest-path experiments/rust-core/Cargo.toml -- profile-backup inspect new-backup.json
+    cargo run --manifest-path experiments/rust-core/Cargo.toml -- profile-backup restore new-backup.json new-profiles.json
 
 The version-1 archive keeps named profiles, approved settings and rules in
 their original order. It excludes device identity, active bindings, baseline,
 session and other extensions, and clears the incomplete-application flag.
 Inspect validates the portable archive and reports counts without writing.
-Neither command applies settings or runs a schedule. Restore, import and merge
-are not implemented here.
+Restore requires the same strict v1 archive as inspect and writes its portable
+library (without the archive envelope) to a new file. It cannot recover data
+excluded by backup. No command applies settings or runs a schedule. Import
+and merge are not implemented here.
 
 Use an explicit regular local input and an unused destination in an existing
 directory on a filesystem that supports hard links. Input and output each

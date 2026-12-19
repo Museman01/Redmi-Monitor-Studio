@@ -1,4 +1,4 @@
-//! Explicit local file backup and read-only archive inspection.
+//! Explicit local file backup, inspection, and no-clobber restore.
 use redmi_wire_core::{
     local_file::{read_regular, write_new},
     saved_profile_library::{archive, MAX_BYTES},
@@ -6,7 +6,7 @@ use redmi_wire_core::{
 use std::{ffi::OsString, path::Path, process::ExitCode};
 
 pub const USAGE: &str =
-    "redmi-wire-core profile-backup backup SOURCE NEW_FILE\nredmi-wire-core profile-backup inspect ARCHIVE";
+    "redmi-wire-core profile-backup backup SOURCE NEW_FILE\nredmi-wire-core profile-backup inspect ARCHIVE\nredmi-wire-core profile-backup restore ARCHIVE NEW_FILE";
 const FAILURE: &str =
     "No destination was written. Check the source format and use a new local destination.";
 
@@ -23,11 +23,15 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    let backup = action == "backup";
-    if !backup && action != "inspect" {
-        eprintln!("{USAGE}");
-        return ExitCode::from(2);
-    }
+    let action = match action.to_str() {
+        Some("backup") => "backup",
+        Some("inspect") => "inspect",
+        Some("restore") => "restore",
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
 
     let mut positional_only = false;
     let mut positional = Vec::with_capacity(2);
@@ -53,8 +57,8 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
         positional.push(arg);
     }
     let (source, dest) = match positional.as_slice() {
-        [source, dest] if backup => (Path::new(source), Some(Path::new(dest))),
-        [source] if !backup => (Path::new(source), None),
+        [source, dest] if action != "inspect" => (Path::new(source), Some(Path::new(dest))),
+        [source] if action == "inspect" => (Path::new(source), None),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -62,7 +66,11 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
     };
     let counts = read_regular(source, 1, MAX_BYTES).ok().and_then(|data| match dest {
         Some(dest) => {
-            let (bytes, counts) = archive::backup(&data).ok()?;
+            let (bytes, counts) = if action == "restore" {
+                archive::restore(&data)
+            } else {
+                archive::backup(&data)
+            }.ok()?;
             write_new(dest, &bytes, MAX_BYTES, ".gpro-library-").ok()?;
             Some(counts)
         }
@@ -74,7 +82,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
     };
     println!(
         r#"{{"action": "{}", "device_state_transferred": false, "profiles": {}, "rules": {}}}"#,
-        if backup { "backup" } else { "inspect" },
+        action,
         counts.profiles,
         counts.rules
     );

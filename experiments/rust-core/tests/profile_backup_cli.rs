@@ -46,12 +46,16 @@ fn inspect(source: &Path) -> Output {
     cli().arg("inspect").arg(source).output().unwrap()
 }
 
+fn restore(source: &Path, dest: &Path) -> Output {
+    cli().arg("restore").arg(source).arg(dest).output().unwrap()
+}
+
 fn report(action: &str) -> Value {
     json!({"action":action,"profiles":2,"rules":2,"device_state_transferred":false})
 }
 
 #[test]
-fn backup_and_inspect_are_local_order_preserving_and_allowlisted() {
+fn backup_inspect_and_restore_preserve_portable_order_and_omit_device_state() {
     let dir = tempfile::tempdir().unwrap();
     let source_path = dir.path().join("source.json");
     let archive_path = dir.path().join("archive.json");
@@ -90,6 +94,22 @@ fn backup_and_inspect_are_local_order_preserving_and_allowlisted() {
     assert_eq!(fs::read(&source_path).unwrap(), source_bytes);
     assert_eq!(fs::read(&archive_path).unwrap(), archived);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+
+    let restored_path = dir.path().join("new-profiles.json");
+    let result = restore(&archive_path, &restored_path);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(result.stdout, b"{\"action\": \"restore\", \"device_state_transferred\": false, \"profiles\": 2, \"rules\": 2}\n");
+    let restored = fs::read(&restored_path).unwrap();
+    assert_eq!(restored.last(), Some(&b'\n'));
+    assert!(!String::from_utf8_lossy(&restored).contains("secret"));
+    assert_eq!(serde_json::from_slice::<Value>(&restored).unwrap(), expected);
+    assert_eq!(fs::read(&source_path).unwrap(), source_bytes);
+    assert_eq!(fs::read(&archive_path).unwrap(), archived);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+
+    let rebuilt = dir.path().join("rebuilt.json");
+    assert!(backup(&restored_path, &rebuilt).status.success());
+    assert_eq!(fs::read(&rebuilt).unwrap(), archived);
 }
 
 #[test]
@@ -128,12 +148,13 @@ fn backup_rejects_nonportable_ids_names_targets_and_invalid_runtime_fields() {
 }
 
 #[test]
-fn inspect_requires_the_exact_portable_shape_and_integer_version() {
+fn inspect_and_restore_require_the_exact_portable_shape_and_integer_version() {
     let dir = tempfile::tempdir().unwrap();
     let source_path = dir.path().join("source.json");
     let archive_path = dir.path().join("archive.json");
     fs::write(&source_path, serde_json::to_vec(&source()).unwrap()).unwrap();
     assert!(backup(&source_path, &archive_path).status.success());
+    let destination = dir.path().join("restored.json");
     let good = serde_json::from_slice::<Value>(&fs::read(&archive_path).unwrap()).unwrap();
 
     for (parent, key, value) in [
@@ -148,15 +169,24 @@ fn inspect_requires_the_exact_portable_shape_and_integer_version() {
         ("/library/profiles/0", "unknown", json!(null)),
         ("/library/profiles/0/settings", "unknown", json!(null)),
         ("/library/profiles/0/settings/rgbGains", "unknown", json!(null)),
+        ("/library/profiles/1", "name", json!("夜 🌖")),
+        ("/library/profiles/1", "id", json!("p2")),
         ("/library/rules/0", "unknown", json!(null)),
+        ("/library/rules/0", "profileID", json!("missing")),
+        ("/library/rules/1", "id", json!(" r1")),
         ("/library/rules/0/window", "unknown", json!(null)),
     ] {
         let mut data = good.clone();
         data.pointer_mut(parent).unwrap()[key] = value;
         fs::write(&archive_path, serde_json::to_vec(&data).unwrap()).unwrap();
-        let result = inspect(&archive_path);
-        assert_eq!(result.status.code(), Some(2), "{parent} {key}");
-        assert!(result.stdout.is_empty());
+        let input = fs::read(&archive_path).unwrap();
+        for result in [inspect(&archive_path), restore(&archive_path, &destination)] {
+            assert_eq!(result.status.code(), Some(2), "{parent} {key}");
+            assert!(result.stdout.is_empty());
+            assert_eq!(result.stderr, b"No destination was written. Check the source format and use a new local destination.\n");
+        }
+        assert!(!destination.exists());
+        assert_eq!(fs::read(&archive_path).unwrap(), input);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 }
@@ -178,6 +208,21 @@ fn bounded_decoding_preserves_big_integers_and_drops_unknown_float_overflow() {
     assert!(archive.contains(&digits));
     assert!(!archive.contains("1e999"));
     assert!(inspect(&archive_path).status.success());
+
+    let restored = dir.path().join("restored.json");
+    assert!(restore(&archive_path, &restored).status.success());
+    assert!(fs::read_to_string(&restored).unwrap().contains(&digits));
+    fs::remove_file(&restored).unwrap();
+    for malformed in [
+        archive.replace(r#""version": 1"#, r#""version": 1, "\u0076ersion": 1"#),
+        archive.replace(&digits, &"8".repeat(4301)),
+        archive.replace(r#""updatedAt": 1"#, r#""updatedAt": 1e999"#),
+        " ".repeat(1024 * 1024 + 1),
+    ] {
+        fs::write(&archive_path, malformed).unwrap();
+        assert_eq!(restore(&archive_path, &restored).status.code(), Some(2));
+        assert!(!restored.exists());
+    }
 
     fs::remove_file(&archive_path).unwrap();
     let duplicate = data.replace(r#""red":"#, r#""red":0,"\u0072ed":"#);
@@ -203,13 +248,28 @@ fn refuses_existing_destinations_and_unapproved_subcommands() {
     assert_eq!(backup(&source_path, &source_path).status.code(), Some(2));
     assert_eq!(fs::read(&source_path).unwrap(), original);
     assert_eq!(fs::read(&archive_path).unwrap(), b"existing");
-    for verb in ["verify", "restore", "import-config", "merge-profile", "merge-rule"] {
+    for verb in ["verify", "r", "Restore", "import-config", "merge-profile", "merge-rule"] {
         assert_eq!(cli().arg(verb).arg(&source_path).arg(&archive_path).output().unwrap().status.code(), Some(2));
     }
     for path in ["https://example.invalid/input", r"\\server\share\input"] {
         assert_eq!(backup(Path::new(path), &archive_path).status.code(), Some(2));
     }
-    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    let valid = dir.path().join("valid-archive.json");
+    assert!(backup(&source_path, &valid).status.success());
+    let archived = fs::read(&valid).unwrap();
+    let alias = dir.path().join("archive-hard-link.json");
+    fs::hard_link(&valid, &alias).unwrap();
+    for dest in [&source_path, &archive_path, &valid, &alias, dir.path()] {
+        assert_eq!(restore(&valid, dest).status.code(), Some(2));
+    }
+    let restored = dir.path().join("restored.json");
+    assert_eq!(restore(&source_path, &restored).status.code(), Some(2));
+    assert!(!restored.exists());
+    assert_eq!(fs::read(&valid).unwrap(), archived);
+    assert_eq!(fs::read(&alias).unwrap(), archived);
+    assert_eq!(fs::read(&source_path).unwrap(), original);
+    assert_eq!(fs::read(&archive_path).unwrap(), b"existing");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 4);
 }
 
 #[cfg(unix)]
@@ -223,19 +283,23 @@ fn refuses_leaf_symlinks_and_fifo_without_writing() {
     let archive_path = dir.path().join("archive.json");
     let fifo = dir.path().join("fifo");
     fs::write(&source_path, serde_json::to_vec(&source()).unwrap()).unwrap();
-    symlink(&source_path, &symlink_path).unwrap();
+    let valid = dir.path().join("valid-archive.json");
+    assert!(backup(&source_path, &valid).status.success());
+    symlink(&valid, &symlink_path).unwrap();
     symlink(&archive_path, &dangling).unwrap();
     let raw = CString::new(fifo.as_os_str().as_bytes()).unwrap();
     assert_eq!(unsafe { libc::mkfifo(raw.as_ptr(), 0o600) }, 0);
     for input in [&symlink_path, &dangling, &fifo] {
         assert_eq!(backup(input, &archive_path).status.code(), Some(2));
         assert_eq!(inspect(input).status.code(), Some(2));
+        assert_eq!(restore(input, &archive_path).status.code(), Some(2));
     }
     for dest in [&symlink_path, &dangling, &fifo] {
         assert_eq!(backup(&source_path, dest).status.code(), Some(2));
+        assert_eq!(restore(&valid, dest).status.code(), Some(2));
     }
     assert!(!archive_path.exists());
-    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 4);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 5);
 }
 
 #[test]
@@ -261,6 +325,19 @@ fn output_is_bounded_even_when_input_fits() {
     assert!(!archive_path.exists());
     assert_eq!(fs::read(&source_path).unwrap(), raw);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+
+    let mut portable = data;
+    portable["profiles"][0]["settings"].as_object_mut().unwrap().remove("unapproved");
+    portable["profiles"][0]["settings"]["rgbGains"].as_object_mut().unwrap().remove("secret");
+    let compact = serde_json::to_vec(&json!({"format":FORMAT,"version":1,"library":portable})).unwrap();
+    assert!(compact.len() < 1024 * 1024);
+    fs::write(&archive_path, &compact).unwrap();
+    let restored_path = dir.path().join("restored.json");
+    assert!(inspect(&archive_path).status.success());
+    assert_eq!(restore(&archive_path, &restored_path).status.code(), Some(2));
+    assert!(!restored_path.exists());
+    assert_eq!(fs::read(&archive_path).unwrap(), compact);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
 }
 
 #[test]
@@ -278,5 +355,26 @@ fn simultaneous_backups_only_publish_one_complete_archive() {
     codes.sort_unstable();
     assert_eq!(codes, [Some(0), Some(2)]);
     assert!(inspect(&archive_path).status.success());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn simultaneous_restores_only_publish_one_complete_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive_path = dir.path().join("-archive.json");
+    let output_path = dir.path().join("-restored.json");
+    let library = json!({"applicationIncomplete":false,"profiles":[],"rules":[]});
+    let original = serde_json::to_vec(&json!({"format":FORMAT,"version":1,"library":library})).unwrap();
+    fs::write(&archive_path, &original).unwrap();
+    let mut cmd = cli();
+    cmd.current_dir(dir.path()).args(["restore", "--", "-archive.json", "-restored.json"]);
+    cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    let mut a = cmd.spawn().unwrap();
+    let mut b = cmd.spawn().unwrap();
+    let mut codes = [a.wait().unwrap().code(), b.wait().unwrap().code()];
+    codes.sort_unstable();
+    assert_eq!(codes, [Some(0), Some(2)]);
+    assert_eq!(fs::read(&output_path).unwrap(), b"{\"applicationIncomplete\": false, \"profiles\": [], \"rules\": []}\n");
+    assert_eq!(fs::read(&archive_path).unwrap(), original);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
 }
